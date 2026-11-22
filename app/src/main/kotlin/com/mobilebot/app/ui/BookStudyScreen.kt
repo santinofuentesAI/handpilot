@@ -2,7 +2,7 @@ package com.mobilebot.app.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,28 +16,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoStories
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Flip
-import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.Quiz
-import androidx.compose.material.icons.filled.Summarize
-import androidx.compose.material.icons.filled.UploadFile
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Quiz
+import androidx.compose.material.icons.rounded.Summarize
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -50,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -79,79 +73,86 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize().background(MbColors.Bg).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        // Editorial Header
         item {
-            MbCard(
-                containerColor = MbColors.SurfaceElevated,
-                borderColor = MbColors.Info.copy(alpha = 0.35f),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.AutoStories, contentDescription = null, tint = MbColors.Info)
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            "Estudio Local de Libros y Documentos",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MbColors.TextPrimary,
-                        )
-                        Text(
-                            "PDF, EPUB, TXT o Markdown · Citas por página 100% offline",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MbColors.TextSecondary,
-                        )
-                    }
-                    MbBadge(text = "RAG 0% humo", color = MbColors.Success)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Libros y PDFs",
+                        fontSize = 22.sp,
+                        letterSpacing = (-0.5).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MbColors.TextPrimary,
+                    )
+                    MbBadge("Offline RAG", MbColors.Success)
                 }
+                Text(
+                    "Sube PDF, EPUB, TXT o Markdown y consulta con citas exactas por página.",
+                    fontSize = 13.sp,
+                    color = MbColors.TextSecondary,
+                )
+            }
+        }
 
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Button(
+        // Upload & Library Action Card
+        item {
+            MbCard(containerColor = MbColors.SurfaceElevated) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    MbPrimaryButton(
+                        text = "Subir PDF / Libro",
+                        leadingIcon = { Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(17.dp)) },
                         onClick = {
                             documentPicker.launch(
                                 arrayOf("application/pdf", "application/epub+zip", "text/plain", "text/markdown", "*/*")
                             )
                         },
-                    ) {
-                        Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Subir Libro / PDF")
-                    }
+                        modifier = Modifier.weight(1f),
+                    )
                     if (books.isEmpty()) {
-                        OutlinedButton(onClick = { vm.loadSampleStudyGuide() }) {
-                            Text("Probar Guía Demo")
-                        }
+                        MbSecondaryButton(
+                            text = "Guía Demo",
+                            onClick = { vm.loadSampleStudyGuide() },
+                        )
                     }
                 }
 
-                TextButton(onClick = { showAdvanced = !showAdvanced }) {
-                    Icon(if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.mbClickable { showAdvanced = !showAdvanced }.padding(vertical = 2.dp),
+                ) {
+                    Text(
+                        if (showAdvanced) "Ocultar opciones" else "Título personalizado y filtros",
+                        fontSize = 12.5.sp,
+                        color = MbColors.TextSecondary,
+                    )
                     Spacer(Modifier.width(4.dp))
-                    Text(if (showAdvanced) "Ocultar Opciones Avanzadas" else "Opciones Avanzadas de Estudio")
+                    Icon(
+                        if (showAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = MbColors.TextMuted,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
 
                 if (showAdvanced) {
-                    OutlinedTextField(
+                    MbTextField(
                         value = customBookTitle,
                         onValueChange = { customBookTitle = it },
-                        label = { Text("Título personalizado antes de subir") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = "Título personalizado antes de subir (opcional)",
                     )
                     if (selectedBookIds.isNotEmpty()) {
-                        OutlinedButton(onClick = { vm.clearBookSelection() }) {
-                            Text("Quitar filtro y consultar todos (${books.size})")
-                        }
+                        MbSecondaryButton(
+                            text = "Consultar todos (${books.size})",
+                            onClick = { vm.clearBookSelection() },
+                        )
                     }
-                    Text(
-                        "Motor: embeddings locales 384D + BM25 IDF persistidos en SQLite v2.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MbColors.TextMuted,
-                    )
                 }
 
                 ingestStatus?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MbColors.Success)
+                    Text(it, fontSize = 12.5.sp, color = MbColors.Success)
                 }
             }
         }
@@ -160,55 +161,61 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
             item {
                 MbCard {
                     MbSectionHeader(
-                        title = "Tus Documentos (${books.size})",
-                        subtitle = "Toca uno para filtrar, o usa las acciones rápidas en 1 toque.",
+                        title = "Tu biblioteca (${books.size})",
+                        subtitle = "Toca un documento para filtrar o ejecuta una acción rápida.",
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         books.forEach { book ->
                             val checked = book.id in selectedBookIds
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                FilterChip(
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                MbPillChip(
+                                    text = "${book.title} · ${book.totalPages}p",
                                     selected = checked,
                                     onClick = { vm.toggleBookSelection(book.id) },
-                                    label = { Text("${book.title} (${book.format} · ${book.totalPages}p)") },
                                 )
-                                IconButton(onClick = { vm.deleteRagBook(book.id) }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Eliminar libro", tint = MbColors.Danger)
-                                }
+                                Icon(
+                                    Icons.Outlined.Delete,
+                                    contentDescription = "Eliminar libro",
+                                    tint = MbColors.TextMuted,
+                                    modifier = Modifier.size(18.dp).mbClickable { vm.deleteRagBook(book.id) },
+                                )
                             }
                         }
                     }
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        AssistChip(
-                            enabled = !isBusy,
-                            onClick = {
-                                studyTab = 0
-                                vm.askQuickBookPreset("summary")
-                            },
-                            leadingIcon = { Icon(Icons.Default.Summarize, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text("Resumen ejecutivo") },
-                        )
-                        AssistChip(
-                            enabled = !isBusy,
-                            onClick = {
-                                studyTab = 0
-                                vm.askQuickBookPreset("keypoints")
-                            },
-                            label = { Text("5 Puntos clave") },
-                        )
-                        AssistChip(
-                            enabled = !isBusy,
-                            onClick = { vm.exportBookStudyToPdf() },
-                            leadingIcon = { Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp), tint = MbColors.Warning) },
-                            label = { Text("Exportar guía PDF") },
-                        )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            MbPillChip(
+                                text = "Resumen ejecutivo",
+                                enabled = !isBusy,
+                                leadingIcon = { Icon(Icons.Rounded.Summarize, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
+                                onClick = {
+                                    studyTab = 0
+                                    vm.askQuickBookPreset("summary")
+                                },
+                            )
+                        }
+                        item {
+                            MbPillChip(
+                                text = "5 puntos clave",
+                                enabled = !isBusy,
+                                onClick = {
+                                    studyTab = 0
+                                    vm.askQuickBookPreset("keypoints")
+                                },
+                            )
+                        }
+                        item {
+                            MbPillChip(
+                                text = "Exportar PDF",
+                                enabled = !isBusy,
+                                leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
+                                onClick = { vm.exportBookStudyToPdf() },
+                            )
+                        }
                     }
                 }
             }
@@ -219,7 +226,6 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                 options = listOf("Preguntar", "Tarjetas", "Quiz"),
                 selectedIndex = studyTab,
                 onSelect = { studyTab = it },
-                accentColor = MbColors.Info,
             )
         }
 
@@ -227,35 +233,32 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
             0 -> {
                 item {
                     MbCard {
-                        OutlinedTextField(
+                        MbTextField(
                             value = questionText,
                             onValueChange = { questionText = it },
-                            label = { Text("¿Qué quieres consultar en tus documentos?") },
-                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = "¿Qué quieres consultar en tus documentos?",
+                            singleLine = false,
+                            minLines = 2,
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            MbPrimaryButton(
+                                text = "Buscar con citas",
                                 enabled = !isBusy && books.isNotEmpty(),
                                 onClick = { vm.askBooksQuestion(questionText) },
-                            ) {
-                                Text("Buscar Respuesta con Citas")
-                            }
-                            if (isBusy) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            )
+                            if (isBusy) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MbColors.PureWhite)
                         }
                     }
                 }
                 answer?.let { ans ->
                     item {
                         MbCard(containerColor = MbColors.SurfaceElevated) {
-                            Text(ans.question, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MbColors.TextPrimary)
-                            Text(ans.answerText, style = MaterialTheme.typography.bodyMedium, color = MbColors.TextPrimary)
+                            Text(ans.question, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                            Text(ans.answerText, fontSize = 14.5.sp, lineHeight = 22.sp, color = MbColors.TextPrimary)
                             if (ans.citations.isNotEmpty()) {
-                                Text("Fuentes verificadas:", style = MaterialTheme.typography.labelLarge, color = MbColors.Info)
+                                Text("Fuentes verificadas", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextSecondary)
                                 ans.citations.forEach { cit ->
-                                    AssistChip(
-                                        onClick = {},
-                                        label = { Text("${cit.bookTitle} · ${cit.pageLabel.ifBlank { "sec." }}") },
-                                    )
+                                    MbBadge("${cit.bookTitle} · ${cit.pageLabel.ifBlank { "sec." }}", MbColors.Success)
                                     Text("\"${cit.excerpt}\"", style = MaterialTheme.typography.bodySmall, color = MbColors.TextSecondary)
                                 }
                             }
@@ -268,42 +271,38 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                 item {
                     MbCard {
                         if (showAdvanced) {
-                            OutlinedTextField(
+                            MbTextField(
                                 value = topicText,
                                 onValueChange = { topicText = it },
-                                label = { Text("Filtrar por tema específico (opcional)") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
+                                placeholder = "Filtrar por tema específico (opcional)",
                             )
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            MbPrimaryButton(
+                                text = "Crear tarjetas de estudio",
                                 enabled = !isBusy && books.isNotEmpty(),
+                                leadingIcon = { Icon(Icons.Rounded.Flip, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(16.dp)) },
                                 onClick = { vm.generateStudyFlashcards(topicText) },
-                            ) {
-                                Icon(Icons.Default.Flip, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Crear Tarjetas de Estudio")
-                            }
-                            if (isBusy) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            )
+                            if (isBusy) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MbColors.PureWhite)
                         }
                     }
                 }
                 items(flashcards) { card ->
                     var flipped by remember(card) { mutableStateOf(false) }
                     MbCard(
-                        containerColor = if (flipped) MbColors.Success.copy(alpha = 0.14f) else MbColors.SurfaceElevated,
+                        containerColor = if (flipped) MbColors.SurfaceSoft else MbColors.SurfaceElevated,
                         borderColor = if (flipped) MbColors.Success.copy(alpha = 0.45f) else MbColors.Border,
-                        modifier = Modifier.clickable { flipped = !flipped },
+                        modifier = Modifier.mbClickable(pressedScale = 0.98f) { flipped = !flipped },
                     ) {
                         Text(
-                            if (flipped) "RESPUESTA · Toca para volver" else "PREGUNTA · Toca para voltear",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (flipped) MbColors.Success else MbColors.Info,
-                            fontWeight = FontWeight.Bold,
+                            if (flipped) "Respuesta · toca para volver" else "Pregunta · toca para voltear",
+                            fontSize = 11.5.sp,
+                            color = if (flipped) MbColors.Success else MbColors.TextSecondary,
+                            fontWeight = FontWeight.SemiBold,
                         )
-                        Text(if (flipped) card.back else card.front, style = MaterialTheme.typography.bodyMedium, color = MbColors.TextPrimary)
-                        Text("Fuente: [${card.citation}]", style = MaterialTheme.typography.labelSmall, color = MbColors.TextSecondary)
+                        Text(if (flipped) card.back else card.front, fontSize = 15.sp, lineHeight = 22.sp, color = MbColors.TextPrimary)
+                        Text("Fuente: [${card.citation}]", fontSize = 11.5.sp, color = MbColors.TextMuted)
                     }
                 }
             }
@@ -312,24 +311,20 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                 item {
                     MbCard {
                         if (showAdvanced) {
-                            OutlinedTextField(
+                            MbTextField(
                                 value = topicText,
                                 onValueChange = { topicText = it },
-                                label = { Text("Filtrar tema para Quiz (opcional)") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
+                                placeholder = "Filtrar tema para quiz (opcional)",
                             )
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            MbPrimaryButton(
+                                text = "Generar quiz",
                                 enabled = !isBusy && books.isNotEmpty(),
+                                leadingIcon = { Icon(Icons.Rounded.Quiz, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(16.dp)) },
                                 onClick = { vm.generateStudyQuiz(topicText) },
-                            ) {
-                                Icon(Icons.Default.Quiz, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Generar Quiz")
-                            }
-                            if (isBusy) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            )
+                            if (isBusy) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MbColors.PureWhite)
                         }
                     }
                 }
@@ -343,22 +338,22 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                     val pickedOrigIdx = chosenQuizAnswers[qIdx]
 
                     MbCard(containerColor = MbColors.SurfaceElevated) {
-                        Text("P${qIdx + 1}. ${q.question}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                        Text("P${qIdx + 1}. ${q.question}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
                         order.forEach { origIdx ->
                             val selected = pickedOrigIdx == origIdx
-                            OutlinedButton(
+                            MbPillChip(
+                                text = (if (selected) "✓ " else "") + q.options[origIdx],
+                                selected = selected,
                                 onClick = { chosenQuizAnswers[qIdx] = origIdx },
                                 modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text((if (selected) "✓ " else "") + q.options[origIdx], style = MaterialTheme.typography.bodySmall)
-                            }
+                            )
                         }
                         if (pickedOrigIdx != null) {
                             val ok = pickedOrigIdx == q.correctIndex
                             Text(
-                                if (ok) "¡Correcto! Fuente: [${q.citation}]"
+                                if (ok) "Correcto · [${q.citation}]"
                                 else "Revisa [${q.citation}]: ${q.explanation.take(150)}",
-                                style = MaterialTheme.typography.bodySmall,
+                                fontSize = 12.5.sp,
                                 color = if (ok) MbColors.Success else MbColors.Warning,
                             )
                         }

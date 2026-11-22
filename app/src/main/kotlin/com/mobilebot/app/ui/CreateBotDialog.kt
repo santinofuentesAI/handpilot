@@ -2,7 +2,6 @@ package com.mobilebot.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,14 +20,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.mobilebot.app.avatar.ProceduralAvatar
 import com.mobilebot.avatar.AvatarConfig
@@ -50,8 +44,8 @@ import com.mobilebot.avatar.GlowMode
 import com.mobilebot.avatar.GlowPresets
 
 /**
- * Guided custom bot creator dialog allowing users to craft their own specialized AI agent
- * (name, role, personality tone, accent color, and live avatar silhouette) directly from Chat or Settings.
+ * Sleek Noir Craft custom bot creator modal with live centered avatar preview,
+ * visual silhouette picker, and tactile monochrome controls.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -92,7 +86,7 @@ fun CreateBotDialog(
     var name by remember { mutableStateOf("") }
     var role by remember { mutableStateOf("Asistente Personal") }
     var prompt by remember { mutableStateOf("Eres un asistente personal claro, preciso y útil en español.") }
-    var selectedColorIdx by remember { mutableIntStateOf(4) }
+    var selectedColorIdx by remember { mutableIntStateOf(0) }
     var selectedShape by remember { mutableStateOf(shapes.firstOrNull()?.first ?: "sphere") }
 
     val (accentArgb, glowCfg) = paletteOptions[selectedColorIdx]
@@ -100,17 +94,17 @@ fun CreateBotDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = Color(0xFF101521),
+            shape = RoundedCornerShape(26.dp),
+            color = MbColors.Surface,
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, Color(accentArgb).copy(alpha = 0.40f), RoundedCornerShape(22.dp)),
+                .border(0.75.dp, MbColors.Border, RoundedCornerShape(26.dp)),
         ) {
             Column(
                 modifier = Modifier
-                    .padding(18.dp)
+                    .padding(20.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     ProceduralAvatar(
@@ -118,58 +112,63 @@ fun CreateBotDialog(
                         state = "happy",
                         theme = previewTheme,
                         seed = 42,
-                        size = 56.dp,
+                        size = 64.dp,
                         maxFps = 24,
                         raySamples = 96,
                         interactive = false,
                     )
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(14.dp))
                     Column {
-                        Text("Crea tu Propio Bot", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text("Personaliza nombre, especialidad y estilo", style = MaterialTheme.typography.labelSmall, color = Color(0xFF94A3B8))
+                        Text(
+                            "Nuevo bot",
+                            fontSize = 19.sp,
+                            letterSpacing = (-0.4).sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MbColors.TextPrimary,
+                        )
+                        Text(
+                            "Personaliza nombre, forma y rol",
+                            fontSize = 12.5.sp,
+                            color = MbColors.TextSecondary,
+                        )
                     }
                 }
 
-                Text("Elige una base rápida (opcional):", style = MaterialTheme.typography.labelSmall, color = Color(0xFF94A3B8))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     templates.forEach { (shortLabel, tplRole, tplPrompt) ->
-                        FilterChip(
+                        MbPillChip(
+                            text = shortLabel,
                             selected = role == tplRole,
                             onClick = {
                                 if (name.isBlank()) name = shortLabel.replace(" ", "")
                                 role = tplRole
                                 prompt = tplPrompt
                             },
-                            label = { Text(shortLabel) },
                         )
                     }
                 }
 
-                OutlinedTextField(
+                MbTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Nombre de tu bot (ej. Nova, Coach)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = "Nombre (ej. Nova, Coach)",
                 )
-                OutlinedTextField(
+                MbTextField(
                     value = role,
                     onValueChange = { role = it },
-                    label = { Text("Especialidad / Rol") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = "Especialidad o rol",
                 )
-                OutlinedTextField(
+                MbTextField(
                     value = prompt,
                     onValueChange = { prompt = it },
-                    label = { Text("¿Cómo debe responder?") },
+                    placeholder = "Instrucciones de respuesta",
+                    singleLine = false,
                     minLines = 2,
                     maxLines = 4,
-                    modifier = Modifier.fillMaxWidth(),
                 )
 
-                Text("Color y Silueta:", style = MaterialTheme.typography.labelSmall, color = Color(0xFF94A3B8))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Color y forma", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MbColors.TextSecondary)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(paletteOptions.indices.toList()) { idx ->
                         val c = paletteOptions[idx].first
                         Box(
@@ -177,7 +176,7 @@ fun CreateBotDialog(
                                 .size(28.dp)
                                 .clip(CircleShape)
                                 .background(Color(c))
-                                .clickable { selectedColorIdx = idx },
+                                .mbClickable(pressedScale = 0.90f) { selectedColorIdx = idx },
                         ) {
                             if (selectedColorIdx == idx) {
                                 Box(Modifier.align(Alignment.Center).size(10.dp).clip(CircleShape).background(Color.White))
@@ -187,9 +186,9 @@ fun CreateBotDialog(
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(shapes, key = { it.first }) { (shId, shLabel) ->
-                        FilterChip(
+                        MbPillChip(
+                            text = shLabel,
                             selected = selectedShape == shId,
-                            onClick = { selectedShape = shId },
                             leadingIcon = {
                                 ProceduralAvatar(
                                     config = avatarConfig,
@@ -203,16 +202,20 @@ fun CreateBotDialog(
                                     interactive = false,
                                 )
                             },
-                            label = { Text(shLabel) },
+                            onClick = { selectedShape = shId },
                         )
                     }
                 }
 
                 Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                    TextButton(onClick = onDismiss) { Text("Cancelar") }
-                    Spacer(Modifier.width(8.dp))
-                    Button(
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    MbSecondaryButton(
+                        text = "Cancelar",
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                    )
+                    MbPrimaryButton(
+                        text = "Crear bot",
                         onClick = {
                             onCreate(
                                 name.ifBlank { "MiBot" },
@@ -223,10 +226,8 @@ fun CreateBotDialog(
                                 glowCfg,
                             )
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(accentArgb)),
-                    ) {
-                        Text("Crear y Chatear", color = Color.White, fontWeight = FontWeight.SemiBold)
-                    }
+                        modifier = Modifier.weight(1.3f),
+                    )
                 }
             }
         }

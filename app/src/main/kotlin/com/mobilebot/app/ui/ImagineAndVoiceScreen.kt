@@ -348,7 +348,7 @@ fun ImagineAndVoiceScreen(vm: MobileBotViewModel) {
 
         // Grok Voice Companion Stage Card
         if (studioMode == 1) Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0E131E)),
+            colors = CardDefaults.cardColors(containerColor = MbColors.Surface),
             border = BorderStroke(1.dp, Color(selectedTheme.accentArgb).copy(alpha = 0.36f)),
             modifier = Modifier.fillMaxWidth(),
         ) {

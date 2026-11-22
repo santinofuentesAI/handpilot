@@ -1,49 +1,109 @@
 package com.mobilebot.app.ui
 
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /**
- * Centralized Obsidian Studio design system for MobileBot.
- * Keeps spacing, borders, elevation, and semantic colors consistent and scalable across screens.
+ * MobileBot "Noir Craft" Design System — inspired by xAI Grok, Linear, and Apple OLED craft.
+ *
+ * Principles:
+ * - True pitch-black OLED canvas (#000000), zero muddy navy-blue card soup.
+ * - Monochrome graphite surfaces with ultra-fine hairline borders (0.75dp).
+ * - High-contrast stark white primary CTAs (#FFFFFF / #000000) for unmistakable hierarchy.
+ * - One vivid focal point (the live Procedural Bot Avatar); everything else stays calm.
+ * - Tactile ease-out press feedback (0.97 scale, 130ms) on every interactive control.
  */
 object MbColors {
-    val Bg = Color(0xFF080A0F)
-    val Surface = Color(0xFF0E131D)
-    val SurfaceElevated = Color(0xFF141B29)
-    val SurfaceSoft = Color(0xFF101622)
-    val Border = Color(0xFF202A3D)
-    val BorderSubtle = Color(0xFF182030)
-    val TextPrimary = Color(0xFFF3F6FC)
-    val TextSecondary = Color(0xFF97A6BF)
-    val TextMuted = Color(0xFF6B7B94)
-    val Success = Color(0xFF10B981)
-    val Warning = Color(0xFFF59E0B)
-    val Danger = Color(0xFFEF4444)
-    val Info = Color(0xFF4F7CFF)
+    val Bg = Color(0xFF000000)
+    val Surface = Color(0xFF0C0C0E)
+    val SurfaceElevated = Color(0xFF141418)
+    val SurfaceSoft = Color(0xFF1C1C21)
+    val Border = Color(0xFF232329)
+    val BorderSubtle = Color(0xFF19191E)
+
+    val TextPrimary = Color(0xFFF5F5F7)
+    val TextSecondary = Color(0xFF8E8E93)
+    val TextMuted = Color(0xFF5A5A60)
+
+    val PureWhite = Color(0xFFFFFFFF)
+    val PureBlack = Color(0xFF000000)
+
+    // Restrained semantic accents (used sparingly for status dots & progress only)
+    val Success = Color(0xFF30D158)
+    val Warning = Color(0xFFFF9F0A)
+    val Danger = Color(0xFFFF453A)
+    val Info = Color(0xFFE5E5EA)
+}
+
+private val EaseOutSnappy = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+
+/**
+ * Tactile press-scale modifier following design-engineering spring/ease-out discipline.
+ */
+fun Modifier.mbClickable(
+    enabled: Boolean = true,
+    pressedScale: Float = 0.97f,
+    onClick: () -> Unit,
+): Modifier = composed {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) pressedScale else 1f,
+        animationSpec = tween(durationMillis = 130, easing = EaseOutSnappy),
+        label = "mbPressScale",
+    )
+    this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+            alpha = if (enabled) 1f else 0.42f
+        }
+        .clickable(
+            interactionSource = interaction,
+            indication = null,
+            enabled = enabled,
+            onClick = onClick,
+        )
 }
 
 @Composable
@@ -51,14 +111,14 @@ fun MbCard(
     modifier: Modifier = Modifier,
     containerColor: Color = MbColors.Surface,
     borderColor: Color = MbColors.Border,
-    cornerRadius: Dp = 18.dp,
-    contentPadding: Dp = 14.dp,
+    cornerRadius: Dp = 22.dp,
+    contentPadding: Dp = 16.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(cornerRadius),
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(0.75.dp, borderColor),
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
@@ -83,20 +143,24 @@ fun MbSectionHeader(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 16.sp,
+                    letterSpacing = (-0.2).sp,
+                ),
+                fontWeight = FontWeight.SemiBold,
                 color = MbColors.TextPrimary,
             )
             if (!subtitle.isNullOrBlank()) {
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                     color = MbColors.TextSecondary,
                 )
             }
         }
         if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
             trailing()
         }
     }
@@ -105,31 +169,199 @@ fun MbSectionHeader(
 @Composable
 fun MbBadge(
     text: String,
-    color: Color = MbColors.Info,
+    color: Color = MbColors.TextSecondary,
     modifier: Modifier = Modifier,
 ) {
+    val isNeutral = color == MbColors.Info || color == MbColors.TextSecondary || color == Color(0xFF94A3B8)
+    val bg = if (isNeutral) MbColors.SurfaceSoft else color.copy(alpha = 0.13f)
+    val stroke = if (isNeutral) MbColors.Border else color.copy(alpha = 0.28f)
+    val fg = if (isNeutral) MbColors.TextSecondary else color
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = color.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.34f)),
+        color = bg,
+        border = BorderStroke(0.75.dp, stroke),
         modifier = modifier,
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = color,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+            fontWeight = FontWeight.Medium,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
         )
     }
 }
 
+/**
+ * Stark white-on-black Grok/xAI primary pill button with tactile press feedback.
+ */
+@Composable
+fun MbPrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    leadingIcon: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .defaultMinSize(minHeight = 44.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (enabled) MbColors.PureWhite else MbColors.SurfaceSoft)
+            .mbClickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+    ) {
+        if (leadingIcon != null) {
+            leadingIcon()
+            Spacer(Modifier.width(7.dp))
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp),
+            fontWeight = FontWeight.SemiBold,
+            color = if (enabled) MbColors.PureBlack else MbColors.TextMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Subtle graphite secondary pill button with crisp 0.75dp hairline border.
+ */
+@Composable
+fun MbSecondaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    leadingIcon: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .defaultMinSize(minHeight = 42.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(MbColors.SurfaceElevated)
+            .border(0.75.dp, MbColors.Border, RoundedCornerShape(999.dp))
+            .mbClickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+    ) {
+        if (leadingIcon != null) {
+            leadingIcon()
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp),
+            fontWeight = FontWeight.Medium,
+            color = MbColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Sleek monochrome selectable pill replacing clunky Material FilterChip / AssistChip.
+ */
+@Composable
+fun MbPillChip(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    leadingIcon: (@Composable () -> Unit)? = null,
+) {
+    val bg = if (selected) MbColors.PureWhite else MbColors.SurfaceElevated
+    val border = if (selected) MbColors.PureWhite else MbColors.Border
+    val fg = if (selected) MbColors.PureBlack else MbColors.TextPrimary
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
+            .border(0.75.dp, border, RoundedCornerShape(999.dp))
+            .mbClickable(enabled = enabled, pressedScale = 0.96f, onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 7.dp),
+    ) {
+        if (leadingIcon != null) {
+            leadingIcon()
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Minimalist graphite rounded text field replacing bulky Material OutlinedTextField chrome.
+ */
+@Composable
+fun MbTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    singleLine: Boolean = true,
+    minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else 6,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MbColors.SurfaceElevated)
+            .border(0.75.dp, MbColors.Border, RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        if (value.isEmpty()) {
+            Text(
+                text = placeholder,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MbColors.TextMuted,
+            )
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = singleLine,
+            minLines = minLines,
+            maxLines = maxLines,
+            textStyle = TextStyle(
+                color = MbColors.TextPrimary,
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
+            ),
+            cursorBrush = SolidColor(MbColors.PureWhite),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+/**
+ * Crisp Grok / iOS monochrome segmented bar (stark white active thumb on pitch-dark track).
+ */
 @Composable
 fun MbSegmentedToggle(
     options: List<String>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
-    accentColor: Color = MbColors.Info,
+    accentColor: Color = MbColors.PureWhite,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -137,9 +369,9 @@ fun MbSegmentedToggle(
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(MbColors.Surface)
-            .border(1.dp, MbColors.Border, RoundedCornerShape(14.dp))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .border(0.75.dp, MbColors.Border, RoundedCornerShape(14.dp))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         options.forEachIndexed { idx, label ->
             val selected = idx == selectedIndex
@@ -147,22 +379,18 @@ fun MbSegmentedToggle(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (selected) accentColor.copy(alpha = 0.20f) else Color.Transparent)
-                    .border(
-                        width = if (selected) 1.dp else 0.dp,
-                        color = if (selected) accentColor.copy(alpha = 0.45f) else Color.Transparent,
-                        shape = RoundedCornerShape(10.dp),
-                    )
-                    .clickable { onSelect(idx) }
-                    .padding(vertical = 9.dp, horizontal = 6.dp),
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(if (selected) MbColors.PureWhite else Color.Transparent)
+                    .mbClickable(pressedScale = 0.98f) { onSelect(idx) }
+                    .padding(vertical = 8.dp, horizontal = 6.dp),
             ) {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (selected) MbColors.TextPrimary else MbColors.TextSecondary,
+                    color = if (selected) MbColors.PureBlack else MbColors.TextSecondary,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

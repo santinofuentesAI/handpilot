@@ -1,6 +1,8 @@
 package com.mobilebot.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -14,19 +16,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -37,9 +36,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.mobilebot.runtime.CompatibilityStatus
 import com.mobilebot.runtime.ModelCatalog
 import com.mobilebot.runtime.ModelModality
@@ -57,7 +57,7 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
     val selectedBotId by vm.selectedBotId.collectAsState()
 
     val activeBot = bots.firstOrNull { it.id == selectedBotId } ?: bots.firstOrNull()
-    var filterTab by remember { mutableIntStateOf(0) } // 0=Todos, 1=Texto, 2=Imágenes, 3=Voz/Visión
+    var filterTab by remember { mutableIntStateOf(0) }
     var onlyCompatible by remember { mutableStateOf(false) }
 
     val starterModels = remember { ModelCatalog.defaultModels.filter { it.isBundledStarter } }
@@ -83,141 +83,128 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
     val recImgInstalled = recImg.id in installedIds
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize().background(MbColors.Bg).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Overview & Device RAM Health Card
+        // Minimal Monochrome Status Header
         item {
-            MbCard(containerColor = MbColors.SurfaceElevated, borderColor = MbColors.Info.copy(alpha = 0.32f)) {
-                MbSectionHeader(
-                    title = "Centro Interactivo de Modelos",
-                    subtitle = "Instala, cancela, activa o libera espacio en 1 toque. Todo corre 100% offline en tu teléfono.",
-                    trailing = { MbBadge("${installedIds.size} listos", MbColors.Success) },
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Modelos locales",
+                        fontSize = 22.sp,
+                        letterSpacing = (-0.5).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MbColors.TextPrimary,
+                    )
+                    MbBadge("${installedIds.size} listos", MbColors.Success)
+                }
                 Text(
-                    "Tu celular: ${profile.memory.totalRamMb} MB RAM total · ${profile.memory.availableRamMb} MB libres · Perfil ${profile.constraints.tier.name}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MbColors.Success,
+                    "${profile.memory.totalRamMb} MB RAM · ${profile.memory.availableRamMb} MB libres · 100% offline",
+                    fontSize = 12.5.sp,
+                    color = MbColors.TextSecondary,
                 )
                 hubFeedback?.let { fb ->
-                    Text(fb, style = MaterialTheme.typography.bodySmall, color = MbColors.Info, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(4.dp))
+                    Text(fb, fontSize = 12.5.sp, color = MbColors.Success, fontWeight = FontWeight.Medium)
                 }
             }
         }
 
-        // Recommended Real Starter Pack (Text + Real Image GGUF)
+        // Hero Recommended 1-Tap Pack Card
         item {
-            MbCard(containerColor = MbColors.SurfaceSoft, borderColor = MbColors.Info.copy(alpha = 0.38f)) {
+            MbCard(containerColor = MbColors.SurfaceElevated) {
                 MbSectionHeader(
-                    title = "Pack Recomendado en 1 Toque",
-                    subtitle = "El mejor balance de velocidad y 0% alucinación para tu equipo (${recText.displayName.substringBefore(" (")} + ${recImg.displayName.substringBefore(" (")}).",
+                    title = "Pack recomendado",
+                    subtitle = "${recText.displayName.substringBefore(" (")} + ${recImg.displayName.substringBefore(" (")}",
                 )
                 val bothInstalled = recTextInstalled && recImgInstalled
                 val anyDownloading = downloads[recText.id] != null || downloads[recImg.id] != null
-                Button(
-                    onClick = { vm.installRecommendedPack() },
+                MbPrimaryButton(
+                    text = when {
+                        bothInstalled -> "Pack listo · Activar ahora"
+                        anyDownloading -> "Descargando pack..."
+                        else -> "Instalar pack completo (${recText.diskSizeMb + recImg.diskSizeMb} MB)"
+                    },
                     enabled = !anyDownloading,
+                    leadingIcon = {
+                        Icon(
+                            if (bothInstalled) Icons.Rounded.Check else Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = MbColors.PureBlack,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    },
+                    onClick = { vm.installRecommendedPack() },
                     modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(
-                        if (bothInstalled) Icons.Default.CheckCircle else Icons.Default.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        when {
-                            bothInstalled -> "Pack Completo Listo · Activar ahora"
-                            anyDownloading -> "Descargando pack..."
-                            else -> "Instalar Pack Completo (${recText.diskSizeMb + recImg.diskSizeMb} MB)"
-                        }
-                    )
-                }
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
+                    MbSecondaryButton(
+                        text = if (recTextInstalled) "Usar texto ✓" else "Texto (${recText.diskSizeMb} MB)",
+                        enabled = downloads[recText.id] == null,
                         onClick = {
                             if (recTextInstalled) vm.activateModelForCurrentBot(recText)
                             else vm.downloadModel(recText, autoActivate = true)
                         },
-                        enabled = downloads[recText.id] == null,
                         modifier = Modifier.weight(1f),
-                    ) {
-                        Text(
-                            if (recTextInstalled) "Usar Texto ✓"
-                            else "Solo Texto (${recText.diskSizeMb}MB)",
-                            maxLines = 1,
-                        )
-                    }
-                    OutlinedButton(
+                    )
+                    MbSecondaryButton(
+                        text = if (recImgInstalled) "Imagen ✓" else "Imagen (${recImg.diskSizeMb} MB)",
+                        enabled = downloads[recImg.id] == null,
                         onClick = {
                             if (recImgInstalled) vm.activateModelForCurrentBot(recImg)
                             else vm.downloadModel(recImg)
                         },
-                        enabled = downloads[recImg.id] == null,
                         modifier = Modifier.weight(1f),
-                    ) {
-                        Text(
-                            if (recImgInstalled) "Imagen Lista ✓"
-                            else "Solo Imagen (${recImg.diskSizeMb}MB)",
-                            maxLines = 1,
-                        )
-                    }
+                    )
                 }
             }
         }
 
-        // Bundled Starter Capabilities
+        // Bundled Starter Row (Compact & Calm)
         item {
             MbSectionHeader(
-                title = "Integrados sin descarga (${starterModels.size})",
-                subtitle = "Ya vienen incluidos y listos desde el primer segundo.",
+                title = "Incluidos de fábrica",
+                subtitle = "Listos desde el primer segundo sin descargas.",
             )
         }
         items(starterModels, key = { it.id }) { spec ->
-            MbCard(containerColor = Color(0xFF0E1B1A), borderColor = MbColors.Success.copy(alpha = 0.28f)) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(spec.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary, modifier = Modifier.weight(1f))
-                        MbBadge("Incluido ✓", MbColors.Success)
-                    }
-                    Text(spec.notes, style = MaterialTheme.typography.bodySmall, color = MbColors.TextSecondary)
-                    if (spec.bestForTasks.isNotEmpty()) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            spec.bestForTasks.forEach { tag -> MbBadge(tag, MbColors.Info) }
-                        }
-                    }
+            MbCard(containerColor = MbColors.Surface, contentPadding = 14.dp) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(spec.displayName.replace(" ✓", ""), fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary, modifier = Modifier.weight(1f))
+                    MbBadge("Incluido", MbColors.Success)
                 }
+                Text(spec.notes, style = MaterialTheme.typography.bodySmall, color = MbColors.TextSecondary)
             }
         }
 
-        // Scalable Category Filter + Compatible Toggle
+        // Category Filter + RAM Filter
         item {
-            MbSectionHeader(
-                title = "Catálogo Neural Descargable (${filteredDownloadables.size})",
-                subtitle = "Elige el modelo que quieras instalar según tarea y RAM.",
-            )
             Spacer(Modifier.height(4.dp))
+            MbSectionHeader(
+                title = "Catálogo GGUF y Visión (${filteredDownloadables.size})",
+                subtitle = "Elige el modelo que quieras instalar en tu equipo.",
+            )
+            Spacer(Modifier.height(8.dp))
             MbSegmentedToggle(
-                options = listOf("Todos", "Texto", "Imágenes", "Voz/Visión"),
+                options = listOf("Todos", "Texto", "Imágenes", "Visión/Voz"),
                 selectedIndex = filterTab,
                 onSelect = { filterTab = it },
             )
-            Spacer(Modifier.height(6.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = onlyCompatible,
-                    onClick = { onlyCompatible = !onlyCompatible },
-                    label = { Text("Solo compatibles con mi RAM") },
-                )
-            }
+            Spacer(Modifier.height(8.dp))
+            MbPillChip(
+                text = "Solo compatibles con mi RAM",
+                selected = onlyCompatible,
+                onClick = { onlyCompatible = !onlyCompatible },
+            )
         }
 
         items(filteredDownloadables, key = { it.id }) { spec ->
             val compat = ModelCatalog.evaluateCompatibility(spec, profile)
             val badgeText = when (compat) {
-                CompatibilityStatus.FLUID -> "Fluido en tu equipo"
-                CompatibilityStatus.SWAP_REQUIRED -> "Swap seguro anti-OOM"
-                CompatibilityStatus.BLOCKED_OOM_RISK -> "Excede RAM disponible"
+                CompatibilityStatus.FLUID -> "Fluido"
+                CompatibilityStatus.SWAP_REQUIRED -> "Swap anti-OOM"
+                CompatibilityStatus.BLOCKED_OOM_RISK -> "Excede RAM"
             }
             val badgeColor = when (compat) {
                 CompatibilityStatus.FLUID -> MbColors.Success
@@ -233,8 +220,7 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
             MbCard(
                 containerColor = if (isActiveForBot) MbColors.SurfaceElevated else MbColors.Surface,
                 borderColor = when {
-                    isActiveForBot -> MbColors.Info.copy(alpha = 0.65f)
-                    isInstalled -> MbColors.Success.copy(alpha = 0.45f)
+                    isActiveForBot -> MbColors.PureWhite.copy(alpha = 0.40f)
                     errorLine != null -> MbColors.Danger.copy(alpha = 0.45f)
                     else -> MbColors.Border
                 },
@@ -244,56 +230,61 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(spec.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(spec.displayName, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
                         Text(
-                            "${spec.quantization} · ${spec.diskSizeMb} MB disco · ~${spec.estimatedPeakRamMb} MB RAM",
-                            style = MaterialTheme.typography.labelSmall,
+                            "${spec.quantization} · ${spec.diskSizeMb} MB · ~${spec.estimatedPeakRamMb} MB RAM",
+                            fontSize = 12.sp,
                             color = MbColors.TextMuted,
                         )
                     }
 
+                    Spacer(Modifier.width(8.dp))
+
                     when {
                         prog != null -> {
-                            OutlinedButton(onClick = { vm.cancelModelDownload(spec.id) }) {
-                                Icon(Icons.Default.Close, contentDescription = "Cancelar", modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Cancelar")
-                            }
+                            MbSecondaryButton(
+                                text = "Cancelar",
+                                leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
+                                onClick = { vm.cancelModelDownload(spec.id) },
+                            )
                         }
                         isInstalled -> {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (spec.modality == ModelModality.TEXT_LLM) {
-                                    Button(
-                                        onClick = { vm.activateModelForCurrentBot(spec) },
-                                        enabled = !isActiveForBot,
-                                    ) {
-                                        Text(if (isActiveForBot) "Activo ✓" else "Activar")
+                                    if (isActiveForBot) {
+                                        MbBadge("Activo", MbColors.Success)
+                                    } else {
+                                        MbPrimaryButton(text = "Activar", onClick = { vm.activateModelForCurrentBot(spec) })
                                     }
                                 } else {
-                                    MbBadge("Listo ✓", MbColors.Success)
+                                    MbBadge("Listo", MbColors.Success)
                                 }
-                                IconButton(onClick = { vm.deleteInstalledModel(spec) }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Eliminar modelo", tint = MbColors.Danger, modifier = Modifier.size(18.dp))
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(MbColors.SurfaceSoft)
+                                        .mbClickable { vm.deleteInstalledModel(spec) },
+                                ) {
+                                    Icon(Icons.Outlined.Delete, contentDescription = "Borrar modelo", tint = MbColors.TextSecondary, modifier = Modifier.size(17.dp))
                                 }
                             }
                         }
                         errorLine != null -> {
-                            Button(onClick = { vm.downloadModel(spec, autoActivate = spec.modality == ModelModality.TEXT_LLM) }) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Reintentar")
-                            }
+                            MbPrimaryButton(
+                                text = "Reintentar",
+                                leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(15.dp)) },
+                                onClick = { vm.downloadModel(spec, autoActivate = spec.modality == ModelModality.TEXT_LLM) },
+                            )
                         }
                         else -> {
-                            Button(
-                                onClick = { vm.downloadModel(spec, autoActivate = spec.modality == ModelModality.TEXT_LLM) },
+                            MbPrimaryButton(
+                                text = if (compat == CompatibilityStatus.BLOCKED_OOM_RISK) "OOM" else "Instalar",
                                 enabled = compat != CompatibilityStatus.BLOCKED_OOM_RISK,
-                            ) {
-                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (compat == CompatibilityStatus.BLOCKED_OOM_RISK) "OOM" else "Instalar")
-                            }
+                                onClick = { vm.downloadModel(spec, autoActivate = spec.modality == ModelModality.TEXT_LLM) },
+                            )
                         }
                     }
                 }
@@ -303,39 +294,29 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
                 if (prog != null) {
                     LinearProgressIndicator(
                         progress = { prog },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MbColors.Info,
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                        color = MbColors.PureWhite,
+                        trackColor = MbColors.SurfaceSoft,
                     )
                     if (!statusLine.isNullOrBlank()) {
-                        Text(statusLine, style = MaterialTheme.typography.labelSmall, color = MbColors.Info, fontWeight = FontWeight.Medium)
+                        Text(statusLine, fontSize = 12.sp, color = MbColors.TextPrimary, fontWeight = FontWeight.Medium)
                     }
                 } else if (!errorLine.isNullOrBlank()) {
-                    Text("Error: $errorLine", style = MaterialTheme.typography.labelSmall, color = MbColors.Danger)
+                    Text(errorLine, fontSize = 12.sp, color = MbColors.Danger)
                 }
 
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     MbBadge(
-                        text = when {
-                            isActiveForBot -> "Activo en @${activeBot?.name}"
-                            isInstalled -> "Instalado ✓"
-                            else -> badgeText
-                        },
-                        color = when {
-                            isActiveForBot -> MbColors.Info
-                            isInstalled -> MbColors.Success
-                            else -> badgeColor
-                        },
+                        text = if (isActiveForBot) "Activo en ${activeBot?.name}" else if (isInstalled) "Instalado" else badgeText,
+                        color = if (isInstalled) MbColors.Success else badgeColor,
                     )
-                    if (spec.reliabilityNote.isNotBlank()) {
-                        MbBadge(spec.reliabilityNote, MbColors.Info)
-                    }
-                    spec.bestForTasks.forEach { task ->
-                        MbBadge(task, Color(0xFF94A3B8))
+                    spec.bestForTasks.take(2).forEach { task ->
+                        MbBadge(task, MbColors.TextSecondary)
                     }
                 }
             }
         }
 
-        item { Spacer(Modifier.height(16.dp)) }
+        item { Spacer(Modifier.height(20.dp)) }
     }
 }
