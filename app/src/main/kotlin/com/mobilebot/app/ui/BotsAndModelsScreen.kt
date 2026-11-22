@@ -1,8 +1,6 @@
 package com.mobilebot.app.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,23 +19,15 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -52,18 +42,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.mobilebot.agent.ApiProviderKind
 import com.mobilebot.agent.BrainMode
 import com.mobilebot.app.avatar.ProceduralAvatar
 import com.mobilebot.avatar.BotAvatarTheme
-import com.mobilebot.avatar.GlowConfig
-import com.mobilebot.avatar.GlowMode
-import com.mobilebot.avatar.GlowPresets
 import com.mobilebot.runtime.ModelCatalog
 import com.mobilebot.runtime.ModelModality
-import com.mobilebot.security.PermissionDecision
-import com.mobilebot.security.ToolCategory
 
+/**
+ * Simple, beginner-friendly Bot Manager in Noir Craft aesthetic:
+ * - Pick or create a bot in 1 tap.
+ * - Customize name, personality template, and visual avatar/color cleanly.
+ * - Technical settings (local model selection, optional external API, temperature) are collapsed under Advanced.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BotsAndModelsScreen(vm: MobileBotViewModel) {
@@ -77,7 +69,6 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
     val bots by vm.bots.collectAsState()
     val themes by vm.themes.collectAsState()
     val selectedId by vm.selectedBotId.collectAsState()
-    val profile by vm.deviceProfile.collectAsState()
     val configFeedback by vm.botConfigFeedback.collectAsState()
 
     val selectedBot = bots.firstOrNull { it.id == selectedId } ?: bots.first()
@@ -87,7 +78,6 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
     var botName by remember(selectedBot.id) { mutableStateOf(selectedBot.name) }
     var botRole by remember(selectedBot.id) { mutableStateOf(selectedBot.role) }
     var systemPrompt by remember(selectedBot.id) { mutableStateOf(selectedBot.systemPrompt) }
-    var newBotName by remember { mutableStateOf("") }
 
     var brainMode by remember(selectedBot.id) { mutableStateOf(selectedBot.brainConfig.mode) }
     var localModelId by remember(selectedBot.id) { mutableStateOf(selectedBot.brainConfig.localModelId) }
@@ -98,11 +88,8 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
     var temperature by remember(selectedBot.id) { mutableDoubleStateOf(selectedBot.brainConfig.temperature) }
     var maxTokens by remember(selectedBot.id) { mutableIntStateOf(selectedBot.brainConfig.maxTokens) }
 
-    val favoriteShapes = remember(vm.c.avatarConfig) {
-        listOf("sphere", "squircle", "hex", "cloud", "gem", "starFlower").filter { it in vm.c.avatarConfig.shapeNames }
-    }
     val localTextModels = remember {
-        ModelCatalog.defaultModels.filter { it.modality == ModelModality.TEXT_LLM || it.modality == ModelModality.VISION_VLM }
+        ModelCatalog.defaultModels.filter { it.modality == ModelModality.TEXT_LLM }
     }
 
     if (showCreateBotDialog) {
@@ -124,163 +111,205 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxSize().background(MbColors.Bg).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Mis Agentes IA", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Button(onClick = { showCreateBotDialog = true }) {
-                    Text("+ Crear Bot")
+                Column {
+                    Text(
+                        "Mis bots",
+                        fontSize = 22.sp,
+                        letterSpacing = (-0.5).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MbColors.TextPrimary,
+                    )
+                    Text(
+                        "Personaliza cómo se ven y cómo te ayudan",
+                        fontSize = 12.5.sp,
+                        color = MbColors.TextSecondary,
+                    )
                 }
+                MbPrimaryButton(
+                    text = "Nuevo",
+                    leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(16.dp)) },
+                    onClick = { showCreateBotDialog = true },
+                )
             }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+            Spacer(Modifier.height(10.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(bots, key = { it.id }) { b ->
                     val bTheme = themes[b.id] ?: BotAvatarTheme()
-                    FilterChip(
+                    MbPillChip(
+                        text = b.name,
                         selected = b.id == selectedBot.id,
-                        onClick = { vm.selectBot(b.id) },
                         leadingIcon = {
-                            Box(Modifier.size(10.dp).clip(CircleShape).background(Color(bTheme.accentArgb)))
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(Color(bTheme.accentArgb)))
                         },
-                        label = { Text("@${b.name}") },
+                        onClick = { vm.selectBot(b.id) },
                     )
                 }
             }
             configFeedback?.let {
-                Spacer(Modifier.height(4.dp))
-                Text(it, style = MaterialTheme.typography.bodySmall, color = Color(0xFF00B894))
+                Spacer(Modifier.height(6.dp))
+                Text(it, fontSize = 12.5.sp, color = MbColors.Success)
             }
         }
 
-        // Clean Instructions & Identity Editor + Quick Templates + Duplicate/Delete
+        // Main Friendly Bot Identity & Style Card
         item {
             val quickTemplates = listOf(
-                Triple("Claro y Directo", "Asistente Claro y Ágil", "Responde en español claro, directo y práctico con viñetas cortas."),
-                Triple("Programador", "Ingeniero de Software", "Eres especialista en Kotlin, Python, C++ y arquitectura limpia. Da código verificable y conciso."),
-                Triple("Tutor de Libros", "Tutor de Estudio PDF", "Cita páginas exactas de mis libros cargados, resume conceptos clave y sugiere preguntas de repaso."),
-                Triple("Director Creativo", "Diseñador Visual", "Especialista en prompts fotográficos y dirección de arte con estilo coherente y detallado."),
+                Triple("Claro y directo", "Asistente Claro y Ágil", "Responde en español claro, directo y práctico con viñetas cortas."),
+                Triple("Tutor de libros", "Tutor de Estudio PDF", "Cita páginas exactas de mis libros cargados, resume conceptos clave y sugiere preguntas de repaso."),
+                Triple("Programador", "Ingeniero de Software", "Eres especialista en Kotlin, Python y C++. Da código verificable y conciso."),
+                Triple("Creativo", "Director Creativo", "Ayuda a idear textos, guiones y prompts visuales claros y originales."),
             )
-            Card(colors = CardDefaults.cardColors(containerColor = Color(selectedTheme.accentArgb).copy(alpha = 0.10f)), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        ProceduralAvatar(
-                            config = vm.c.avatarConfig,
-                            state = "idle",
-                            theme = selectedTheme,
-                            seed = selectedBot.avatarSeed,
-                            size = 54.dp,
-                            maxFps = 24,
-                            raySamples = 96,
-                            interactive = false,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("Editar @${selectedBot.name}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text(
-                                "${selectedBot.role} · Color #${"%06X".format(selectedTheme.accentArgb and 0xFFFFFF)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(selectedTheme.accentArgb),
-                            )
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(onClick = { openAvatarStudio = true }, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Default.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Colores y Avatar")
-                        }
-                        OutlinedButton(onClick = { vm.duplicateBot(selectedBot.id) }) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Duplicar")
-                        }
-                        OutlinedButton(
-                            onClick = { vm.deleteBot(selectedBot.id) },
-                            enabled = selectedBot.id != "grok_lite" && bots.size > 1,
-                        ) {
-                            Icon(Icons.Default.Delete, contentDescription = "Eliminar", modifier = Modifier.size(16.dp))
-                        }
-                    }
-                    Text("Plantillas rápidas de personalidad:", style = MaterialTheme.typography.labelSmall)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(quickTemplates) { (label, roleTpl, promptTpl) ->
-                            FilterChip(
-                                selected = botRole == roleTpl,
-                                onClick = {
-                                    botRole = roleTpl
-                                    systemPrompt = promptTpl
-                                },
-                                label = { Text(label) },
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = botName,
-                        onValueChange = { botName = it },
-                        label = { Text("Nombre") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+            MbCard(containerColor = MbColors.SurfaceElevated) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    ProceduralAvatar(
+                        config = vm.c.avatarConfig,
+                        state = "idle",
+                        theme = selectedTheme,
+                        seed = selectedBot.avatarSeed,
+                        size = 58.dp,
+                        maxFps = 24,
+                        raySamples = 96,
+                        interactive = false,
                     )
-                    OutlinedTextField(
-                        value = botRole,
-                        onValueChange = { botRole = it },
-                        label = { Text("¿En qué ayuda? (Rol)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = systemPrompt,
-                        onValueChange = { systemPrompt = it },
-                        label = { Text("Instrucciones (¿Cómo debe responder?)") },
-                        minLines = 3,
-                        maxLines = 6,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Button(
-                        onClick = { vm.updateBotIdentityAndInstructions(selectedBot.id, botName, botRole, systemPrompt) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Guardar Instrucciones")
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(selectedBot.name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                        Text(selectedBot.role, fontSize = 12.5.sp, color = MbColors.TextSecondary)
                     }
                 }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    MbSecondaryButton(
+                        text = "Colores y forma",
+                        leadingIcon = { Icon(Icons.Rounded.Palette, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp)) },
+                        onClick = { openAvatarStudio = true },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MbSecondaryButton(
+                        text = "Duplicar",
+                        leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
+                        onClick = { vm.duplicateBot(selectedBot.id) },
+                    )
+                    if (selectedBot.id != "grok_lite" && bots.size > 1) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(MbColors.SurfaceSoft)
+                                .mbClickable { vm.deleteBot(selectedBot.id) },
+                        ) {
+                            Icon(Icons.Outlined.Delete, contentDescription = "Eliminar", tint = MbColors.TextSecondary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+
+                Text("Estilo rápido", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MbColors.TextSecondary)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(quickTemplates) { (label, roleTpl, promptTpl) ->
+                        MbPillChip(
+                            text = label,
+                            selected = botRole == roleTpl,
+                            onClick = {
+                                botRole = roleTpl
+                                systemPrompt = promptTpl
+                            },
+                        )
+                    }
+                }
+
+                MbTextField(value = botName, onValueChange = { botName = it }, placeholder = "Nombre del bot")
+                MbTextField(value = botRole, onValueChange = { botRole = it }, placeholder = "¿En qué te ayuda?")
+                MbTextField(
+                    value = systemPrompt,
+                    onValueChange = { systemPrompt = it },
+                    placeholder = "Cómo quieres que responda...",
+                    singleLine = false,
+                    minLines = 3,
+                    maxLines = 5,
+                )
+                MbPrimaryButton(
+                    text = "Guardar cambios",
+                    onClick = { vm.updateBotIdentityAndInstructions(selectedBot.id, botName, botRole, systemPrompt) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
 
-        // Clean Brain Mode + API Key (Simple) + Advanced Knobs Collapsed
+        // Collapsed Technical Engine & Optional API Section
         item {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Cerebro e Inteligencia (${selectedBot.name})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.mbClickable { showAdvancedBot = !showAdvancedBot }.padding(vertical = 4.dp),
+            ) {
+                Text(
+                    if (showAdvancedBot) "Ocultar opciones avanzadas" else "Opciones avanzadas (modelo local, API opcional)",
+                    fontSize = 13.sp,
+                    color = MbColors.TextSecondary,
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    if (showAdvancedBot) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = MbColors.TextMuted,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+
+        if (showAdvancedBot) {
+            item {
+                MbCard {
+                    MbSectionHeader(
+                        title = "Modo de funcionamiento",
+                        subtitle = "Por defecto corre 100% local en tu teléfono sin claves ni cuentas.",
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MbPillChip(
+                            text = "100% Local (Offline)",
                             selected = brainMode == BrainMode.LOCAL_ONLY,
                             onClick = { brainMode = BrainMode.LOCAL_ONLY },
-                            label = { Text("100% Offline") },
                         )
-                        FilterChip(
+                        MbPillChip(
+                            text = "Híbrido (Opcional)",
                             selected = brainMode == BrainMode.HYBRID_SMART,
                             onClick = { brainMode = BrainMode.HYBRID_SMART },
-                            label = { Text("Híbrido (Recomendado)") },
                         )
-                        FilterChip(
+                        MbPillChip(
+                            text = "Solo API externa",
                             selected = brainMode == BrainMode.API_ONLY,
                             onClick = { brainMode = BrainMode.API_ONLY },
-                            label = { Text("Solo API Cloud") },
                         )
+                    }
+
+                    Text("Modelo de texto local", fontSize = 12.sp, color = MbColors.TextSecondary)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        localTextModels.forEach { m ->
+                            MbPillChip(
+                                text = m.displayName.substringBefore(" ("),
+                                selected = localModelId == m.id,
+                                onClick = { localModelId = m.id },
+                            )
+                        }
                     }
 
                     if (brainMode != BrainMode.LOCAL_ONLY) {
-                        Text("Conectar cuenta o API opcional:", style = MaterialTheme.typography.labelSmall)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Proveedor externo (opcional)", fontSize = 12.sp, color = MbColors.TextSecondary)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(
                                 ApiProviderKind.GOOGLE_GEMINI to "Gemini",
-                                ApiProviderKind.XAI_GROK to "Grok (xAI)",
-                                ApiProviderKind.OPENAI_COMPATIBLE to "ChatGPT",
+                                ApiProviderKind.XAI_GROK to "Grok",
+                                ApiProviderKind.OPENAI_COMPATIBLE to "OpenAI",
                                 ApiProviderKind.ANTHROPIC to "Claude",
                                 ApiProviderKind.OLLAMA_LAN to "Ollama WiFi",
                             ).forEach { (p, label) ->
-                                FilterChip(
+                                MbPillChip(
+                                    text = label,
                                     selected = apiProvider == p,
                                     onClick = {
                                         apiProvider = p
@@ -292,75 +321,25 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
                                             ApiProviderKind.OLLAMA_LAN -> { baseUrl = "http://192.168.1.50:11434/v1"; apiModel = "gemma3:4b" }
                                         }
                                     },
-                                    label = { Text(label) },
                                 )
                             }
                         }
-                        OutlinedTextField(
+                        MbTextField(
                             value = apiKey,
                             onValueChange = { apiKey = it },
-                            label = { Text("API Key (déjala vacía si usas Offline o Ollama)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = "API Key (opcional — déjala vacía para modo offline)",
                         )
                     }
 
-                    TextButton(onClick = { showAdvancedBot = !showAdvancedBot }) {
-                        Icon(if (showAdvancedBot) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (showAdvancedBot) "Ocultar Opciones Avanzadas" else "Opciones Avanzadas (Modelo Local, URL, Temperatura)")
-                    }
+                    Text("Creatividad: ${"%.2f".format(temperature)}", fontSize = 12.sp, color = MbColors.TextSecondary)
+                    Slider(
+                        value = temperature.toFloat(),
+                        onValueChange = { temperature = it.toDouble() },
+                        valueRange = 0.0f..1.2f,
+                    )
 
-                    if (showAdvancedBot) {
-                        val activeLocalSpec = localTextModels.firstOrNull { it.id == localModelId }
-                        Text("Modelo Local asignado (SLM / VLM):", style = MaterialTheme.typography.labelSmall)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            localTextModels.forEach { spec ->
-                                FilterChip(
-                                    selected = localModelId == spec.id,
-                                    onClick = { localModelId = spec.id },
-                                    label = { Text(spec.displayName) },
-                                )
-                            }
-                        }
-                        if (activeLocalSpec != null && (activeLocalSpec.bestForTasks.isNotEmpty() || activeLocalSpec.reliabilityNote.isNotBlank())) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (activeLocalSpec.reliabilityNote.isNotBlank()) {
-                                    MbBadge(activeLocalSpec.reliabilityNote, MbColors.Success)
-                                }
-                                activeLocalSpec.bestForTasks.forEach { tag ->
-                                    MbBadge(tag, MbColors.Info)
-                                }
-                            }
-                        }
-                        OutlinedTextField(value = baseUrl, onValueChange = { baseUrl = it }, label = { Text("API Base URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = apiModel, onValueChange = { apiModel = it }, label = { Text("Modelo API exacto") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        Text("Temperatura: ${"%.2f".format(temperature)} · Máx. tokens: $maxTokens", style = MaterialTheme.typography.labelSmall)
-                        Slider(value = temperature.toFloat(), onValueChange = { temperature = it.toDouble() }, valueRange = 0f..1.5f)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(512, 1024, 2048).forEach { tk ->
-                                FilterChip(selected = maxTokens == tk, onClick = { maxTokens = tk }, label = { Text("$tk tok") })
-                            }
-                        }
-                        val allowFiles = selectedBot.policyConfig.categoryOverrides[ToolCategory.WORKSPACE_WRITE] != PermissionDecision.DENY
-                        val allowWeb = selectedBot.policyConfig.categoryOverrides[ToolCategory.WEB_NAVIGATE] != PermissionDecision.DENY
-                        val allowShellAuto = selectedBot.policyConfig.categoryOverrides[ToolCategory.SHELL_EXEC] == PermissionDecision.ALLOW
-                        Text("Permisos de Herramientas del Agente:", style = MaterialTheme.typography.labelSmall)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Text("Guardar archivos en workspace", style = MaterialTheme.typography.bodySmall)
-                            Switch(checked = allowFiles, onCheckedChange = { vm.updateBotPermissions(selectedBot.id, it, allowWeb, allowShellAuto) })
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Text("Búsqueda Web / DeepSearch", style = MaterialTheme.typography.bodySmall)
-                            Switch(checked = allowWeb, onCheckedChange = { vm.updateBotPermissions(selectedBot.id, allowFiles, it, allowShellAuto) })
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Text("Terminal sin confirmar cada comando", style = MaterialTheme.typography.bodySmall)
-                            Switch(checked = allowShellAuto, onCheckedChange = { vm.updateBotPermissions(selectedBot.id, allowFiles, allowWeb, it) })
-                        }
-                    }
-
-                    Button(
+                    MbPrimaryButton(
+                        text = "Guardar motor",
                         onClick = {
                             vm.updateBotApiConfig(
                                 botId = selectedBot.id,
@@ -375,87 +354,11 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
                             )
                         },
                         modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Guardar Cerebro y Modelo")
-                    }
-                }
-            }
-        }
-
-        // Clean Personal Avatar Quick Picker + Instant Colors
-        item {
-            val quickColorPalettes = listOf(
-                0xFF4F7CFF.toInt() to GlowPresets.GROK_BLUE,
-                0xFF00B894.toInt() to GlowPresets.CODER_EMERALD,
-                0xFF9B59B6.toInt() to GlowPresets.DESIGN_AMETHYST,
-                0xFFF39C12.toInt() to GlowPresets.SUNSET_AMBER,
-                0xFF00D2FF.toInt() to GlowConfig(doubleArrayOf(0.85, 1.0, 1.0), doubleArrayOf(0.0, 0.82, 1.0), doubleArrayOf(0.02, 0.22, 0.35), 0.88, GlowMode.HALO),
-                0xFFFF4D6D.toInt() to GlowConfig(doubleArrayOf(1.0, 0.88, 0.90), doubleArrayOf(0.95, 0.20, 0.36), doubleArrayOf(0.32, 0.04, 0.10), 0.82, GlowMode.BREATH),
-                0xFFFF6B9D.toInt() to GlowConfig(doubleArrayOf(1.0, 0.92, 0.96), doubleArrayOf(0.98, 0.42, 0.62), doubleArrayOf(0.30, 0.08, 0.18), 0.78, GlowMode.HALO),
-                0xFF607D8B.toInt() to GlowPresets.OBSIDIAN_FLAT,
-            )
-            Card(Modifier.fillMaxWidth()) {
-                Column(
-                    Modifier.padding(12.dp).fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("Apariencia Personal y Colores", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    ProceduralAvatar(
-                        config = vm.c.avatarConfig,
-                        state = "happy",
-                        theme = selectedTheme,
-                        seed = selectedBot.avatarSeed,
-                        size = 96.dp,
-                        maxFps = profile.constraints.avatarMaxFps,
-                        raySamples = profile.constraints.avatarRaySamples,
                     )
-                    Text("Colores rápidos (Acento en chat + Glow):", style = MaterialTheme.typography.labelSmall)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(quickColorPalettes) { (accent, glowCfg) ->
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(accent))
-                                    .clickable {
-                                        vm.updateBotTheme(
-                                            selectedBot.id,
-                                            selectedTheme.copy(glow = glowCfg, accentArgb = accent),
-                                        )
-                                    },
-                            ) {
-                                if (selectedTheme.accentArgb == accent) {
-                                    Box(
-                                        Modifier.align(Alignment.Center).size(10.dp).clip(CircleShape).background(Color.White)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(favoriteShapes) { sh ->
-                            FilterChip(
-                                selected = selectedTheme.shapeName == sh,
-                                onClick = {
-                                    vm.updateBotAvatarStyle(
-                                        botId = selectedBot.id,
-                                        shapeName = sh,
-                                        glow = selectedTheme.glow ?: GlowConfig(doubleArrayOf(0.94, 0.95, 1.0), doubleArrayOf(0.5, 0.57, 0.72), doubleArrayOf(0.1, 0.12, 0.2), 0.75),
-                                        accentArgb = selectedTheme.accentArgb,
-                                    )
-                                },
-                                label = { Text(sh) },
-                            )
-                        }
-                    }
-                    OutlinedButton(onClick = { openAvatarStudio = true }) {
-                        Text("Estudio Completo (RGB Núcleo/Borde/Ojos/25 Siluetas)")
-                    }
                 }
             }
         }
 
-        item { Spacer(Modifier.height(16.dp)) }
+        item { Spacer(Modifier.height(24.dp)) }
     }
 }

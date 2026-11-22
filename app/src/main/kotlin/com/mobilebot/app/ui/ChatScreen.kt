@@ -276,7 +276,7 @@ fun ChatScreen(
                         text = "Editar bots y modelos",
                         onClick = {
                             scope.launch { drawerState.close() }
-                            onNavigateTab(4)
+                            onNavigateTab(3)
                         },
                         leadingIcon = {
                             Icon(Icons.Rounded.Tune, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
@@ -428,7 +428,7 @@ fun ChatScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "${selectedBot.name} · 100% local en tu teléfono",
+                        "Escribe, sube un PDF o toma una foto",
                         fontSize = 13.5.sp,
                         color = MbColors.TextSecondary,
                         textAlign = TextAlign.Center,

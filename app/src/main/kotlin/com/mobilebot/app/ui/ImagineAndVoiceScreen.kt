@@ -4,10 +4,11 @@ import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -22,24 +23,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -51,19 +50,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.mobilebot.app.avatar.ProceduralAvatar
 import com.mobilebot.app.media.BitmapCodec
 import com.mobilebot.app.voice.VoicePipelinePhase
 import com.mobilebot.avatar.BotAvatarTheme
 import com.mobilebot.runtime.ModelCatalog
 import com.mobilebot.runtime.ModelModality
-import com.mobilebot.runtime.ResilientModelDownloader
 
+/**
+ * Beginner-friendly Noir Craft creative studio:
+ * - Tab 0: Create AI images offline with 1-tap starter ideas and 1-tap model install if needed.
+ * - Tab 1: Simple Voice companion stage with one central mic button and live glowing avatar.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ImagineAndVoiceScreen(vm: MobileBotViewModel) {
@@ -80,16 +84,18 @@ fun ImagineAndVoiceScreen(vm: MobileBotViewModel) {
     val bots by vm.bots.collectAsState()
     val themes by vm.themes.collectAsState()
     val selectedId by vm.selectedBotId.collectAsState()
+    val installedIds by vm.installedModelIds.collectAsState()
+    val downloadProgress by vm.downloadProgress.collectAsState()
+    val downloadStatus by vm.downloadStatus.collectAsState()
 
     val selectedBot = bots.firstOrNull { it.id == selectedId } ?: bots.first()
     val selectedTheme = themes[selectedBot.id] ?: BotAvatarTheme()
 
     val diffusionModels = remember { ModelCatalog.defaultModels.filter { it.modality == ModelModality.IMAGE_DIFFUSION } }
-    val downloadProgress by vm.downloadProgress.collectAsState()
     var showAdvancedImage by remember { mutableStateOf(false) }
     var showAdvancedVoice by remember { mutableStateOf(false) }
-    var studioMode by remember { mutableIntStateOf(0) } // 0 = Imágenes, 1 = Voz Companion
-    var prompt by remember { mutableStateOf("gato cyberpunk en el espacio con luces neon") }
+    var studioMode by remember { mutableIntStateOf(0) }
+    var prompt by remember { mutableStateOf("") }
     var negativePrompt by remember { mutableStateOf("borroso, baja calidad, artefactos") }
     var modelId by remember { mutableStateOf(ModelCatalog.recommendedDiffusionModel(profile.constraints.tier).id) }
     var res by remember { mutableIntStateOf(384) }
@@ -97,9 +103,20 @@ fun ImagineAndVoiceScreen(vm: MobileBotViewModel) {
     var strength by remember { mutableFloatStateOf(0.65f) }
     var seedText by remember { mutableStateOf("42") }
     var preferApi by remember { mutableStateOf(false) }
+
     val activeDiffSpec = diffusionModels.firstOrNull { it.id == modelId } ?: diffusionModels.first()
-    val isDiffInstalled = ResilientModelDownloader.isInstalled(vm.c.modelsDir, activeDiffSpec)
+    val isDiffInstalled = activeDiffSpec.id in installedIds
     val activeDiffDl = downloadProgress[activeDiffSpec.id]
+    val activeDiffStatus = downloadStatus[activeDiffSpec.id]
+
+    val starterIdeas = remember {
+        listOf(
+            "Paisaje al atardecer" to "montañas nevadas al atardecer con lago cristalino, fotografía realista",
+            "Logo minimalista" to "logo minimalista moderno blanco y negro sobre fondo oscuro, diseño limpio",
+            "Gato astronauta" to "gato astronauta flotando en el espacio, iluminación cinematográfica",
+            "Retrato estudio" to "retrato artístico con luz suave de estudio, fondo negro minimalista",
+        )
+    }
 
     val img2imgPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -121,137 +138,156 @@ fun ImagineAndVoiceScreen(vm: MobileBotViewModel) {
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MbColors.Bg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         MbSegmentedToggle(
-            options = listOf("Imágenes IA", "Voz Companion"),
+            options = listOf("Crear imagen", "Hablar por voz"),
             selectedIndex = studioMode,
             onSelect = { studioMode = it },
-            accentColor = Color(selectedTheme.accentArgb),
         )
 
-        // Simple Real Imagine Studio Card (Grok Imagine Dark Studio)
-        if (studioMode == 0) MbCard(
-            containerColor = MbColors.Surface,
-            borderColor = MbColors.Border,
-        ) {
-                MbSectionHeader(
-                    title = "Generador de Imágenes IA Real (C++20 / API)",
-                    subtitle = if (preferApi) "Modo Cloud: usa /images/generations con la API del bot"
-                    else if (isDiffInstalled) "Listo Offline: ${activeDiffSpec.displayName} ✓"
-                    else "Motor real: ${activeDiffSpec.displayName} (falta descargar ${activeDiffSpec.diskSizeMb} MB)",
-                    trailing = {
-                        MbBadge(
-                            text = if (isDiffInstalled || preferApi) "Listo ✓" else "${activeDiffSpec.diskSizeMb} MB",
-                            color = if (isDiffInstalled || preferApi) MbColors.Success else MbColors.Info,
-                        )
-                    },
-                )
-                if (!preferApi && activeDiffSpec.bestForTasks.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        activeDiffSpec.bestForTasks.forEach { tag ->
-                            MbBadge(tag, Color(0xFF94A3B8))
-                        }
-                    }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    diffusionModels.take(3).forEach { spec ->
-                        val ok = ResilientModelDownloader.isInstalled(vm.c.modelsDir, spec)
-                        FilterChip(
-                            selected = !preferApi && modelId == spec.id,
-                            onClick = {
-                                preferApi = false
-                                modelId = spec.id
-                                res = spec.recommendedResolution ?: 384
-                                steps = spec.recommendedSteps ?: 12
-                            },
-                            label = {
-                                val badge = if (ok) " ✓" else " (${spec.diskSizeMb}MB)"
-                                Text(spec.displayName.substringBefore(" (") + badge)
-                            },
-                        )
-                    }
-                    FilterChip(
-                        selected = preferApi,
-                        onClick = { preferApi = true },
-                        label = { Text("API Remota HD") },
+        if (studioMode == 0) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Crear imagen",
+                        fontSize = 22.sp,
+                        letterSpacing = (-0.5).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MbColors.TextPrimary,
+                    )
+                    MbBadge(
+                        text = if (isDiffInstalled) "Listo sin internet" else "${activeDiffSpec.diskSizeMb} MB",
+                        color = if (isDiffInstalled) MbColors.Success else MbColors.TextSecondary,
                     )
                 }
+                Text(
+                    "Describe lo que imaginas o elige una idea rápida.",
+                    fontSize = 13.sp,
+                    color = MbColors.TextSecondary,
+                )
+            }
 
-                if (!preferApi && !isDiffInstalled) {
-                    OutlinedButton(
-                        onClick = { vm.downloadModel(activeDiffSpec) },
-                        enabled = activeDiffDl == null,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            if (activeDiffDl != null) "Descargando ${activeDiffSpec.displayName.substringBefore(" (")}: ${(activeDiffDl * 100).toInt()}%"
-                            else "Descargar ${activeDiffSpec.displayName.substringBefore(" (")} (${activeDiffSpec.diskSizeMb} MB · GGUF real)"
-                        )
-                    }
-                    if (activeDiffDl != null) {
-                        LinearProgressIndicator(progress = { activeDiffDl }, modifier = Modifier.fillMaxWidth())
-                    }
+            // Quick 1-tap starter ideas for beginners
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(starterIdeas) { (label, ideaPrompt) ->
+                    MbPillChip(
+                        text = label,
+                        selected = prompt == ideaPrompt,
+                        onClick = { prompt = ideaPrompt },
+                    )
                 }
+            }
 
-                OutlinedTextField(
+            MbCard(containerColor = MbColors.SurfaceElevated) {
+                MbTextField(
                     value = prompt,
                     onValueChange = { prompt = it },
-                    label = { Text("Describe la imagen que quieres crear...") },
-                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = "Ej: un bosque mágico con luz azul al amanecer...",
+                    singleLine = false,
+                    minLines = 3,
+                    maxLines = 5,
                 )
 
-                Button(
-                    onClick = {
-                        vm.runImagineGeneration(
-                            prompt = prompt,
-                            negativePrompt = negativePrompt,
-                            resolution = res,
-                            steps = steps,
-                            strength = strength,
-                            seed = seedText.toLongOrNull() ?: 42L,
-                            modelId = modelId,
-                            preferRemoteApi = preferApi,
+                if (!preferApi && !isDiffInstalled) {
+                    if (activeDiffDl != null) {
+                        LinearProgressIndicator(
+                            progress = { activeDiffDl },
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                            color = MbColors.PureWhite,
+                            trackColor = MbColors.SurfaceSoft,
                         )
-                    },
-                    enabled = !busy && prompt.isNotBlank() && (preferApi || isDiffInstalled),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        when {
-                            busy -> "Creando imagen..."
-                            !preferApi && !isDiffInstalled -> "Descarga un modelo o activa API Remota"
-                            else -> "Crear Imagen Real"
-                        }
+                        Text(
+                            activeDiffStatus ?: "Descargando motor de imágenes...",
+                            fontSize = 12.sp,
+                            color = MbColors.TextSecondary,
+                        )
+                        MbSecondaryButton(
+                            text = "Cancelar descarga",
+                            onClick = { vm.cancelModelDownload(activeDiffSpec.id) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        Text(
+                            "Para crear imágenes sin internet, instala el motor ligero (${activeDiffSpec.diskSizeMb} MB) una sola vez.",
+                            fontSize = 12.5.sp,
+                            color = MbColors.TextSecondary,
+                        )
+                        MbPrimaryButton(
+                            text = "Instalar creador de imágenes (${activeDiffSpec.diskSizeMb} MB)",
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Download, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(17.dp))
+                            },
+                            onClick = { vm.downloadModel(activeDiffSpec) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                } else {
+                    MbPrimaryButton(
+                        text = if (busy) "Creando imagen..." else "Crear imagen",
+                        enabled = !busy && prompt.isNotBlank(),
+                        leadingIcon = {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(17.dp))
+                        },
+                        onClick = {
+                            vm.runImagineGeneration(
+                                prompt = prompt,
+                                negativePrompt = negativePrompt,
+                                resolution = res,
+                                steps = steps,
+                                strength = strength,
+                                seed = seedText.toLongOrNull() ?: 42L,
+                                modelId = modelId,
+                                preferRemoteApi = preferApi,
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
 
                 if (imagineProgText != null && imagineProgFrac < 1f) {
-                    Text(imagineProgText!!, style = MaterialTheme.typography.labelSmall)
-                    LinearProgressIndicator(progress = { imagineProgFrac }, modifier = Modifier.fillMaxWidth())
+                    Text(imagineProgText!!, fontSize = 12.sp, color = MbColors.TextSecondary)
+                    LinearProgressIndicator(
+                        progress = { imagineProgFrac },
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                        color = MbColors.PureWhite,
+                        trackColor = MbColors.SurfaceSoft,
+                    )
                 }
-                imagineOut?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color(0xFF00D2A0)) }
+                imagineOut?.let {
+                    Text(it, fontSize = 12.5.sp, color = MbColors.Success)
+                }
 
                 if (generatedBitmap != null && generatedFile != null) {
                     Image(
                         bitmap = generatedBitmap,
-                        contentDescription = "Imagen Generada",
-                        modifier = Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(12.dp)),
+                        contentDescription = "Imagen generada",
+                        modifier = Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(16.dp)),
                         contentScale = ContentScale.Crop,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { vm.useGeneratedImageAsImg2Img(generatedFile!!) }) {
-                            Text("Variar (img2img)")
-                        }
-                        OutlinedButton(onClick = { vm.setPendingChatImageFile(generatedFile!!) }) {
-                            Text("Enviar al Chat")
-                        }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        MbSecondaryButton(
+                            text = "Crear variación",
+                            onClick = { vm.useGeneratedImageAsImg2Img(generatedFile!!) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        MbPrimaryButton(
+                            text = "Enviar al chat",
+                            onClick = { vm.setPendingChatImageFile(generatedFile!!) },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
+            }
 
-                if (gallery.isNotEmpty()) {
-                    Text("Galería reciente (${gallery.size})", style = MaterialTheme.typography.labelLarge)
+            if (gallery.isNotEmpty()) {
+                MbCard {
+                    MbSectionHeader(title = "Tus imágenes recientes (${gallery.size})")
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(gallery, key = { it.absolutePath }) { imgFile ->
                             val thumb = remember(imgFile.absolutePath, imgFile.lastModified()) {
@@ -262,32 +298,44 @@ fun ImagineAndVoiceScreen(vm: MobileBotViewModel) {
                                     bitmap = thumb,
                                     contentDescription = imgFile.name,
                                     modifier = Modifier
-                                        .size(64.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { vm.selectGalleryImage(imgFile) },
+                                        .size(68.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .mbClickable(pressedScale = 0.94f) { vm.selectGalleryImage(imgFile) },
                                     contentScale = ContentScale.Crop,
                                 )
                             }
                         }
                     }
                 }
+            }
 
-                TextButton(onClick = { showAdvancedImage = !showAdvancedImage }) {
-                    Icon(if (showAdvancedImage) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (showAdvancedImage) "Ocultar Opciones Avanzadas" else "Opciones Avanzadas (Modelos GGUF, Seed, img2img)")
-                }
+            // Collapsed advanced controls so beginners never feel overwhelmed
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.mbClickable { showAdvancedImage = !showAdvancedImage }.padding(vertical = 4.dp),
+            ) {
+                Text(
+                    if (showAdvancedImage) "Ocultar opciones avanzadas" else "Opciones avanzadas (modelo, calidad, imagen base)",
+                    fontSize = 13.sp,
+                    color = MbColors.TextSecondary,
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    if (showAdvancedImage) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = MbColors.TextMuted,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
 
-                if (showAdvancedImage) {
-                    Text(
-                        "RAM libre: ${profile.memory.availableRamMb} MB · Límite equipo: ${profile.constraints.maxImageResolution}px",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (showAdvancedImage) {
+                MbCard {
+                    Text("Motor de imagen", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = MbColors.TextSecondary)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         diffusionModels.forEach { spec ->
-                            val ok = ResilientModelDownloader.isInstalled(vm.c.modelsDir, spec)
-                            FilterChip(
+                            val ok = spec.id in installedIds
+                            MbPillChip(
+                                text = if (ok) "${spec.displayName.substringBefore(" (")} ✓" else spec.displayName.substringBefore(" ("),
                                 selected = !preferApi && modelId == spec.id,
                                 onClick = {
                                     preferApi = false
@@ -295,63 +343,50 @@ fun ImagineAndVoiceScreen(vm: MobileBotViewModel) {
                                     res = spec.recommendedResolution ?: 384
                                     steps = spec.recommendedSteps ?: 12
                                 },
-                                label = { Text(if (ok) "${spec.displayName} ✓" else spec.displayName) },
                             )
                         }
                     }
-                    OutlinedTextField(
+                    MbTextField(
                         value = negativePrompt,
                         onValueChange = { negativePrompt = it },
-                        label = { Text("Negative prompt") },
-                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = "Qué evitar en la imagen (negative prompt)",
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        FilterChip(selected = res == 256, onClick = { res = 256; steps = 4 }, label = { Text("256px") })
-                        FilterChip(selected = res == 384, onClick = { res = 384; steps = 4 }, label = { Text("384px") })
+                        MbPillChip(text = "256px", selected = res == 256, onClick = { res = 256; steps = 4 })
+                        MbPillChip(text = "384px", selected = res == 384, onClick = { res = 384; steps = 4 })
                         if (profile.constraints.maxImageResolution >= 512) {
-                            FilterChip(selected = res == 512, onClick = { res = 512; steps = 6 }, label = { Text("512px") })
+                            MbPillChip(text = "512px", selected = res == 512, onClick = { res = 512; steps = 6 })
                         }
-                        OutlinedTextField(
-                            value = seedText,
-                            onValueChange = { s -> seedText = s.filter { it.isDigit() }.take(9) },
-                            label = { Text("Seed") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedButton(onClick = {
-                            img2imgPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }) {
-                            Text(if (initImageFile == null) "Subir base img2img" else "Cambiar base")
-                        }
+                        MbSecondaryButton(
+                            text = if (initImageFile == null) "Usar foto base" else "Cambiar foto base",
+                            onClick = {
+                                img2imgPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                        )
                         if (initImageFile != null) {
-                            OutlinedButton(onClick = { vm.clearImagineInitImage() }) { Text("Quitar") }
+                            MbSecondaryButton(text = "Quitar", onClick = { vm.clearImagineInitImage() })
                         }
                     }
                     if (initBitmap != null) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Image(
                                 bitmap = initBitmap,
-                                contentDescription = "Base img2img",
-                                modifier = Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)),
+                                contentDescription = "Base",
+                                modifier = Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)),
                                 contentScale = ContentScale.Crop,
                             )
                             Column(Modifier.weight(1f)) {
-                                Text("Fuerza img2img: ${(strength * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                                Text("Cambio sobre la foto: ${(strength * 100).toInt()}%", fontSize = 12.sp, color = MbColors.TextSecondary)
                                 Slider(value = strength, onValueChange = { strength = it }, valueRange = 0.15f..0.95f)
                             }
                         }
                     }
                 }
-        }
-
-        // Grok Voice Companion Stage Card
-        if (studioMode == 1) Card(
-            colors = CardDefaults.cardColors(containerColor = MbColors.Surface),
-            border = BorderStroke(1.dp, Color(selectedTheme.accentArgb).copy(alpha = 0.36f)),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
+            }
+        } else {
+            // Minimalist Grok-style Voice Companion Stage
             val isVoiceRunning = voiceTelemetry.phase != VoicePipelinePhase.IDLE &&
                 voiceTelemetry.phase != VoicePipelinePhase.PERMISSION_REQUIRED
             val avatarState = when (voiceTelemetry.phase) {
@@ -362,67 +397,123 @@ fun ImagineAndVoiceScreen(vm: MobileBotViewModel) {
             }
 
             Column(
-                Modifier.padding(14.dp).fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                Text("Modo Voz Companion · ${selectedBot.name}", fontWeight = FontWeight.SemiBold)
                 ProceduralAvatar(
                     config = vm.c.avatarConfig,
                     state = avatarState,
                     theme = selectedTheme,
                     seed = selectedBot.avatarSeed,
-                    size = 124.dp,
+                    size = 152.dp,
                     maxFps = profile.constraints.avatarMaxFps,
                     raySamples = profile.constraints.avatarRaySamples,
                     voiceAudioLevel = voiceTelemetry.waveLevel,
                 )
-                Text(voiceTelemetry.statusText, style = MaterialTheme.typography.bodySmall)
-                if (voiceTelemetry.lastTranscript.isNotBlank()) {
-                    Text("Dijiste: \"${voiceTelemetry.lastTranscript}\"", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Leer respuestas en voz alta", style = MaterialTheme.typography.bodySmall)
-                    Switch(checked = ttsAutoRead, onCheckedChange = { vm.setTtsAutoRead(it) })
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        if (isVoiceRunning) vm.stopVoiceMic()
-                        else if (vm.voiceController.hasMicPermission()) vm.startVoiceMic()
-                        else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    }) {
-                        Text(if (isVoiceRunning) "Detener Mic" else "Hablar (Mic)")
-                    }
-                    OutlinedButton(onClick = {
-                        if (vm.voiceController.hasMicPermission()) vm.triggerVoiceDictation()
-                        else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    }) {
-                        Text("Dictado Rápido")
-                    }
-                }
-
-                TextButton(onClick = { showAdvancedVoice = !showAdvancedVoice }) {
-                    Icon(if (showAdvancedVoice) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (showAdvancedVoice) "Ocultar Diagnóstico Voz" else "Diagnóstico Técnico de Audio")
-                }
-
-                if (showAdvancedVoice) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        "Fase: ${voiceTelemetry.phase.name} · TTS: ${if (voiceTelemetry.ttsReady) "OK" else "..."} · Barge-ins: ${voiceTelemetry.bargeInCount}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        if (isVoiceRunning) "Escuchando..." else "Habla con ${selectedBot.name}",
+                        fontSize = 22.sp,
+                        letterSpacing = (-0.4).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MbColors.TextPrimary,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { vm.runDiagnosticVadPulse() }) { Text("Probar Tono VAD + WAV") }
-                        if (voiceTelemetry.phase == VoicePipelinePhase.SPEAKING) {
-                            OutlinedButton(onClick = { vm.interruptVoice() }) { Text("Callar TTS") }
+                    Text(
+                        voiceTelemetry.statusText,
+                        fontSize = 13.sp,
+                        color = MbColors.TextSecondary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+
+                if (voiceTelemetry.lastTranscript.isNotBlank()) {
+                    MbCard(containerColor = MbColors.SurfaceElevated) {
+                        Text(
+                            "\"${voiceTelemetry.lastTranscript}\"",
+                            fontSize = 14.5.sp,
+                            color = MbColors.TextPrimary,
+                        )
+                    }
+                }
+
+                // Huge central tactile mic circle
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(74.dp)
+                        .clip(CircleShape)
+                        .background(if (isVoiceRunning) MbColors.Danger else MbColors.PureWhite)
+                        .border(0.75.dp, MbColors.Border, CircleShape)
+                        .mbClickable(pressedScale = 0.92f) {
+                            if (isVoiceRunning) vm.stopVoiceMic()
+                            else if (vm.voiceController.hasMicPermission()) vm.startVoiceMic()
+                            else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        },
+                ) {
+                    Icon(
+                        if (isVoiceRunning) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                        contentDescription = if (isVoiceRunning) "Detener micrófono" else "Hablar",
+                        tint = if (isVoiceRunning) MbColors.PureWhite else MbColors.PureBlack,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+                Text(
+                    if (isVoiceRunning) "Toca para detener" else "Toca para hablar",
+                    fontSize = 12.5.sp,
+                    color = MbColors.TextSecondary,
+                )
+
+                MbCard(containerColor = MbColors.Surface) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Leer respuestas en voz alta", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MbColors.TextPrimary)
+                            Text("El bot responde hablando automáticamente", fontSize = 12.sp, color = MbColors.TextSecondary)
+                        }
+                        Switch(checked = ttsAutoRead, onCheckedChange = { vm.setTtsAutoRead(it) })
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.mbClickable { showAdvancedVoice = !showAdvancedVoice },
+                ) {
+                    Text(
+                        if (showAdvancedVoice) "Ocultar diagnóstico" else "Opciones de audio",
+                        fontSize = 12.5.sp,
+                        color = MbColors.TextMuted,
+                    )
+                    Icon(
+                        if (showAdvancedVoice) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = MbColors.TextMuted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                if (showAdvancedVoice) {
+                    MbCard {
+                        Text(
+                            "Estado: ${voiceTelemetry.phase.name} · Voz lista: ${if (voiceTelemetry.ttsReady) "Sí" else "Cargando"}",
+                            fontSize = 12.sp,
+                            color = MbColors.TextSecondary,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MbSecondaryButton(text = "Dictado rápido", onClick = {
+                                if (vm.voiceController.hasMicPermission()) vm.triggerVoiceDictation()
+                                else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            })
+                            if (voiceTelemetry.phase == VoicePipelinePhase.SPEAKING) {
+                                MbSecondaryButton(text = "Silenciar", onClick = { vm.interruptVoice() })
+                            }
                         }
                     }
                 }
             }
         }
+        Spacer(Modifier.height(20.dp))
     }
 }

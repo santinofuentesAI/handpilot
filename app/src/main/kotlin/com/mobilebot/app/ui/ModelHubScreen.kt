@@ -182,8 +182,8 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
         item {
             Spacer(Modifier.height(4.dp))
             MbSectionHeader(
-                title = "Catálogo GGUF y Visión (${filteredDownloadables.size})",
-                subtitle = "Elige el modelo que quieras instalar en tu equipo.",
+                title = "Catálogo de modelos (${filteredDownloadables.size})",
+                subtitle = "Descarga los que necesites. Funcionan sin internet.",
             )
             Spacer(Modifier.height(8.dp))
             MbSegmentedToggle(
@@ -202,9 +202,9 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
         items(filteredDownloadables, key = { it.id }) { spec ->
             val compat = ModelCatalog.evaluateCompatibility(spec, profile)
             val badgeText = when (compat) {
-                CompatibilityStatus.FLUID -> "Fluido"
-                CompatibilityStatus.SWAP_REQUIRED -> "Swap anti-OOM"
-                CompatibilityStatus.BLOCKED_OOM_RISK -> "Excede RAM"
+                CompatibilityStatus.FLUID -> "Rápido en tu celular"
+                CompatibilityStatus.SWAP_REQUIRED -> "Funciona bien"
+                CompatibilityStatus.BLOCKED_OOM_RISK -> "Necesita más memoria"
             }
             val badgeColor = when (compat) {
                 CompatibilityStatus.FLUID -> MbColors.Success

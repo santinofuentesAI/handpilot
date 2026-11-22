@@ -21,16 +21,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubble
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,7 +42,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -55,7 +52,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mobilebot.app.ui.BookStudyScreen
 import com.mobilebot.app.ui.BotsAndModelsScreen
 import com.mobilebot.app.ui.ChatScreen
-import com.mobilebot.app.ui.ComputerAndCanvasScreen
 import com.mobilebot.app.ui.ImagineAndVoiceScreen
 import com.mobilebot.app.ui.LearningAndSecurityScreen
 import com.mobilebot.app.ui.MbColors
@@ -111,9 +107,8 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
     val tabs = remember {
         listOf(
             DockTab("Chat", Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline),
-            DockTab("Libros", Icons.Rounded.MenuBook, Icons.Outlined.MenuBook),
+            DockTab("Libros", Icons.AutoMirrored.Rounded.MenuBook, Icons.AutoMirrored.Outlined.MenuBook),
             DockTab("Crear", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome),
-            DockTab("Utilidades", Icons.Rounded.Widgets, Icons.Outlined.Widgets),
             DockTab("Ajustes", Icons.Rounded.Tune, Icons.Outlined.Tune),
         )
     }
@@ -133,7 +128,7 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(58.dp)
-                        .padding(horizontal = 6.dp),
+                        .padding(horizontal = 10.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -157,7 +152,7 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                             Spacer(Modifier.height(3.dp))
                             Text(
                                 text = tab.label,
-                                fontSize = 10.5.sp,
+                                fontSize = 11.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (active) MbColors.PureWhite else MbColors.TextMuted,
                                 maxLines = 1,
@@ -179,8 +174,7 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                 0 -> ChatScreen(vm = vm, onNavigateTab = { selectedTab = it })
                 1 -> BookStudyScreen(vm)
                 2 -> ImagineAndVoiceScreen(vm)
-                3 -> ComputerAndCanvasScreen(vm)
-                4 -> SystemHubScreen(vm)
+                3 -> SystemHubScreen(vm)
             }
         }
     }
@@ -191,7 +185,7 @@ private fun SystemHubScreen(vm: MobileBotViewModel) {
     var section by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().background(MbColors.Bg)) {
         MbSegmentedToggle(
-            options = listOf("Mis Bots", "Modelos", "Avanzado"),
+            options = listOf("Mis Bots", "Modelos", "Más"),
             selectedIndex = section,
             onSelect = { section = it },
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -211,7 +205,7 @@ private fun AdvancedSettingsHub(vm: MobileBotViewModel) {
     var advSection by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().background(MbColors.Bg)) {
         MbSegmentedToggle(
-            options = listOf("Privacidad & Reglas", "Rutinas & MCP"),
+            options = listOf("Privacidad", "Rutinas y Conexiones"),
             selectedIndex = advSection,
             onSelect = { advSection = it },
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
