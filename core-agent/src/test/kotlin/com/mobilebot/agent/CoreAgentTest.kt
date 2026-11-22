@@ -1,0 +1,399 @@
+package com.mobilebot.agent
+
+import com.mobilebot.runtime.CpuCapabilities
+import com.mobilebot.runtime.DeviceProfiler
+import com.mobilebot.runtime.HardwareProbe
+import com.mobilebot.runtime.HeavySlotType
+import com.mobilebot.runtime.LocalModelSpec
+import com.mobilebot.runtime.MemorySnapshot
+import com.mobilebot.runtime.ModelSlotOrchestrator
+import com.mobilebot.runtime.NativeModelHandle
+import com.mobilebot.runtime.NativeModelLoader
+import com.mobilebot.runtime.RuntimeConstraints
+import com.mobilebot.runtime.ThermalStatus
+import com.mobilebot.security.ApprovalBroker
+import com.mobilebot.security.ApprovalResolution
+import com.mobilebot.security.AuditTrail
+import com.mobilebot.security.PolicyEngine
+import com.mobilebot.security.TaintOrigin
+import com.mobilebot.security.ToolCategory
+import com.mobilebot.selfimprove.DistilledInsight
+import com.mobilebot.selfimprove.FailureJournal
+import com.mobilebot.selfimprove.IdleReflectionEngine
+import com.mobilebot.selfimprove.InstinctStore
+import com.mobilebot.selfimprove.ModelCalibrator
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.io.File
+import kotlin.io.path.createTempDirectory
+
+class CoreAgentTest {
+
+    private fun testProfiler(): DeviceProfiler = DeviceProfiler(
+        object : HardwareProbe {
+            override fun readMemorySnapshot() = MemorySnapshot(4096L, 2100L)
+            override fun readCpuCapabilities() = CpuCapabilities(8, true, false, true, false)
+            override fun readThermalStatus() = ThermalStatus.NONE
+            override fun readBatteryPercent() = 85
+            override fun isCharging() = false
+        }
+    )
+
+    private fun sampleTools(): List<AgentTool> {
+        val schema = buildJsonObject {
+            put("type", "object")
+            putJsonObject("properties") {
+                putJsonObject("query") { put("type", "string") }
+            }
+        }
+        return listOf(
+            object : AgentTool {
+                override val spec = AgentToolSpec("web_search", "Buscar en internet", ToolCategory.WEB_NAVIGATE, schema, listOf("buscar", "web", "noticias"), TaintOrigin.UNTRUSTED_WEB)
+                override suspend fun execute(args: JsonObject) = ToolExecutionResult("web_search", true, "Resultado para ${args["query"]?.jsonPrimitive?.content}", TaintOrigin.UNTRUSTED_WEB)
+            },
+            object : AgentTool {
+                override val spec = AgentToolSpec("run_shell", "Ejecutar comando terminal", ToolCategory.SHELL_EXEC, schema, listOf("terminal", "shell", "bash"))
+                override suspend fun execute(args: JsonObject) = ToolExecutionResult("run_shell", true, "ok: executed")
+            },
+            object : AgentTool {
+                override val spec = AgentToolSpec("generate_image", "Generar imagen local", ToolCategory.WORKSPACE_WRITE, schema, listOf("imagen", "dibujar", "foto"))
+                override suspend fun execute(args: JsonObject) = ToolExecutionResult("generate_image", true, "Guardada", artifactsProduced = listOf("/workspace/out.png"))
+            },
+        )
+    }
+
+    @Test
+    fun `ToolFilter narrows tools and GbnfSchemaGenerator produces valid grammar`() {
+        val tools = sampleTools()
+        val filtered = ToolFilter().selectTopTools("genera una foto de un gato", tools, allowedToolNames = null, maxTools = 1)
+        assertEquals(listOf("generate_image"), filtered.map { it.spec.name })
+
+        val gbnf = GbnfSchemaGenerator.generateToolOrTextGrammar(filtered.map { it.spec })
+        assertTrue(gbnf.contains("root ::= tool-call | text-reply"))
+        assertTrue(gbnf.contains("generate_image"))
+        assertTrue(gbnf.contains("\\\"query\\\""))
+    }
+
+    @Test
+    fun `GroupCoordinator resolves @mentions without duplicates`() {
+        val bots = mapOf(
+            "coder" to BotProfile("coder", "Coder", "Dev", "sys"),
+            "art" to BotProfile("art", "Disenador", "Art", "sys"),
+        )
+        val coordinator = GroupCoordinator(bots)
+        val targets = coordinator.resolveTargetBots("@Disenador y @Coder hagan el logo", defaultBotId = "coder")
+        assertEquals(listOf("art", "coder"), targets.map { it.id })
+    }
+
+    @Test
+    fun `HttpApiLlmBackend parses OpenAI-compatible xAI response and tool calls`() = runTest {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "choices": [{
+                    "message": {
+                      "role": "assistant",
+                      "content": "Listo, consultado."
+                    }
+                  }]
+                }
+                """.trimIndent()
+            )
+        )
+        server.start()
+        try {
+            val apiBackend = HttpApiLlmBackend()
+            val cfg = BotBrainConfig(
+                mode = BrainMode.API_ONLY,
+                apiProvider = ApiProviderKind.XAI_GROK,
+                apiBaseUrl = server.url("/v1").toString(),
+                apiKey = "xai-test-key",
+            )
+            var out = ""
+            apiBackend.streamCompletion(LlmRequest(listOf(ChatTurnMessage("user", "hola")), emptyList()), cfg).collect { ev ->
+                if (ev is LlmStreamEvent.Completed) out = ev.fullText
+            }
+            assertEquals("Listo, consultado.", out)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `AgentOrchestrator runs local SLM tool call through ApprovalBroker and updates avatar states`() = runTest {
+        val profiler = testProfiler()
+        var turnCount = 0
+        val loader = object : NativeModelLoader {
+            override suspend fun load(spec: LocalModelSpec, constraints: RuntimeConstraints): NativeModelHandle =
+                object : LocalLlamaBridge {
+                    override val modelId = spec.id
+                    override val slotType = HeavySlotType.TEXT_LLM
+                    override val estimatedRamMb = spec.estimatedPeakRamMb
+                    override suspend fun saveSnapshotIfSupported() = true
+                    override suspend fun unload() {}
+                    override fun generateTokens(prompt: String, gbnfGrammar: String?, maxTokens: Int, temperature: Float, onToken: (String) -> Unit): String {
+                        turnCount++
+                        return if (turnCount == 1) {
+                            "<tool_call>{\"name\":\"run_shell\",\"arguments\":{\"query\":\"ls -la\"}}</tool_call>"
+                        } else {
+                            "Archivos listados correctamente."
+                        }
+                    }
+                }
+        }
+
+        val slotOrch = ModelSlotOrchestrator(profiler, loader)
+        val localBackend = LocalSlotLlmBackend(slotOrch)
+        val apiBackend = HttpApiLlmBackend()
+        val calibrator = ModelCalibrator()
+        val router = HybridBrainRouter(localBackend, apiBackend, profiler, calibrator)
+
+        val audit = AuditTrail()
+        val approvalBroker = ApprovalBroker(audit)
+        val policy = PolicyEngine()
+        val journal = FailureJournal()
+        val instincts = InstinctStore(policy)
+        val reflection = IdleReflectionEngine(journal, instincts) { emptyList() }
+
+        val orchestrator = AgentOrchestrator(
+            router = router,
+            toolFilter = ToolFilter(),
+            policyEngine = policy,
+            approvalBroker = approvalBroker,
+            auditTrail = audit,
+            instinctStore = instincts,
+            reflectionEngine = reflection,
+            failureJournal = journal,
+            calibrator = calibrator,
+            tools = sampleTools(),
+        )
+
+        val bot = BotProfile("ops", "Ops", "Sysadmin", "Ayudante terminal", BotBrainConfig(mode = BrainMode.LOCAL_ONLY))
+
+        var resultMsg: ThreadMessage? = null
+        val job = launch {
+            resultMsg = orchestrator.runTurn("thread-1", bot, "ejecuta shell ls -la", taskCategory = "shell").getOrThrow()
+        }
+
+        // Wait until approval gate triggers
+        while (approvalBroker.pendingApprovals.value.isEmpty()) {
+            testScheduler.advanceUntilIdle()
+            kotlinx.coroutines.delay(5)
+        }
+        assertEquals("alerting", orchestrator.botVisualStates.value["ops"])
+        val reqId = approvalBroker.pendingApprovals.value.first().id
+        approvalBroker.resolve(reqId, ApprovalResolution.APPROVED_ONCE)
+
+        job.join()
+        assertEquals("Archivos listados correctamente.", resultMsg?.content)
+        assertEquals("finished", orchestrator.botVisualStates.value["ops"])
+        assertTrue(audit.entries.value.size >= 2)
+    }
+
+    @Test
+    fun `routes local multimodal images to VISION_VLM with OCR context and generates local plus API images`() = runTest {
+        val tempDir = createTempDirectory("agent_vision_test").toFile()
+        val server = MockWebServer()
+        try {
+            val ppm = File(tempDir, "sample.ppm")
+            ppm.outputStream().use { out ->
+                out.write("P6\n4 4\n255\n".toByteArray(Charsets.US_ASCII))
+                out.write(ByteArray(4 * 4 * 3) { 120 })
+            }
+            val encoded = ImagePayloadEncoder.encodeForMultimodalApi(ppm)
+            assertEquals("image/png", encoded?.mimeType)
+            assertTrue(encoded!!.base64Data.isNotBlank())
+
+            val loadedSlots = mutableListOf<HeavySlotType>()
+            val loader = object : NativeModelLoader {
+                override suspend fun load(spec: LocalModelSpec, constraints: RuntimeConstraints): NativeModelHandle {
+                    loadedSlots += spec.slotType
+                    return object : LocalVisionBridge {
+                        override val modelId = spec.id
+                        override val slotType = spec.slotType
+                        override val estimatedRamMb = spec.estimatedPeakRamMb
+                        override suspend fun saveSnapshotIfSupported() = false
+                        override suspend fun unload() {}
+                        override fun describeImage(prompt: String, imagePath: String, maxTokens: Int, temperature: Float): String =
+                            "VLM saw [$prompt]"
+                    }
+                }
+            }
+            val ocr = object : OcrExtractor {
+                override suspend fun extractText(imageFile: File) = Result.success("FACTURA TOTAL $99")
+            }
+            val orch = ModelSlotOrchestrator(testProfiler(), loader)
+            val localBackend = LocalSlotLlmBackend(orch, ocrExtractor = ocr)
+
+            var vlmReply = ""
+            localBackend.streamCompletion(
+                LlmRequest(listOf(ChatTurnMessage("user", "Que dice?", imagePaths = listOf(ppm.absolutePath))), emptyList()),
+                BotBrainConfig(mode = BrainMode.LOCAL_ONLY),
+            ).collect { ev ->
+                if (ev is LlmStreamEvent.Completed) vlmReply = ev.fullText
+            }
+            assertTrue(loadedSlots.contains(HeavySlotType.VISION_VLM))
+            assertTrue(vlmReply.contains("FACTURA TOTAL $99"))
+
+            // Local diffusion + PNG output conversion
+            val diffBridge = object : LocalDiffusionBridge {
+                override fun generateImage(
+                    spec: LocalModelSpec,
+                    prompt: String,
+                    negativePrompt: String,
+                    initImagePath: String?,
+                    outputFile: File,
+                    width: Int,
+                    height: Int,
+                    steps: Int,
+                    cfgScale: Float,
+                    strength: Float,
+                    seed: Long,
+                    onStep: (Int, Int) -> Unit,
+                ): Boolean {
+                    repeat(steps) { s -> onStep(s + 1, steps) }
+                    outputFile.outputStream().use { out ->
+                        out.write("P6\n$width $height\n255\n".toByteArray(Charsets.US_ASCII))
+                        out.write(ByteArray(width * height * 3) { 80 })
+                    }
+                    return true
+                }
+            }
+            val imgGen = HybridImageGenerator(diffBridge, orch, testProfiler(), tempDir)
+            var localGenDone: ImageGenerationEvent.Completed? = null
+            imgGen.generate(ImageGenerationRequest(prompt = "gato", width = 16, height = 16, steps = 2)).collect { ev ->
+                if (ev is ImageGenerationEvent.Completed) localGenDone = ev
+            }
+            assertTrue(localGenDone!!.outputFile.extension == "png" && localGenDone!!.outputFile.isFile)
+
+            // Remote API image generation via MockWebServer
+            val b64Png = encoded.base64Data
+            server.enqueue(MockResponse().setBody("""{"data":[{"b64_json":"$b64Png"}]}"""))
+            server.start()
+            var apiGenDone: ImageGenerationEvent.Completed? = null
+            imgGen.generate(
+                ImageGenerationRequest(
+                    prompt = "futuro",
+                    preferRemoteApi = true,
+                    brainConfig = BotBrainConfig(
+                        mode = BrainMode.API_ONLY,
+                        apiBaseUrl = server.url("/v1").toString(),
+                        apiKey = "test-key",
+                    ),
+                )
+            ).collect { ev ->
+                if (ev is ImageGenerationEvent.Completed) apiGenDone = ev
+            }
+            assertTrue(apiGenDone!!.outputFile.isFile)
+            assertTrue(apiGenDone!!.backendUsed.startsWith("api:"))
+        } finally {
+            server.shutdown()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `persists turn checkpoints across restarts and invokes remember-bot policy callback`() = runTest {
+        val cpDir = createTempDirectory("agent_cp_test").toFile()
+        try {
+            val cpStore = FileBackedCheckpointStore(cpDir)
+            cpStore.save(
+                TurnCheckpoint(
+                    threadId = "t-restart",
+                    botId = "coder",
+                    stepIndex = 2,
+                    pendingUserPrompt = "despliega script",
+                    transcript = listOf(ChatTurnMessage("user", "despliega script")),
+                    status = "WAITING_APPROVAL",
+                )
+            )
+            val reloadedCpStore = FileBackedCheckpointStore(cpDir)
+            val interrupted = reloadedCpStore.listInterrupted()
+            assertEquals(1, interrupted.size)
+            assertEquals(2, interrupted[0].stepIndex)
+
+            var rememberedTool: String? = null
+            val profiler = testProfiler()
+            var turn = 0
+            val loader = object : NativeModelLoader {
+                override suspend fun load(spec: LocalModelSpec, constraints: RuntimeConstraints): NativeModelHandle =
+                    object : LocalLlamaBridge {
+                        override val modelId = spec.id
+                        override val slotType = HeavySlotType.TEXT_LLM
+                        override val estimatedRamMb = spec.estimatedPeakRamMb
+                        override suspend fun saveSnapshotIfSupported() = true
+                        override suspend fun unload() {}
+                        override fun generateTokens(prompt: String, gbnfGrammar: String?, maxTokens: Int, temperature: Float, onToken: (String) -> Unit): String {
+                            turn++
+                            return if (turn == 1) "<tool_call>{\"name\":\"run_shell\",\"arguments\":{\"query\":\"pwd\"}}</tool_call>"
+                            else "Hecho."
+                        }
+                    }
+            }
+            val orch = ModelSlotOrchestrator(profiler, loader)
+            val router = HybridBrainRouter(LocalSlotLlmBackend(orch), HttpApiLlmBackend(), profiler, ModelCalibrator())
+            val audit = AuditTrail()
+            val broker = ApprovalBroker(audit)
+            val journal = FailureJournal()
+            val instincts = InstinctStore(PolicyEngine())
+            val orchestrator = AgentOrchestrator(
+                router = router,
+                toolFilter = ToolFilter(),
+                policyEngine = PolicyEngine(),
+                approvalBroker = broker,
+                auditTrail = audit,
+                instinctStore = instincts,
+                reflectionEngine = IdleReflectionEngine(journal, instincts) { emptyList() },
+                failureJournal = journal,
+                calibrator = ModelCalibrator(),
+                checkpointStore = reloadedCpStore,
+                tools = sampleTools(),
+                onRememberBotRule = { _, tool, _, _ -> rememberedTool = tool },
+            )
+            val bot = BotProfile("ops", "Ops", "Sys", "sys", BotBrainConfig(mode = BrainMode.LOCAL_ONLY))
+            val job = launch { orchestrator.runTurn("t-rem", bot, "ejecuta shell pwd", taskCategory = "shell").getOrThrow() }
+            while (broker.pendingApprovals.value.isEmpty()) {
+                testScheduler.advanceUntilIdle()
+                kotlinx.coroutines.delay(5)
+            }
+            broker.resolve(broker.pendingApprovals.value.first().id, ApprovalResolution.APPROVED_REMEMBER_BOT)
+            job.join()
+            assertEquals("run_shell", rememberedTool)
+        } finally {
+            cpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `StarterLocalAssistant routes offline image and book RAG tool calls cleanly`() {
+        val promptImg = """
+            <|im_start|>system
+            Eres GrokLite.
+            - generate_image: Genera una imagen offline
+            - rag_book_search: Busca en libros PDF
+            <|im_end|>
+            <|im_start|>user
+            genera imagen gato neon
+            <|im_end|>
+        """.trimIndent()
+        val replyImg = StarterLocalAssistant.generateReply(promptImg)
+        val parsedImg = ToolCallParser.extract(replyImg)
+        assertEquals("generate_image", parsedImg?.name)
+
+        val promptBook = promptImg.replace("genera imagen gato neon", "busca en mi libro pdf sobre RAG")
+        val replyBook = StarterLocalAssistant.generateReply(promptBook)
+        assertEquals("rag_book_search", ToolCallParser.extract(replyBook)?.name)
+    }
+}

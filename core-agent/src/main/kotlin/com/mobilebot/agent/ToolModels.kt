@@ -1,0 +1,167 @@
+package com.mobilebot.agent
+
+import com.mobilebot.security.TaintOrigin
+import com.mobilebot.security.ToolCategory
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+@Serializable
+data class ToolExecutionResult(
+    val toolName: String,
+    val success: Boolean,
+    val output: String,
+    val taint: TaintOrigin = TaintOrigin.BOT_INTERNAL,
+    val artifactsProduced: List<String> = emptyList(),
+)
+
+data class AgentToolSpec(
+    val name: String,
+    val description: String,
+    val category: ToolCategory,
+    val parametersSchema: JsonObject,
+    val keywords: List<String> = emptyList(),
+    val taintOutput: TaintOrigin = TaintOrigin.BOT_INTERNAL,
+)
+
+interface AgentTool {
+    val spec: AgentToolSpec
+    suspend fun execute(args: JsonObject): ToolExecutionResult
+}
+
+/**
+ * Selects only the top-K relevant tools for the current prompt so tiny 0.6B-1.7B SLMs
+ * never waste context window tokens or suffer tool-selection confusion.
+ */
+class ToolFilter {
+    fun selectTopTools(
+        userPrompt: String,
+        allTools: List<AgentTool>,
+        allowedToolNames: Set<String>?,
+        maxTools: Int = 5,
+    ): List<AgentTool> {
+        val eligible = if (allowedToolNames == null) allTools else allTools.filter { it.spec.name in allowedToolNames }
+        if (eligible.size <= maxTools) return eligible
+
+        val queryTokens = tokenize(userPrompt)
+        return eligible
+            .map { tool ->
+                val haystack = buildString {
+                    append(tool.spec.name.replace('_', ' ')).append(' ')
+                    append(tool.spec.description).append(' ')
+                    append(tool.spec.keywords.joinToString(" "))
+                }
+                val docTokens = tokenize(haystack)
+                val overlap = queryTokens.count { q -> docTokens.any { d -> d.startsWith(q) || q.startsWith(d) } }
+                val exactNameBoost = if (tool.spec.name.lowercase() in userPrompt.lowercase()) 4 else 0
+                tool to (overlap + exactNameBoost)
+            }
+            .sortedByDescending { it.second }
+            .take(maxTools)
+            .map { it.first }
+    }
+
+    private fun tokenize(text: String): Set<String> =
+        text.lowercase()
+            .split(Regex("[^a-z0-9áéíóúñ]+"))
+            .filter { it.length >= 2 }
+            .toSet()
+}
+
+/**
+ * Compiles filtered [AgentToolSpec] definitions into a `llama.cpp` GBNF grammar
+ * that guarantees syntactically valid `<tool_call>{"name":...,"arguments":{...}}</tool_call>`
+ * or plain text output on small quantized SLMs.
+ */
+object GbnfSchemaGenerator {
+    fun generateToolOrTextGrammar(tools: List<AgentToolSpec>): String {
+        if (tools.isEmpty()) {
+            return """
+                root ::= text-reply
+                text-reply ::= [^\x00]+
+            """.trimIndent()
+        }
+
+        return buildString {
+            appendLine("root ::= tool-call | text-reply")
+            appendLine("""text-reply ::= [^<] [^\x00]*""")
+            append("tool-call ::= \"<tool_call>\" ws (")
+            append(tools.indices.joinToString(" | ") { "call-$it" })
+            appendLine(") ws \"</tool_call>\"")
+
+            tools.forEachIndexed { idx, tool ->
+                val argsRule = emitObjectRule("args-$idx", tool.parametersSchema)
+                appendLine("call-$idx ::= \"{\" ws \"\\\"name\\\"\" ws \":\" ws \"\\\"${escapeLiteral(tool.name)}\\\"\" ws \",\" ws \"\\\"arguments\\\"\" ws \":\" ws args-$idx ws \"}\"")
+                appendLine(argsRule)
+            }
+
+            appendLine(
+                """
+                ws ::= [ \t\n\r]*
+                string ::= "\"" ([^"\\] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F]{4}))* "\""
+                number ::= "-"? ([0-9] | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+                integer ::= "-"? ([0-9] | [1-9] [0-9]*)
+                boolean ::= "true" | "false"
+                null ::= "null"
+                """.trimIndent()
+            )
+        }
+    }
+
+    private fun emitObjectRule(ruleName: String, schema: JsonObject): String {
+        val props = schema["properties"] as? JsonObject ?: JsonObject(emptyMap())
+        if (props.isEmpty()) {
+            return "$ruleName ::= \"{\" ws \"}\""
+        }
+        val required = (schema["required"] as? JsonArray)?.map { it.jsonPrimitive.content }?.toSet() ?: props.keys
+        val sb = StringBuilder()
+        val propRules = mutableListOf<String>()
+
+        val entries = props.entries.toList()
+        entries.forEachIndexed { idx, (propName, propElem) ->
+            val propObj = propElem.jsonObject
+            val valRuleName = "$ruleName-p$idx"
+            val valTypeRule = jsonSchemaTypeRule(propObj)
+            sb.appendLine("$valRuleName ::= \"\\\"${escapeLiteral(propName)}\\\"\" ws \":\" ws $valTypeRule")
+            propRules += valRuleName
+        }
+
+        sb.append("$ruleName ::= \"{\" ws ")
+        propRules.forEachIndexed { idx, pRule ->
+            val key = entries[idx].key
+            val isReq = key in required
+            if (idx > 0) sb.append(" (\",\" ws ") else if (!isReq) sb.append("(")
+            sb.append(pRule)
+            if (idx > 0 || !isReq) sb.append(if (isReq) ")" else ")?")
+            sb.append(" ")
+        }
+        sb.append("ws \"}\"")
+        return sb.toString()
+    }
+
+    private fun jsonSchemaTypeRule(prop: JsonObject): String {
+        val enumVals = prop["enum"] as? JsonArray
+        if (enumVals != null && enumVals.isNotEmpty()) {
+            return "(" + enumVals.joinToString(" | ") { "\"\\\"${escapeLiteral(it.jsonPrimitive.content)}\\\"\"" } + ")"
+        }
+        return when (prop["type"]?.jsonPrimitive?.content) {
+            "integer" -> "integer"
+            "number" -> "number"
+            "boolean" -> "boolean"
+            "array" -> {
+                val items = prop["items"] as? JsonObject
+                val itemRule = if (items != null) jsonSchemaTypeRule(items) else "string"
+                "\"[\" ws ($itemRule (ws \",\" ws $itemRule)*)? ws \"]\""
+            }
+            else -> "string"
+        }
+    }
+
+    private fun escapeLiteral(raw: String): String =
+        raw.replace("\\", "\\\\").replace("\"", "\\\"")
+}

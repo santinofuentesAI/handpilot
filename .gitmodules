@@ -1,0 +1,3 @@
+[submodule "native-engines/third_party/stable-diffusion.cpp"]
+	path = native-engines/third_party/stable-diffusion.cpp
+	url = https://github.com/leejet/stable-diffusion.cpp.git

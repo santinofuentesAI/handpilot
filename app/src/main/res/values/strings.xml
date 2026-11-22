@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">MobileBot</string>
+    <string name="a11y_service_description">Permite a MobileBot leer pantallas e interactuar por botones sólo cuando tú lo apruebas explícitamente.</string>
+</resources>

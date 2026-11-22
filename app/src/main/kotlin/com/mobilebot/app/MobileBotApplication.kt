@@ -1,0 +1,553 @@
+package com.mobilebot.app
+
+import android.app.Application
+import android.content.ComponentCallbacks2
+import com.mobilebot.agent.AgentOrchestrator
+import com.mobilebot.agent.AgentTool
+import com.mobilebot.agent.AgentToolSpec
+import com.mobilebot.agent.BotBrainConfig
+import com.mobilebot.agent.BotProfile
+import com.mobilebot.agent.BrainMode
+import com.mobilebot.agent.ChatTurnMessage
+import com.mobilebot.agent.FileBackedCheckpointStore
+import com.mobilebot.agent.HttpApiLlmBackend
+import com.mobilebot.agent.HybridBrainRouter
+import com.mobilebot.agent.HybridImageGenerator
+import com.mobilebot.agent.ImageGenerationEvent
+import com.mobilebot.agent.ImageGenerationRequest
+import com.mobilebot.agent.LlmRequest
+import com.mobilebot.agent.LlmStreamEvent
+import com.mobilebot.agent.LocalSlotLlmBackend
+import com.mobilebot.agent.ToolExecutionResult
+import com.mobilebot.agent.ToolFilter
+import com.mobilebot.app.data.MobileBotSqliteStores
+import com.mobilebot.app.media.AndroidPdfExtractor
+import com.mobilebot.app.media.AndroidVisionOcr
+import com.mobilebot.app.nativebridge.NativeEngineBridge
+import com.mobilebot.app.platform.AccessibilityScreenBridge
+import com.mobilebot.app.platform.AndroidHardwareProbe
+import com.mobilebot.app.platform.AndroidMobileBrowser
+import com.mobilebot.app.platform.AndroidTermuxBridge
+import com.mobilebot.app.platform.ApprovalNotificationHelper
+import com.mobilebot.app.platform.IdleReflectionWorker
+import com.mobilebot.app.platform.RoutineWorker
+import com.mobilebot.app.platform.StarterModelsInstaller
+import com.mobilebot.app.security.AndroidKeystoreOAuthStore
+import com.mobilebot.avatar.AvatarConfig
+import com.mobilebot.avatar.AvatarRecipeLoader
+import com.mobilebot.avatar.BotAvatarTheme
+import com.mobilebot.avatar.GlowPresets
+import com.mobilebot.ecosystem.BookRagEngine
+import com.mobilebot.ecosystem.DeepSearchEngine
+import com.mobilebot.ecosystem.McpHttpClient
+import com.mobilebot.ecosystem.McpServerConfig
+import com.mobilebot.ecosystem.MemoryEngine
+import com.mobilebot.ecosystem.OAuthVault
+import com.mobilebot.ecosystem.RoutineManager
+import com.mobilebot.runtime.DeviceProfiler
+import com.mobilebot.runtime.ModelCatalog
+import com.mobilebot.runtime.ModelSlotOrchestrator
+import com.mobilebot.runtime.ResilientModelDownloader
+import com.mobilebot.runtime.TrimMemoryLevel
+import com.mobilebot.sandbox.EmbeddedShellEngine
+import com.mobilebot.sandbox.RemoteCompanionClient
+import com.mobilebot.sandbox.SandboxedJsRunner
+import com.mobilebot.sandbox.SandboxToolRegistry
+import com.mobilebot.sandbox.TakeoverSessionTracker
+import com.mobilebot.sandbox.TeachTaskRecorder
+import com.mobilebot.sandbox.WorkspaceManager
+import com.mobilebot.security.ApprovalBroker
+import com.mobilebot.security.AuditTrail
+import com.mobilebot.security.PolicyEngine
+import com.mobilebot.security.TaintOrigin
+import com.mobilebot.security.ToolCategory
+import com.mobilebot.selfimprove.DistilledInsight
+import com.mobilebot.selfimprove.FailureJournal
+import com.mobilebot.selfimprove.IdleReflectionEngine
+import com.mobilebot.selfimprove.InstinctStore
+import com.mobilebot.selfimprove.ModelCalibrator
+import com.mobilebot.selfimprove.SkillSelfPatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import java.io.File
+
+@Serializable
+data class PersistedBotState(
+    val bots: List<BotProfile>,
+    val themes: Map<String, BotAvatarTheme>,
+)
+
+class AppContainer(val app: Application) {
+    val modelsDir = File(app.filesDir, "models")
+    val snapshotsDir = File(app.filesDir, "kv_snapshots")
+    val workspaceDir = File(app.filesDir, "bots_workspace")
+    val booksLibraryDir = File(app.filesDir, "books_library")
+    val checkpointsDir = File(app.filesDir, "turn_checkpoints")
+    val botStateFile = File(app.filesDir, "bot_profiles.json")
+
+    private val persistJson = Json { ignoreUnknownKeys = true; prettyPrint = true }
+
+    val db = MobileBotSqliteStores(app)
+    val checkpointStore = FileBackedCheckpointStore(checkpointsDir)
+
+    val hardwareProbe = AndroidHardwareProbe(app)
+    val profiler = DeviceProfiler(hardwareProbe)
+    val nativeBridge = NativeEngineBridge(modelsDir, snapshotsDir)
+    val slotOrchestrator = ModelSlotOrchestrator(profiler, nativeBridge)
+    val downloader = ResilientModelDownloader(modelsDir)
+    val visionOcr = AndroidVisionOcr(app)
+
+    init {
+        StarterModelsInstaller.ensureStarterModels(app, modelsDir)
+    }
+
+    val avatarConfig: AvatarConfig by lazy { AvatarRecipeLoader.loadFromResources() }
+
+    val auditTrail = AuditTrail(persistence = db)
+    val policyEngine = PolicyEngine()
+    val approvalBroker = ApprovalBroker(auditTrail)
+    val approvalNotifier = ApprovalNotificationHelper(app)
+
+    val failureJournal = FailureJournal(persistence = db)
+    val instinctStore = InstinctStore(policyEngine, persistence = db)
+    val skillPatcher = SkillSelfPatcher(persistence = db)
+    val calibrator = ModelCalibrator()
+    val reflectionEngine = IdleReflectionEngine(failureJournal, instinctStore, persistence = db) { entries ->
+        entries.map { e ->
+            DistilledInsight(
+                taskCategory = e.taskCategory,
+                toolName = e.toolName,
+                symptom = e.symptom,
+                rootCause = "Detectado automáticamente en sesión (${e.kind.name})",
+                fix = e.correctionOrFix ?: "Validar parámetros o escalar modelo si persiste",
+                candidateRule = e.correctionOrFix?.let { "En ${e.taskCategory}: $it" },
+                botId = e.botId,
+                isUntrustedOrigin = e.taint != TaintOrigin.TRUSTED_USER,
+            )
+        }
+    }
+
+    val workspace = WorkspaceManager(workspaceDir)
+    val teachRecorder = TeachTaskRecorder()
+    val takeoverTracker = TakeoverSessionTracker()
+    val mobileBrowser = AndroidMobileBrowser(teachRecorder)
+    val termuxBridge = AndroidTermuxBridge(app)
+
+    @Volatile
+    var companionEndpoint: String = db.getSetting("companion_url", "")
+        private set
+
+    @Volatile
+    var companionToken: String = db.getSetting("companion_token", "")
+        private set
+
+    fun updateCompanionSettings(url: String, token: String) {
+        companionEndpoint = url.trim()
+        companionToken = token.trim()
+        db.setSetting("companion_url", companionEndpoint)
+        db.setSetting("companion_token", companionToken)
+    }
+
+    fun currentCompanionClient(): RemoteCompanionClient? =
+        companionEndpoint.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            ?.let { RemoteCompanionClient(it, companionToken) }
+
+    val shellEngine = EmbeddedShellEngine(
+        workspace = workspace,
+        quickJsRunner = SandboxedJsRunner(workspace),
+        termuxBridge = termuxBridge,
+        companionProvider = { currentCompanionClient() },
+    )
+    val pdfExtractor = AndroidPdfExtractor(app)
+    val memoryEngine = MemoryEngine(persistence = db)
+    val bookRag = BookRagEngine(memoryEngine, pdfExtractor)
+    val deepSearch = DeepSearchEngine(memoryEngine)
+    val routineManager = RoutineManager(persistence = db)
+    val oauthVault = OAuthVault(AndroidKeystoreOAuthStore(app))
+
+    private val _mcpServersFlow = MutableStateFlow(db.loadServers())
+    val mcpServersFlow = _mcpServersFlow.asStateFlow()
+
+    fun saveMcpServers(servers: List<McpServerConfig>) {
+        _mcpServersFlow.value = servers
+        db.saveServers(servers)
+    }
+
+    val imageGenerator = HybridImageGenerator(
+        localDiffusion = nativeBridge,
+        orchestrator = slotOrchestrator,
+        profiler = profiler,
+        outputDir = File(workspaceDir, "images"),
+    )
+
+    private val defaultBots: List<BotProfile> = listOf(
+        BotProfile(
+            id = "grok_lite",
+            name = "GrokLite",
+            role = "Asistente general & DeepSearch",
+            systemPrompt = "Eres GrokLite, asistente autónomo local-first conciso en español.",
+            brainConfig = BotBrainConfig(mode = BrainMode.HYBRID_SMART, localModelId = ModelCatalog.starterTextModel().id),
+            avatarShape = "sphere",
+            avatarSeed = 1,
+            accentArgb = 0xFF4F7CFF.toInt(),
+        ),
+        BotProfile(
+            id = "coder",
+            name = "Coder",
+            role = "Terminal, archivos & Skills",
+            systemPrompt = "Eres Coder, especialista en scripts, archivos del workspace y reparación de skills.",
+            brainConfig = BotBrainConfig(mode = BrainMode.HYBRID_SMART, localModelId = ModelCatalog.starterTextModel().id),
+            avatarShape = "hex",
+            avatarSeed = 42,
+            accentArgb = 0xFF00B894.toInt(),
+        ),
+        BotProfile(
+            id = "disenador",
+            name = "Diseñador",
+            role = "Imágenes locales & Presentaciones",
+            systemPrompt = "Eres Diseñador, creas imágenes offline y diapositivas claras.",
+            brainConfig = BotBrainConfig(mode = BrainMode.LOCAL_ONLY, localModelId = ModelCatalog.starterTextModel().id),
+            avatarShape = "squircle",
+            avatarSeed = 99,
+            accentArgb = 0xFF9B59B6.toInt(),
+        ),
+    )
+
+    private val defaultThemes: Map<String, BotAvatarTheme> = mapOf(
+        "grok_lite" to BotAvatarTheme(
+            shapeName = "sphere",
+            glow = GlowPresets.GROK_BLUE,
+            accentArgb = 0xFF4F7CFF.toInt(),
+        ),
+        "coder" to BotAvatarTheme(
+            shapeName = "hex",
+            glow = GlowPresets.CODER_EMERALD,
+            accentArgb = 0xFF00B894.toInt(),
+        ),
+        "disenador" to BotAvatarTheme(
+            shapeName = "squircle",
+            glow = GlowPresets.DESIGN_AMETHYST,
+            accentArgb = 0xFF9B59B6.toInt(),
+        ),
+    )
+
+    private val initialLoadedState: PersistedBotState = loadPersistedBots()
+    private val _botsFlow = MutableStateFlow(initialLoadedState.bots)
+    val botsFlow = _botsFlow.asStateFlow()
+
+    private val _themesFlow = MutableStateFlow(initialLoadedState.themes)
+    val themesFlow = _themesFlow.asStateFlow()
+
+    val initialBots: List<BotProfile> get() = _botsFlow.value
+    val initialThemes: Map<String, BotAvatarTheme> get() = _themesFlow.value
+
+    fun updateAndPersistBotState(bots: List<BotProfile>, themes: Map<String, BotAvatarTheme>) {
+        _botsFlow.value = bots
+        _themesFlow.value = themes
+        runCatching {
+            botStateFile.parentFile?.mkdirs()
+            botStateFile.writeText(persistJson.encodeToString(PersistedBotState(bots, themes)))
+        }
+    }
+
+    fun saveBotState(bots: List<BotProfile>, themes: Map<String, BotAvatarTheme>) =
+        updateAndPersistBotState(bots, themes)
+
+    private fun loadPersistedBots(): PersistedBotState {
+        if (!botStateFile.isFile) return PersistedBotState(defaultBots, defaultThemes)
+        return runCatching {
+            persistJson.decodeFromString<PersistedBotState>(botStateFile.readText())
+        }.getOrElse {
+            PersistedBotState(defaultBots, defaultThemes)
+        }
+    }
+
+    private val extraEcosystemTools: List<AgentTool> = listOf(
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "deep_search",
+                description = "Investiga en web secuencialmente y guarda fuentes en memoria",
+                category = ToolCategory.WEB_NAVIGATE,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") { putJsonObject("query") { put("type", "string") } }
+                },
+                keywords = listOf("buscar", "internet", "investigar", "deepsearch", "noticias"),
+                taintOutput = TaintOrigin.UNTRUSTED_WEB,
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val q = args["query"]?.jsonPrimitive?.content.orEmpty()
+                val report = deepSearch.searchSequential(q, "grok_lite")
+                return ToolExecutionResult(spec.name, true, report.synthesizedMarkdown, taint = TaintOrigin.UNTRUSTED_WEB)
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "generate_image",
+                description = "Genera una imagen offline en el celular liberando LLM automáticamente",
+                category = ToolCategory.WORKSPACE_WRITE,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") { putJsonObject("prompt") { put("type", "string") } }
+                },
+                keywords = listOf("imagen", "generar", "dibujar", "foto", "arte"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val prompt = args["prompt"]?.jsonPrimitive?.content ?: "abstract art"
+                var done: ImageGenerationEvent.Completed? = null
+                var failErr: Throwable? = null
+                val tier = profiler.snapshotProfile().constraints.tier
+                val downloadedSpec = ModelCatalog.defaultModels
+                    .filter { it.modality == com.mobilebot.runtime.ModelModality.IMAGE_DIFFUSION }
+                    .firstOrNull { com.mobilebot.runtime.ResilientModelDownloader.isInstalled(modelsDir, it) }
+                    ?: ModelCatalog.recommendedDiffusionModel(tier)
+                val safeSide = (downloadedSpec.recommendedResolution ?: 384).coerceAtLeast(256)
+                val safeSteps = (downloadedSpec.recommendedSteps ?: 12).coerceAtLeast(2)
+                imageGenerator.generate(
+                    ImageGenerationRequest(
+                        prompt = prompt,
+                        width = safeSide,
+                        height = safeSide,
+                        steps = safeSteps,
+                        preferredModelId = downloadedSpec.id,
+                    )
+                ).collect { ev ->
+                    when (ev) {
+                        is ImageGenerationEvent.Completed -> done = ev
+                        is ImageGenerationEvent.Failed -> failErr = ev.error
+                        is ImageGenerationEvent.Progress -> Unit
+                    }
+                }
+                val resolved = done
+                return if (resolved != null) {
+                    val rel = resolved.outputFile.relativeTo(workspaceDir).path
+                    ToolExecutionResult(
+                        spec.name,
+                        true,
+                        "Imagen generada en $rel (${resolved.width}x${resolved.height}).",
+                        artifactsProduced = listOf(rel),
+                    )
+                } else {
+                    ToolExecutionResult(spec.name, false, "No se pudo generar imagen: ${failErr?.message}")
+                }
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "ocr_image",
+                description = "Extrae texto offline (OCR) e inspecciona una imagen del workspace",
+                category = ToolCategory.SAFE_READ,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") { putJsonObject("path") { put("type", "string") } }
+                },
+                keywords = listOf("ocr", "leer", "texto", "captura", "foto", "imagen"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val rel = args["path"]?.jsonPrimitive?.content.orEmpty()
+                val file = workspace.resolveSafe(rel)
+                val summary = visionOcr.inspectImage(file)
+                return ToolExecutionResult(spec.name, file.isFile, summary)
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "rag_book_search",
+                description = "Busca pasajes y citas exactas [Libro · p.X] en los PDF/EPUB/Markdown subidos por el usuario",
+                category = ToolCategory.SAFE_READ,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") { putJsonObject("query") { put("type", "string") } }
+                },
+                keywords = listOf("libro", "pdf", "epub", "rag", "estudio", "apuntes", "cita", "página"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val q = args["query"]?.jsonPrimitive?.content.orEmpty()
+                val ans = bookRag.askBooks(question = q, scopeId = "global", topK = 5)
+                val out = buildString {
+                    appendLine(ans.answerText)
+                    if (ans.citations.isNotEmpty()) {
+                        appendLine("\nCitas:")
+                        ans.citations.forEach { c ->
+                            appendLine("- [${c.bookTitle} · ${c.pageLabel}]: ${c.excerpt}")
+                        }
+                    }
+                }
+                return ToolExecutionResult(spec.name, true, out)
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "a11y_read_screen",
+                description = "Inspecciona la pantalla activa de Android vía AccessibilityService opt-in",
+                category = ToolCategory.A11Y_INTERACT,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {}
+                },
+                keywords = listOf("pantalla", "accesibilidad", "a11y", "nodos", "ui", "leer"),
+                taintOutput = TaintOrigin.UNTRUSTED_A11Y,
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val snap = AccessibilityScreenBridge.refreshSnapshot()
+                return ToolExecutionResult(spec.name, true, snap, taint = TaintOrigin.UNTRUSTED_A11Y)
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "a11y_click_ref",
+                description = "Hace tap seguro en un nodo [refId] de AccessibilityService previa aprobación",
+                category = ToolCategory.A11Y_INTERACT,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") { putJsonObject("refId") { put("type", "integer") } }
+                },
+                keywords = listOf("click", "tap", "pulsar", "accesibilidad", "a11y", "botón"),
+                taintOutput = TaintOrigin.UNTRUSTED_A11Y,
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val refId = args["refId"]?.jsonPrimitive?.content?.toIntOrNull()
+                    ?: return ToolExecutionResult(spec.name, false, "Falta refId entero")
+                val clicked = AccessibilityScreenBridge.clickNode(refId)
+                return ToolExecutionResult(
+                    spec.name,
+                    clicked,
+                    if (clicked) "Tap ejecutado sobre nodo [$refId]." else "No se encontró nodo clickable [$refId] o falta permiso Accesibilidad.",
+                    taint = TaintOrigin.UNTRUSTED_A11Y,
+                )
+            }
+        },
+    )
+
+    val allTools: List<AgentTool> =
+        SandboxToolRegistry.buildTools(workspace, shellEngine, mobileBrowser) + extraEcosystemTools
+
+    val localBackend = LocalSlotLlmBackend(slotOrchestrator, ocrExtractor = visionOcr)
+    val apiBackend = HttpApiLlmBackend()
+    val brainRouter = HybridBrainRouter(localBackend, apiBackend, profiler, calibrator)
+
+    suspend fun synthesizeTextWithBot(bot: BotProfile, prompt: String): String? {
+        val backend = brainRouter.chooseBackend(bot.brainConfig, "book_study", prompt.length)
+        val localSpec = ModelCatalog.defaultModels.firstOrNull { it.id == bot.brainConfig.localModelId }
+        if (backend is LocalSlotLlmBackend && (localSpec == null || localSpec.isBundledStarter)) {
+            return null
+        }
+        val req = LlmRequest(
+            messages = listOf(ChatTurnMessage("user", prompt)),
+            tools = emptyList(),
+            temperature = 0.25,
+            maxTokens = 450,
+            taskCategory = "book_study",
+        )
+        var text: String? = null
+        backend.streamCompletion(req, bot.brainConfig).collect { ev ->
+            if (ev is LlmStreamEvent.Completed) text = ev.fullText
+        }
+        return text?.takeIf { !it.startsWith("El modelo local") && it.isNotBlank() }
+    }
+
+    val agentOrchestrator = AgentOrchestrator(
+        router = brainRouter,
+        toolFilter = ToolFilter(),
+        policyEngine = policyEngine,
+        approvalBroker = approvalBroker,
+        auditTrail = auditTrail,
+        instinctStore = instinctStore,
+        reflectionEngine = reflectionEngine,
+        failureJournal = failureJournal,
+        calibrator = calibrator,
+        checkpointStore = checkpointStore,
+        tools = allTools,
+        onRememberBotRule = { botId, toolName, category, taint ->
+            val updatedBots = _botsFlow.value.map { bot ->
+                if (bot.id == botId) {
+                    bot.copy(policyConfig = policyEngine.rememberToolApproval(bot.policyConfig, toolName, category, taint))
+                } else {
+                    bot
+                }
+            }
+            updateAndPersistBotState(updatedBots, _themesFlow.value)
+        },
+    )
+
+    suspend fun syncMcpTools(): String = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val enabled = _mcpServersFlow.value.filter { it.enabled && it.url.isNotBlank() }
+        if (enabled.isEmpty()) {
+            agentOrchestrator.setDynamicTools(emptyList())
+            return@withContext "Sin servidores MCP activos (0 herramientas remotas)."
+        }
+        val discovered = mutableListOf<AgentTool>()
+        val statusLines = mutableListOf<String>()
+        for (srv in enabled) {
+            runCatching {
+                val client = McpHttpClient(srv.url, srv.bearerToken.takeIf { it.isNotBlank() })
+                client.listAsAgentTools()
+            }.fold(
+                onSuccess = { tools ->
+                    discovered += tools
+                    statusLines += "${srv.name}: ${tools.size} tools"
+                },
+                onFailure = { err ->
+                    statusLines += "${srv.name}: error (${err.message})"
+                },
+            )
+        }
+        agentOrchestrator.setDynamicTools(discovered)
+        statusLines.joinToString(" | ")
+    }
+}
+
+class MobileBotApplication : Application() {
+    lateinit var container: AppContainer
+        private set
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+        IdleReflectionWorker.schedule(this)
+        RoutineWorker.schedule(this)
+        appScope.launch {
+            runCatching { container.syncMcpTools() }
+        }
+        appScope.launch {
+            container.approvalBroker.pendingApprovals.collect { pending ->
+                container.approvalNotifier.syncPendingApprovals(pending)
+            }
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        @Suppress("DEPRECATION")
+        val mapped = when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> TrimMemoryLevel.RUNNING_CRITICAL
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> TrimMemoryLevel.BACKGROUND
+            level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> TrimMemoryLevel.UI_HIDDEN
+            else -> TrimMemoryLevel.RUNNING_LOW
+        }
+        appScope.launch {
+            container.slotOrchestrator.emergencyTrim(mapped)
+        }
+    }
+}

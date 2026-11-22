@@ -1,0 +1,403 @@
+package com.mobilebot.agent
+
+import com.mobilebot.avatar.BotAvatarTheme
+import com.mobilebot.security.ApprovalBroker
+import com.mobilebot.security.ApprovalRequest
+import com.mobilebot.security.ApprovalResolution
+import com.mobilebot.security.AuditEntry
+import com.mobilebot.security.AuditTrail
+import com.mobilebot.security.BotPolicyConfig
+import com.mobilebot.security.PermissionDecision
+import com.mobilebot.security.PolicyEngine
+import com.mobilebot.security.PromptGuard
+import com.mobilebot.security.TaintOrigin
+import com.mobilebot.security.ToolCategory
+import com.mobilebot.selfimprove.FailureEntry
+import com.mobilebot.selfimprove.FailureJournal
+import com.mobilebot.selfimprove.FailureKind
+import com.mobilebot.selfimprove.IdleReflectionEngine
+import com.mobilebot.selfimprove.InstinctStore
+import com.mobilebot.selfimprove.ModelCalibrator
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+
+@Serializable
+data class BotProfile(
+    val id: String,
+    val name: String,
+    val role: String,
+    val systemPrompt: String,
+    val brainConfig: BotBrainConfig = BotBrainConfig(),
+    val policyConfig: BotPolicyConfig = BotPolicyConfig(botId = id),
+    val allowedTools: Set<String>? = null,
+    val avatarShape: String = "sphere",
+    val avatarSeed: Int = 1,
+    val accentArgb: Int = 0xFF4F7CFF.toInt(),
+)
+
+@Serializable
+enum class MessageCardType {
+    NONE,
+    APPROVAL,
+    DIFF,
+    EMAIL_DRAFT,
+    IMAGE,
+    SLIDES,
+}
+
+@Serializable
+data class ThreadMessage(
+    val id: String = UUID.randomUUID().toString(),
+    val threadId: String,
+    val senderId: String,
+    val senderName: String,
+    val isUser: Boolean,
+    val content: String,
+    val cardType: MessageCardType = MessageCardType.NONE,
+    val attachmentPaths: List<String> = emptyList(),
+    val timestampMs: Long = System.currentTimeMillis(),
+)
+
+@Serializable
+data class TurnCheckpoint(
+    val threadId: String,
+    val botId: String,
+    val stepIndex: Int,
+    val pendingUserPrompt: String,
+    val transcript: List<ChatTurnMessage>,
+    val status: String, // "RUNNING" | "WAITING_APPROVAL" | "DONE" | "FAILED"
+)
+
+interface CheckpointStore {
+    fun save(checkpoint: TurnCheckpoint)
+    fun load(threadId: String): TurnCheckpoint?
+    fun listInterrupted(): List<TurnCheckpoint> = emptyList()
+    fun clear(threadId: String)
+}
+
+class InMemoryCheckpointStore : CheckpointStore {
+    private val map = LinkedHashMap<String, TurnCheckpoint>()
+    override fun save(checkpoint: TurnCheckpoint) { synchronized(map) { map[checkpoint.threadId] = checkpoint } }
+    override fun load(threadId: String): TurnCheckpoint? = synchronized(map) { map[threadId] }
+    override fun listInterrupted(): List<TurnCheckpoint> = synchronized(map) {
+        map.values.filter { it.status == "RUNNING" || it.status == "WAITING_APPROVAL" }
+    }
+    override fun clear(threadId: String) { synchronized(map) { map.remove(threadId) } }
+}
+
+/**
+ * Durable JSON file-backed checkpoint store surviving app crashes/process kills.
+ */
+class FileBackedCheckpointStore(private val dir: File) : CheckpointStore {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    init {
+        if (!dir.exists()) dir.mkdirs()
+    }
+
+    override fun save(checkpoint: TurnCheckpoint) {
+        File(dir, "${safeName(checkpoint.threadId)}.json").writeText(json.encodeToString(checkpoint))
+    }
+
+    override fun load(threadId: String): TurnCheckpoint? {
+        val f = File(dir, "${safeName(threadId)}.json")
+        if (!f.isFile) return null
+        return runCatching { json.decodeFromString<TurnCheckpoint>(f.readText()) }.getOrNull()
+    }
+
+    override fun listInterrupted(): List<TurnCheckpoint> =
+        dir.listFiles().orEmpty()
+            .filter { it.isFile && it.extension == "json" }
+            .mapNotNull { runCatching { json.decodeFromString<TurnCheckpoint>(it.readText()) }.getOrNull() }
+            .filter { it.status == "RUNNING" || it.status == "WAITING_APPROVAL" }
+
+    override fun clear(threadId: String) {
+        File(dir, "${safeName(threadId)}.json").delete()
+    }
+
+    private fun safeName(id: String): String = id.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+}
+
+/**
+ * Coordinates `@mention` routing across a group of specialized bots, sharing a single active
+ * local SLM slot sequentially so 4 GB phones never OOM during multi-bot collaboration.
+ */
+class GroupCoordinator(
+    private val botsById: Map<String, BotProfile>,
+) {
+    private val mentionRegex = Regex("@([\\p{L}0-9_-]+)")
+
+    fun resolveTargetBots(prompt: String, defaultBotId: String): List<BotProfile> {
+        val matches = mentionRegex.findAll(prompt).map { it.groupValues[1].lowercase() }.toList()
+        if (matches.isEmpty()) return listOfNotNull(botsById[defaultBotId])
+
+        val resolved = matches.mapNotNull { handle ->
+            botsById.values.firstOrNull {
+                it.id.lowercase() == handle || it.name.lowercase().replace(" ", "") == handle
+            }
+        }.distinctBy { it.id }
+
+        return resolved.ifEmpty { listOfNotNull(botsById[defaultBotId]) }
+    }
+}
+
+/**
+ * Executes an agent turn (`Observe -> Filter -> Inject Learnings -> Reason -> Policy/Approval -> Act -> Checkpoint`)
+ * while broadcasting live avatar states (`idle`, `thinking`, `searching`, `coding`, `alerting`, `finished`, `failed`).
+ */
+class AgentOrchestrator(
+    private val router: HybridBrainRouter,
+    private val toolFilter: ToolFilter,
+    private val policyEngine: PolicyEngine,
+    private val approvalBroker: ApprovalBroker,
+    private val auditTrail: AuditTrail,
+    private val instinctStore: InstinctStore,
+    private val reflectionEngine: IdleReflectionEngine,
+    private val failureJournal: FailureJournal,
+    private val calibrator: ModelCalibrator,
+    private val checkpointStore: CheckpointStore = InMemoryCheckpointStore(),
+    private val tools: List<AgentTool> = emptyList(),
+    private val onRememberBotRule: ((botId: String, toolName: String, category: ToolCategory, taint: TaintOrigin) -> Unit)? = null,
+) {
+    private val _botVisualStates = MutableStateFlow<Map<String, String>>(emptyMap())
+    val botVisualStates: StateFlow<Map<String, String>> = _botVisualStates.asStateFlow()
+
+    private val dynamicTools = CopyOnWriteArrayList<AgentTool>()
+
+    fun setDynamicTools(extraTools: List<AgentTool>) {
+        dynamicTools.clear()
+        dynamicTools.addAll(extraTools)
+    }
+
+    private fun currentTools(): List<AgentTool> {
+        if (dynamicTools.isEmpty()) return tools
+        val merged = LinkedHashMap<String, AgentTool>()
+        for (t in tools) merged[t.spec.name] = t
+        for (t in dynamicTools) merged[t.spec.name] = t
+        return merged.values.toList()
+    }
+
+    suspend fun runTurn(
+        threadId: String,
+        bot: BotProfile,
+        userPrompt: String,
+        history: List<ThreadMessage> = emptyList(),
+        taskCategory: String = "general",
+        maxSteps: Int = 6,
+        attachmentPaths: List<String> = emptyList(),
+    ): Result<ThreadMessage> {
+        setAvatarState(bot.id, "thinking")
+
+        val availableTools = currentTools()
+        val toolsByName = availableTools.associateBy { it.spec.name }
+        val selectedTools = toolFilter.selectTopTools(userPrompt, availableTools, bot.allowedTools, maxTools = 5)
+        val gbnf = GbnfSchemaGenerator.generateToolOrTextGrammar(selectedTools.map { it.spec })
+
+        val learnedRules = instinctStore.activeRulesForPrompt(bot.id, maxChars = 600)
+        val priorLessons = reflectionEngine.relevantLessons(userPrompt, limit = 2)
+
+        val systemBlock = buildString {
+            appendLine(bot.systemPrompt)
+            if (learnedRules.isNotEmpty()) {
+                appendLine("\n[Reglas aprendidas de sesiones anteriores]")
+                learnedRules.forEach { appendLine("- ${it.ruleText}") }
+            }
+            if (priorLessons.isNotEmpty()) {
+                appendLine("\n[Errores pasados a evitar]")
+                priorLessons.forEach { appendLine("- ${it.symptom} -> ${it.fix}") }
+            }
+        }
+
+        val transcript = mutableListOf(ChatTurnMessage("system", systemBlock))
+        for (h in history.takeLast(6)) {
+            transcript += ChatTurnMessage(
+                role = if (h.isUser) "user" else "assistant",
+                content = h.content,
+                imagePaths = h.attachmentPaths,
+            )
+        }
+        transcript += ChatTurnMessage("user", userPrompt, imagePaths = attachmentPaths)
+
+        var lastTaint = TaintOrigin.TRUSTED_USER
+        var finalText = ""
+        val producedAttachments = mutableListOf<String>()
+
+        for (step in 0 until maxSteps) {
+            checkpointStore.save(TurnCheckpoint(threadId, bot.id, step, userPrompt, transcript.toList(), "RUNNING"))
+
+            val totalChars = transcript.sumOf { it.content.length }
+            val backend = router.chooseBackend(bot.brainConfig, taskCategory, totalChars)
+            val req = LlmRequest(
+                messages = transcript,
+                tools = selectedTools.map { it.spec },
+                gbnfGrammar = if (backend is LocalSlotLlmBackend && !transcript.any { it.imagePaths.isNotEmpty() }) gbnf else null,
+                temperature = bot.brainConfig.temperature,
+                maxTokens = bot.brainConfig.maxTokens,
+                taskCategory = taskCategory,
+            )
+
+            var completed: LlmStreamEvent.Completed? = null
+            var failure: Throwable? = null
+            backend.streamCompletion(req, bot.brainConfig).collect { ev ->
+                when (ev) {
+                    is LlmStreamEvent.TokenDelta -> setAvatarState(bot.id, "streaming")
+                    is LlmStreamEvent.Completed -> completed = ev
+                    is LlmStreamEvent.Failed -> failure = ev.error
+                }
+            }
+
+            if (failure != null) {
+                calibrator.recordRun(bot.brainConfig.localModelId, taskCategory, succeededFirstTry = false, retriesUsed = 1, tokensPerSec = 0.0)
+                failureJournal.record(
+                    FailureEntry(
+                        botId = bot.id,
+                        modelId = bot.brainConfig.localModelId,
+                        taskCategory = taskCategory,
+                        toolName = null,
+                        kind = FailureKind.MODEL_LOW_CONFIDENCE,
+                        symptom = failure?.message ?: "Model execution error",
+                    )
+                )
+                setAvatarState(bot.id, "failed")
+                checkpointStore.save(TurnCheckpoint(threadId, bot.id, step, userPrompt, transcript.toList(), "FAILED"))
+                return Result.failure(failure!!)
+            }
+
+            val done = completed!!
+            val toolCall = done.parsedToolCall
+            if (toolCall == null) {
+                finalText = done.fullText.trim()
+                calibrator.recordRun(bot.brainConfig.localModelId, taskCategory, succeededFirstTry = step == 0, retriesUsed = step, tokensPerSec = done.tokensPerSec)
+                break
+            }
+
+            val tool = toolsByName[toolCall.name]
+            if (tool == null) {
+                failureJournal.record(
+                    FailureEntry(
+                        botId = bot.id,
+                        modelId = bot.brainConfig.localModelId,
+                        taskCategory = taskCategory,
+                        toolName = toolCall.name,
+                        kind = FailureKind.GBNF_RETRY,
+                        symptom = "Herramienta desconocida '${toolCall.name}'",
+                    )
+                )
+                transcript += ChatTurnMessage("tool", "Error: herramienta '${toolCall.name}' no disponible.")
+                continue
+            }
+
+            // Policy & Approval gate check before running any tool
+            val decision = policyEngine.evaluate(tool.spec.name, tool.spec.category, bot.policyConfig, lastTaint)
+            if (decision == PermissionDecision.DENY) {
+                transcript += ChatTurnMessage("tool", "Acción bloqueada por política de seguridad para ${tool.spec.name}.")
+                continue
+            }
+            if (decision == PermissionDecision.ASK_APPROVAL) {
+                setAvatarState(bot.id, "alerting")
+                checkpointStore.save(TurnCheckpoint(threadId, bot.id, step, userPrompt, transcript.toList(), "WAITING_APPROVAL"))
+                val approval = approvalBroker.requestApproval(
+                    ApprovalRequest(
+                        botId = bot.id,
+                        botName = bot.name,
+                        toolName = tool.spec.name,
+                        category = tool.spec.category,
+                        summary = "Ejecutar ${tool.spec.name}",
+                        argumentsPreview = toolCall.arguments.toString(),
+                        taint = lastTaint,
+                    )
+                )
+                if (approval == ApprovalResolution.APPROVED_REMEMBER_BOT) {
+                    onRememberBotRule?.invoke(bot.id, tool.spec.name, tool.spec.category, lastTaint)
+                }
+                if (approval != ApprovalResolution.APPROVED_ONCE && approval != ApprovalResolution.APPROVED_REMEMBER_BOT) {
+                    setAvatarState(bot.id, "blocked")
+                    transcript += ChatTurnMessage("tool", "El usuario rechazó ejecutar ${tool.spec.name}.")
+                    continue
+                }
+            }
+
+            setAvatarState(bot.id, visualStateForTool(tool.spec.name))
+            val started = System.currentTimeMillis()
+            val execResult = runCatching { tool.execute(toolCall.arguments) }.getOrElse { err ->
+                ToolExecutionResult(tool.spec.name, false, "Error ejecutando ${tool.spec.name}: ${err.message}")
+            }
+            val elapsed = System.currentTimeMillis() - started
+
+            auditTrail.record(
+                AuditEntry(
+                    botId = bot.id,
+                    toolName = tool.spec.name,
+                    category = tool.spec.category,
+                    argumentsSanitized = toolCall.arguments.toString(),
+                    taint = execResult.taint,
+                    decision = decision.name,
+                    outcome = if (execResult.success) "SUCCESS" else "ERROR",
+                    durationMs = elapsed,
+                )
+            )
+
+            if (!execResult.success) {
+                failureJournal.record(
+                    FailureEntry(
+                        botId = bot.id,
+                        modelId = bot.brainConfig.localModelId,
+                        taskCategory = taskCategory,
+                        toolName = tool.spec.name,
+                        kind = FailureKind.TOOL_ERROR,
+                        symptom = execResult.output.take(300),
+                        taint = execResult.taint,
+                    )
+                )
+            }
+
+            producedAttachments += execResult.artifactsProduced
+            if (PromptGuard.isUntrusted(execResult.taint)) {
+                lastTaint = execResult.taint
+            }
+            val observation = PromptGuard.wrapObservation(tool.spec.name, execResult.output, execResult.taint)
+            transcript += ChatTurnMessage("assistant", "<tool_call>{\"name\":\"${toolCall.name}\",\"arguments\":${toolCall.arguments}}</tool_call>")
+            transcript += ChatTurnMessage("tool", observation.wrappedText)
+            setAvatarState(bot.id, "thinking")
+        }
+
+        if (finalText.isBlank()) {
+            finalText = "Completé los pasos de herramientas solicitados."
+        }
+        checkpointStore.clear(threadId)
+        setAvatarState(bot.id, "finished")
+
+        return Result.success(
+            ThreadMessage(
+                threadId = threadId,
+                senderId = bot.id,
+                senderName = bot.name,
+                isUser = false,
+                content = finalText,
+                cardType = if (producedAttachments.any { it.endsWith(".png") }) MessageCardType.IMAGE else MessageCardType.NONE,
+                attachmentPaths = producedAttachments,
+            )
+        )
+    }
+
+    private fun visualStateForTool(toolName: String): String = when {
+        "search" in toolName || "web" in toolName || "rag" in toolName || "book" in toolName -> "searching"
+        "image" in toolName -> "working"
+        "write" in toolName || "slide" in toolName || "canvas" in toolName -> "writing"
+        "shell" in toolName || "code" in toolName -> "coding"
+        else -> "working"
+    }
+
+    private fun setAvatarState(botId: String, state: String) {
+        _botVisualStates.update { it + (botId to state) }
+    }
+}

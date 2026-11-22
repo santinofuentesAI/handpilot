@@ -1,0 +1,1530 @@
+package com.mobilebot.app.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.mobilebot.agent.ApiProviderKind
+import com.mobilebot.agent.BotProfile
+import com.mobilebot.agent.BrainMode
+import com.mobilebot.agent.GroupCoordinator
+import com.mobilebot.agent.ImageGenerationEvent
+import com.mobilebot.agent.ImageGenerationRequest
+import com.mobilebot.agent.MessageCardType
+import com.mobilebot.agent.ThreadMessage
+import com.mobilebot.agent.TurnCheckpoint
+import com.mobilebot.app.MobileBotApplication
+import com.mobilebot.app.media.AndroidPdfExtractor
+import com.mobilebot.app.media.AndroidPdfSlideExporter
+import com.mobilebot.app.media.BitmapCodec
+import com.mobilebot.app.platform.AccessibilityScreenBridge
+import com.mobilebot.app.platform.AgentForegroundService
+import com.mobilebot.app.platform.RoutineAlarmReceiver
+import com.mobilebot.app.platform.RoutineWorker
+import com.mobilebot.app.platform.StarterModelsInstaller
+import com.mobilebot.app.platform.UiA11yNode
+import com.mobilebot.app.voice.VoicePipelineController
+import com.mobilebot.app.voice.VoiceUiTelemetry
+import com.mobilebot.avatar.BotAvatarTheme
+import com.mobilebot.avatar.GlowConfig
+import com.mobilebot.ecosystem.BookStudyAnswer
+import com.mobilebot.ecosystem.IndexedBook
+import com.mobilebot.ecosystem.McpServerConfig
+import com.mobilebot.ecosystem.OAuthProvider
+import com.mobilebot.ecosystem.RoutineSpec
+import com.mobilebot.ecosystem.RoutineTriggerType
+import com.mobilebot.ecosystem.SkillManager
+import com.mobilebot.ecosystem.SlideDeckExporter
+import com.mobilebot.ecosystem.SlidePage
+import com.mobilebot.ecosystem.StudyFlashcard
+import com.mobilebot.ecosystem.StudyQuizQuestion
+import com.mobilebot.security.BotPolicyConfig
+import com.mobilebot.runtime.CompatibilityStatus
+import com.mobilebot.runtime.DeviceProfile
+import com.mobilebot.runtime.LocalModelSpec
+import com.mobilebot.runtime.ModelCatalog
+import com.mobilebot.runtime.ModelModality
+import com.mobilebot.runtime.ResilientModelDownloader
+import com.mobilebot.sandbox.FileEntryInfo
+import com.mobilebot.sandbox.FileSnapshotInfo
+import com.mobilebot.sandbox.ShellTier
+import com.mobilebot.security.ApprovalResolution
+import com.mobilebot.security.TaintOrigin
+import com.mobilebot.selfimprove.FailureEntry
+import com.mobilebot.selfimprove.FailureKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+
+class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
+    val c = (app as MobileBotApplication).container
+
+    private val _deviceProfile = MutableStateFlow(c.profiler.snapshotProfile())
+    val deviceProfile: StateFlow<DeviceProfile> = _deviceProfile.asStateFlow()
+
+    val bots: StateFlow<List<BotProfile>> = c.botsFlow
+    val themes: StateFlow<Map<String, BotAvatarTheme>> = c.themesFlow
+
+    private val _selectedBotId = MutableStateFlow("grok_lite")
+    val selectedBotId: StateFlow<String> = _selectedBotId.asStateFlow()
+
+    private val _messages = MutableStateFlow(
+        c.db.loadChatMessages("main").ifEmpty {
+            listOf(
+                ThreadMessage(
+                    threadId = "main",
+                    senderId = "grok_lite",
+                    senderName = "GrokLite",
+                    isUser = false,
+                    content = "¡Hola! Estoy listo en modo local + híbrido con persistencia SQLite. Usa terminal 3-niveles, Browser Live View, o @Coder / @Diseñador.",
+                )
+            )
+        }
+    )
+    val messages: StateFlow<List<ThreadMessage>> = _messages.asStateFlow()
+
+    private val _interruptedCheckpoints = MutableStateFlow<List<TurnCheckpoint>>(c.checkpointStore.listInterrupted())
+    val interruptedCheckpoints: StateFlow<List<TurnCheckpoint>> = _interruptedCheckpoints.asStateFlow()
+
+    private val _pendingChatImage = MutableStateFlow<File?>(null)
+    val pendingChatImage: StateFlow<File?> = _pendingChatImage.asStateFlow()
+
+    // Workspace explorer + snapshots + diff/rollback
+    private val _workspaceFiles = MutableStateFlow<List<FileEntryInfo>>(emptyList())
+    val workspaceFiles: StateFlow<List<FileEntryInfo>> = _workspaceFiles.asStateFlow()
+
+    private val _selectedWorkspaceFile = MutableStateFlow<String?>(null)
+    val selectedWorkspaceFile: StateFlow<String?> = _selectedWorkspaceFile.asStateFlow()
+
+    private val _selectedWorkspaceContent = MutableStateFlow<String?>(null)
+    val selectedWorkspaceContent: StateFlow<String?> = _selectedWorkspaceContent.asStateFlow()
+
+    private val _selectedWorkspaceSnapshots = MutableStateFlow<List<FileSnapshotInfo>>(emptyList())
+    val selectedWorkspaceSnapshots: StateFlow<List<FileSnapshotInfo>> = _selectedWorkspaceSnapshots.asStateFlow()
+
+    private val _selectedWorkspaceDiff = MutableStateFlow<String?>(null)
+    val selectedWorkspaceDiff: StateFlow<String?> = _selectedWorkspaceDiff.asStateFlow()
+
+    // Terminal 3-tier + Companion config
+    private val _selectedShellTier = MutableStateFlow(ShellTier.AUTO)
+    val selectedShellTier: StateFlow<ShellTier> = _selectedShellTier.asStateFlow()
+
+    private val _companionUrl = MutableStateFlow(c.companionEndpoint)
+    val companionUrl: StateFlow<String> = _companionUrl.asStateFlow()
+
+    private val _companionToken = MutableStateFlow(c.companionToken)
+    val companionToken: StateFlow<String> = _companionToken.asStateFlow()
+
+    private val _companionOnline = MutableStateFlow<Boolean?>(null)
+    val companionOnline: StateFlow<Boolean?> = _companionOnline.asStateFlow()
+
+    private val _terminalOutput = MutableStateFlow("Sandbox listo (POSIX + pipes + Rhino ES6 js:... | Termux | Companion PC).")
+    val terminalOutput: StateFlow<String> = _terminalOutput.asStateFlow()
+
+    private val _takeoverStatus = MutableStateFlow<String?>(null)
+    val takeoverStatus: StateFlow<String?> = _takeoverStatus.asStateFlow()
+
+    private val _slidesFeedback = MutableStateFlow<String?>(null)
+    val slidesFeedback: StateFlow<String?> = _slidesFeedback.asStateFlow()
+
+    // Imagine & Voice
+    private val _imagineOutput = MutableStateFlow<String?>(null)
+    val imagineOutput: StateFlow<String?> = _imagineOutput.asStateFlow()
+
+    private val _imagineProgressText = MutableStateFlow<String?>(null)
+    val imagineProgressText: StateFlow<String?> = _imagineProgressText.asStateFlow()
+
+    private val _imagineProgressFraction = MutableStateFlow(0f)
+    val imagineProgressFraction: StateFlow<Float> = _imagineProgressFraction.asStateFlow()
+
+    private val _imagineResultFile = MutableStateFlow<File?>(null)
+    val imagineResultFile: StateFlow<File?> = _imagineResultFile.asStateFlow()
+
+    private val _imagineInitImage = MutableStateFlow<File?>(null)
+    val imagineInitImage: StateFlow<File?> = _imagineInitImage.asStateFlow()
+
+    private val _galleryImages = MutableStateFlow<List<File>>(emptyList())
+    val galleryImages: StateFlow<List<File>> = _galleryImages.asStateFlow()
+
+    private val _ttsAutoRead = MutableStateFlow(false)
+    val ttsAutoRead: StateFlow<Boolean> = _ttsAutoRead.asStateFlow()
+
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _downloadProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
+    val downloadProgress: StateFlow<Map<String, Float>> = _downloadProgress.asStateFlow()
+
+    private val _downloadStatus = MutableStateFlow<Map<String, String>>(emptyMap())
+    val downloadStatus: StateFlow<Map<String, String>> = _downloadStatus.asStateFlow()
+
+    private val _downloadErrors = MutableStateFlow<Map<String, String>>(emptyMap())
+    val downloadErrors: StateFlow<Map<String, String>> = _downloadErrors.asStateFlow()
+
+    private val _installedModelIds = MutableStateFlow<Set<String>>(emptySet())
+    val installedModelIds: StateFlow<Set<String>> = _installedModelIds.asStateFlow()
+
+    private val _modelHubFeedback = MutableStateFlow<String?>(null)
+    val modelHubFeedback: StateFlow<String?> = _modelHubFeedback.asStateFlow()
+
+    private val activeDownloadJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
+
+    // Local Book Study RAG (PDF / EPUB / TXT / MD offline)
+    val ragBooks: StateFlow<List<IndexedBook>> = c.memoryEngine.books
+
+    private val _selectedBookIds = MutableStateFlow<Set<String>>(emptySet())
+    val selectedBookIds: StateFlow<Set<String>> = _selectedBookIds.asStateFlow()
+
+    private val _activeChatDocument = MutableStateFlow<IndexedBook?>(null)
+    val activeChatDocument: StateFlow<IndexedBook?> = _activeChatDocument.asStateFlow()
+
+    private val _bookIngestStatus = MutableStateFlow<String?>(null)
+    val bookIngestStatus: StateFlow<String?> = _bookIngestStatus.asStateFlow()
+
+    private val _bookStudyAnswer = MutableStateFlow<BookStudyAnswer?>(null)
+    val bookStudyAnswer: StateFlow<BookStudyAnswer?> = _bookStudyAnswer.asStateFlow()
+
+    private val _studyFlashcards = MutableStateFlow<List<StudyFlashcard>>(emptyList())
+    val studyFlashcards: StateFlow<List<StudyFlashcard>> = _studyFlashcards.asStateFlow()
+
+    private val _studyQuiz = MutableStateFlow<List<StudyQuizQuestion>>(emptyList())
+    val studyQuiz: StateFlow<List<StudyQuizQuestion>> = _studyQuiz.asStateFlow()
+
+    // Routines, MCP, OAuth & Accessibility
+    val routines: StateFlow<List<RoutineSpec>> = c.routineManager.routines
+    val mcpServers: StateFlow<List<McpServerConfig>> = c.mcpServersFlow
+    val a11yNodes: StateFlow<List<UiA11yNode>> = AccessibilityScreenBridge.lastNodes
+
+    private val _routineStatus = MutableStateFlow<String?>(null)
+    val routineStatus: StateFlow<String?> = _routineStatus.asStateFlow()
+
+    private val _mcpSyncStatus = MutableStateFlow<String?>(null)
+    val mcpSyncStatus: StateFlow<String?> = _mcpSyncStatus.asStateFlow()
+
+    private val _oauthConnected = MutableStateFlow<Map<OAuthProvider, Boolean>>(emptyMap())
+    val oauthConnected: StateFlow<Map<OAuthProvider, Boolean>> = _oauthConnected.asStateFlow()
+
+    private val _oauthFeedback = MutableStateFlow<String?>(null)
+    val oauthFeedback: StateFlow<String?> = _oauthFeedback.asStateFlow()
+
+    private val _lastOAuthUrl = MutableStateFlow<String?>(null)
+    val lastOAuthUrl: StateFlow<String?> = _lastOAuthUrl.asStateFlow()
+
+    private val _botConfigFeedback = MutableStateFlow<String?>(null)
+    val botConfigFeedback: StateFlow<String?> = _botConfigFeedback.asStateFlow()
+
+    val voiceController = VoicePipelineController(
+        context = app,
+        nativeBridge = c.nativeBridge,
+        voiceDir = File(c.workspaceDir, "voice"),
+        scope = viewModelScope,
+        onRecognizedCommand = { spoken -> sendMessage(spoken) },
+    )
+    val voiceTelemetry: StateFlow<VoiceUiTelemetry> = voiceController.telemetry
+
+    init {
+        refreshWorkspace()
+        refreshOAuthStates()
+        refreshInstalledModels()
+        c.skillPatcher.registerInitial(
+            "resumen-noticias",
+            "---\nname: resumen-noticias\ndescription: Busca titulares y genera resumen\n---\nUsa deep_search y guarda notas.md",
+        )
+    }
+
+    fun selectBot(botId: String) {
+        _selectedBotId.value = botId
+    }
+
+    fun refreshProfile() {
+        _deviceProfile.value = c.profiler.snapshotProfile()
+    }
+
+    fun setTtsAutoRead(enabled: Boolean) {
+        _ttsAutoRead.value = enabled
+        if (!enabled) voiceController.interruptTtsForBargeIn()
+    }
+
+    fun attachChatGalleryImage(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val imported = BitmapCodec.importUriToWorkspaceImage(
+                context = getApplication(),
+                uri = uri,
+                destDir = File(c.workspaceDir, "images"),
+                maxSidePx = 768,
+            )
+            if (imported != null) {
+                _pendingChatImage.value = imported.pngFile
+                refreshWorkspace()
+            }
+        }
+    }
+
+    fun clearPendingChatImage() { _pendingChatImage.value = null }
+    fun setPendingChatImageFile(file: File) { _pendingChatImage.value = file }
+
+    fun setImagineInitImageUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val imported = BitmapCodec.importUriToWorkspaceImage(
+                context = getApplication(),
+                uri = uri,
+                destDir = File(c.workspaceDir, "images"),
+                maxSidePx = _deviceProfile.value.constraints.maxImageResolution,
+            )
+            if (imported != null) {
+                _imagineInitImage.value = imported.ppmFile
+                refreshWorkspace()
+            }
+        }
+    }
+
+    fun useGeneratedImageAsImg2Img(sourceFile: File) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ppm = BitmapCodec.ensurePpmForImg2Img(sourceFile, File(c.workspaceDir, "images"))
+            if (ppm != null) _imagineInitImage.value = ppm
+        }
+    }
+
+    fun clearImagineInitImage() { _imagineInitImage.value = null }
+
+    fun sendMessage(text: String) {
+        val clean = text.trim()
+        val attached = _pendingChatImage.value
+        if ((clean.isEmpty() && attached == null) || _isBusy.value) return
+        val promptToSend = clean.ifEmpty { "Describe esta imagen y extrae cualquier texto visible (OCR)." }
+        val attachments = if (attached != null) listOf(attached.absolutePath) else emptyList()
+        _pendingChatImage.value = null
+
+        val userMsg = ThreadMessage(
+            threadId = "main",
+            senderId = "user",
+            senderName = "Tú",
+            isUser = true,
+            content = promptToSend,
+            cardType = if (attachments.isNotEmpty()) MessageCardType.IMAGE else MessageCardType.NONE,
+            attachmentPaths = attachments,
+        )
+        appendPersistedMessage(userMsg)
+        executePromptForTargets(promptToSend, attachments)
+    }
+
+    fun resumeCheckpoint(cp: TurnCheckpoint) {
+        c.checkpointStore.clear(cp.threadId)
+        _interruptedCheckpoints.value = c.checkpointStore.listInterrupted()
+        executePromptForTargets(cp.pendingUserPrompt, emptyList(), preferredBotId = cp.botId)
+    }
+
+    fun dismissCheckpoint(threadId: String) {
+        c.checkpointStore.clear(threadId)
+        _interruptedCheckpoints.value = c.checkpointStore.listInterrupted()
+    }
+
+    private fun executePromptForTargets(
+        promptToSend: String,
+        attachments: List<String>,
+        preferredBotId: String = _selectedBotId.value,
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            AgentForegroundService.start(getApplication(), "Procesando turno...")
+            try {
+                val botMap = bots.value.associateBy { it.id }
+                val targets = GroupCoordinator(botMap).resolveTargetBots(promptToSend, preferredBotId)
+                for (bot in targets) {
+                    val res = c.agentOrchestrator.runTurn(
+                        threadId = "main",
+                        bot = bot,
+                        userPrompt = promptToSend,
+                        history = _messages.value,
+                        attachmentPaths = attachments,
+                    )
+                    res.fold(
+                        onSuccess = { reply ->
+                            val fixedPaths = reply.attachmentPaths.map { rel ->
+                                val f = File(rel)
+                                if (f.isAbsolute) rel else File(c.workspaceDir, rel).absolutePath
+                            }
+                            val cardType = if (fixedPaths.any { it.endsWith(".png") || it.endsWith(".ppm") }) {
+                                MessageCardType.IMAGE
+                            } else {
+                                reply.cardType
+                            }
+                            val updatedReply = reply.copy(attachmentPaths = fixedPaths, cardType = cardType)
+                            appendPersistedMessage(updatedReply)
+                            if (_ttsAutoRead.value) voiceController.speakReply(updatedReply.content)
+                        },
+                        onFailure = { err ->
+                            appendPersistedMessage(
+                                ThreadMessage(
+                                    threadId = "main",
+                                    senderId = bot.id,
+                                    senderName = bot.name,
+                                    isUser = false,
+                                    content = "Error: ${err.message}",
+                                )
+                            )
+                        },
+                    )
+                }
+                _interruptedCheckpoints.value = c.checkpointStore.listInterrupted()
+                refreshWorkspace()
+            } finally {
+                _isBusy.value = false
+                AgentForegroundService.stop(getApplication())
+            }
+        }
+    }
+
+    private fun appendPersistedMessage(msg: ThreadMessage) {
+        _messages.update { it + msg }
+        viewModelScope.launch(Dispatchers.IO) { c.db.saveChatMessage(msg) }
+    }
+
+    fun clearChatThread() {
+        val activeBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.firstOrNull()
+        _activeChatDocument.value = null
+        _pendingChatImage.value = null
+        _messages.value = listOf(
+            ThreadMessage(
+                threadId = "main",
+                senderId = activeBot?.id ?: "grok-lite",
+                senderName = activeBot?.name ?: "GrokLite",
+                isUser = false,
+                content = "Conversación nueva lista. Pregúntame algo o sube un documento PDF/TXT para analizarlo offline.",
+            )
+        )
+    }
+
+    fun saveReplyAsNote(content: String, indexInRag: Boolean = false): String {
+        val clean = content.trim()
+        val relPath = "notas/nota_${System.currentTimeMillis()}.md"
+        viewModelScope.launch(Dispatchers.IO) {
+            c.workspace.writeText(relPath, "# Nota guardada desde MobileBot\n\n$clean\n")
+            refreshWorkspace()
+            if (indexInRag) {
+                val file = c.workspace.resolveSafe(relPath)
+                runCatching { c.bookRag.ingestBook(file, scopeId = "global") }
+            }
+            _bookIngestStatus.value = if (indexInRag) {
+                "Nota guardada en $relPath e indexada en tu RAG local."
+            } else {
+                "Nota guardada localmente en $relPath."
+            }
+        }
+        return relPath
+    }
+
+    fun resolveApproval(requestId: String, resolution: ApprovalResolution) {
+        c.approvalBroker.resolve(requestId, resolution)
+    }
+
+    fun revokeBotToolApproval(botId: String, toolName: String) {
+        val nextBots = bots.value.map { b ->
+            if (b.id == botId) b.copy(policyConfig = c.policyEngine.revokeToolOverride(b.policyConfig, toolName))
+            else b
+        }
+        c.updateAndPersistBotState(nextBots, themes.value)
+    }
+
+    fun updateBotIdentityAndInstructions(
+        botId: String,
+        name: String,
+        role: String,
+        systemPrompt: String,
+    ) {
+        val cleanName = name.trim().ifBlank { "Bot" }
+        val cleanRole = role.trim().ifBlank { "Asistente personalizado" }
+        val cleanPrompt = systemPrompt.trim().ifBlank { "Eres $cleanName, asistente autónomo local." }
+        val nextBots = bots.value.map { b ->
+            if (b.id == botId) {
+                b.copy(name = cleanName, role = cleanRole, systemPrompt = cleanPrompt)
+            } else b
+        }
+        c.updateAndPersistBotState(nextBots, themes.value)
+        _botConfigFeedback.value = "Instrucciones y perfil guardados para @$cleanName."
+    }
+
+    fun updateBotPermissions(
+        botId: String,
+        allowWorkspaceWrite: Boolean,
+        allowWebNavigate: Boolean,
+        allowShellAuto: Boolean,
+    ) {
+        val nextBots = bots.value.map { b ->
+            if (b.id == botId) {
+                val updatedMap = b.policyConfig.categoryOverrides.toMutableMap().apply {
+                    put(
+                        com.mobilebot.security.ToolCategory.WORKSPACE_WRITE,
+                        if (allowWorkspaceWrite) com.mobilebot.security.PermissionDecision.ALLOW else com.mobilebot.security.PermissionDecision.DENY,
+                    )
+                    put(
+                        com.mobilebot.security.ToolCategory.WEB_NAVIGATE,
+                        if (allowWebNavigate) com.mobilebot.security.PermissionDecision.ALLOW else com.mobilebot.security.PermissionDecision.DENY,
+                    )
+                    put(
+                        com.mobilebot.security.ToolCategory.SHELL_EXEC,
+                        if (allowShellAuto) com.mobilebot.security.PermissionDecision.ALLOW else com.mobilebot.security.PermissionDecision.ASK_APPROVAL,
+                    )
+                }
+                b.copy(policyConfig = b.policyConfig.copy(categoryOverrides = updatedMap))
+            } else b
+        }
+        c.updateAndPersistBotState(nextBots, themes.value)
+        _botConfigFeedback.value = "Permisos de herramientas guardados."
+    }
+
+    fun duplicateBot(botId: String) {
+        val src = bots.value.firstOrNull { it.id == botId } ?: return
+        val newId = "${src.id}_copy_${System.currentTimeMillis() % 1000}"
+        val newName = "${src.name}2"
+        val copyBot = src.copy(
+            id = newId,
+            name = newName,
+            policyConfig = src.policyConfig.copy(botId = newId),
+            avatarSeed = src.avatarSeed + 13,
+        )
+        val srcTheme = themes.value[src.id] ?: BotAvatarTheme(shapeName = src.avatarShape, accentArgb = src.accentArgb)
+        val nextBots = bots.value + copyBot
+        val nextThemes = themes.value + (newId to srcTheme)
+        c.updateAndPersistBotState(nextBots, nextThemes)
+        _selectedBotId.value = newId
+        _botConfigFeedback.value = "Agente duplicado como @$newName."
+    }
+
+    fun deleteBot(botId: String) {
+        if (botId == "grok_lite" || bots.value.size <= 1) {
+            _botConfigFeedback.value = "El agente principal GrokLite no puede eliminarse."
+            return
+        }
+        val nextBots = bots.value.filterNot { it.id == botId }
+        val nextThemes = themes.value - botId
+        c.updateAndPersistBotState(nextBots, nextThemes)
+        if (_selectedBotId.value == botId) {
+            _selectedBotId.value = nextBots.first().id
+        }
+        _botConfigFeedback.value = "Agente eliminado."
+    }
+
+    fun createCustomBot(
+        name: String,
+        role: String = "Especialista personalizado",
+        systemPrompt: String = "Eres un agente especialista autónomo, directo y preciso en español.",
+        accentArgb: Int = 0xFF00A8FF.toInt(),
+        shapeName: String = "gem",
+        glowConfig: GlowConfig? = null,
+    ) {
+        val cleanName = name.trim().ifBlank { "Agente${bots.value.size + 1}" }
+        val baseId = cleanName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "bot" }
+        val uniqueId = if (bots.value.none { it.id == baseId }) baseId else "${baseId}_${System.currentTimeMillis() % 1000}"
+        val seed = (bots.value.size + 1) * 17
+        val cleanRole = role.trim().ifBlank { "Asistente personalizado" }
+        val cleanPrompt = systemPrompt.trim().ifBlank { "Eres $cleanName, asistente autónomo local." }
+        val newBot = BotProfile(
+            id = uniqueId,
+            name = cleanName,
+            role = cleanRole,
+            systemPrompt = cleanPrompt,
+            policyConfig = BotPolicyConfig(botId = uniqueId),
+            avatarShape = shapeName,
+            avatarSeed = seed,
+            accentArgb = accentArgb,
+        )
+        val nextBots = bots.value + newBot
+        val nextThemes = themes.value + (uniqueId to BotAvatarTheme(shapeName = shapeName, glow = glowConfig, accentArgb = accentArgb))
+        c.updateAndPersistBotState(nextBots, nextThemes)
+        _selectedBotId.value = uniqueId
+        _botConfigFeedback.value = "Nuevo agente creado: @$cleanName."
+        appendPersistedMessage(
+            ThreadMessage(
+                threadId = "main",
+                senderId = uniqueId,
+                senderName = cleanName,
+                isUser = false,
+                content = "¡Hola! Soy @$cleanName ($cleanRole). Ya estoy listo para ayudarte con tu propio estilo.",
+            )
+        )
+    }
+
+    fun updateBotApiConfig(
+        botId: String,
+        mode: BrainMode,
+        provider: ApiProviderKind,
+        apiKey: String,
+        baseUrl: String,
+        model: String,
+        localModelId: String? = null,
+        temperature: Double? = null,
+        maxTokens: Int? = null,
+    ) {
+        val nextBots = bots.value.map { b ->
+            if (b.id == botId) {
+                b.copy(
+                    brainConfig = b.brainConfig.copy(
+                        mode = mode,
+                        localModelId = localModelId ?: b.brainConfig.localModelId,
+                        apiProvider = provider,
+                        apiKey = apiKey,
+                        apiBaseUrl = baseUrl,
+                        apiModel = model,
+                        temperature = temperature ?: b.brainConfig.temperature,
+                        maxTokens = maxTokens ?: b.brainConfig.maxTokens,
+                    )
+                )
+            } else b
+        }
+        c.updateAndPersistBotState(nextBots, themes.value)
+        _botConfigFeedback.value = "Modelo y cerebro actualizados (${mode.name} / ${provider.name})."
+    }
+
+    fun updateBotTheme(botId: String, nextTheme: BotAvatarTheme) {
+        val nextBots = bots.value.map {
+            if (it.id == botId) it.copy(avatarShape = nextTheme.shapeName, accentArgb = nextTheme.accentArgb) else it
+        }
+        val nextThemes = themes.value + (botId to nextTheme)
+        c.updateAndPersistBotState(nextBots, nextThemes)
+    }
+
+    fun updateBotAvatarStyle(botId: String, shapeName: String, glow: GlowConfig, accentArgb: Int) {
+        val current = themes.value[botId] ?: BotAvatarTheme()
+        updateBotTheme(botId, current.copy(shapeName = shapeName, glow = glow, accentArgb = accentArgb, customShape = null))
+    }
+
+    // ---- Imagine & Voice ----
+
+    fun runImagineGeneration(
+        prompt: String,
+        negativePrompt: String,
+        resolution: Int,
+        steps: Int,
+        strength: Float,
+        seed: Long,
+        modelId: String,
+        preferRemoteApi: Boolean,
+    ) {
+        viewModelScope.launch(Dispatchers.Default) {
+            _isBusy.value = true
+            _imagineProgressFraction.value = 0f
+            _imagineProgressText.value = "Iniciando pipeline..."
+            val selectedBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.first()
+            val req = ImageGenerationRequest(
+                prompt = prompt,
+                negativePrompt = negativePrompt,
+                width = resolution,
+                height = resolution,
+                steps = steps,
+                strength = strength,
+                seed = seed,
+                initImagePath = _imagineInitImage.value?.absolutePath,
+                preferredModelId = modelId,
+                preferRemoteApi = preferRemoteApi,
+                brainConfig = selectedBot.brainConfig,
+            )
+            c.imageGenerator.generate(req).collect { ev ->
+                when (ev) {
+                    is ImageGenerationEvent.Progress -> {
+                        _imagineProgressText.value = ev.status
+                        _imagineProgressFraction.value = if (ev.totalSteps > 0) ev.step.toFloat() / ev.totalSteps.toFloat() else 0.1f
+                    }
+                    is ImageGenerationEvent.Completed -> {
+                        _imagineProgressFraction.value = 1f
+                        _imagineProgressText.value = "Completado (${ev.backendUsed})"
+                        _imagineResultFile.value = ev.outputFile
+                        _imagineOutput.value = "Imagen lista: ${ev.outputFile.name} (${ev.width}x${ev.height} · ${ev.backendUsed})"
+                    }
+                    is ImageGenerationEvent.Failed -> {
+                        _imagineProgressText.value = null
+                        _imagineOutput.value = "Error: ${ev.error.message}"
+                    }
+                }
+            }
+            refreshWorkspace()
+            refreshProfile()
+            _isBusy.value = false
+        }
+    }
+
+    fun startVoiceMic(): Boolean = voiceController.startListening()
+    fun stopVoiceMic() = voiceController.stopListening()
+    fun triggerVoiceDictation() = voiceController.triggerAndroidOfflineSttFallback()
+    fun runDiagnosticVadPulse() = voiceController.runDiagnosticVadPulse()
+    fun interruptVoice() = voiceController.interruptTtsForBargeIn()
+
+    // ---- Computer & Sandbox Explorer / Terminal / Browser ----
+
+    fun inspectWorkspaceFile(relPath: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _selectedWorkspaceFile.value = relPath
+            _selectedWorkspaceContent.value = runCatching { c.workspace.readText(relPath) }
+                .getOrElse { "(Archivo binario o ilegible: ${it.message})" }
+            _selectedWorkspaceSnapshots.value = runCatching { c.workspace.listSnapshots(relPath) }.getOrDefault(emptyList())
+            _selectedWorkspaceDiff.value = runCatching { c.workspace.diffAgainstLatestSnapshot(relPath) }.getOrNull()
+        }
+    }
+
+    fun saveWorkspaceFileEdit(relPath: String, content: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.workspace.writeText(relPath, content)
+            refreshWorkspace()
+            inspectWorkspaceFile(relPath)
+        }
+    }
+
+    fun rollbackWorkspaceFile(relPath: String, snapshotName: String? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { c.workspace.rollbackToSnapshot(relPath, snapshotName) }
+            refreshWorkspace()
+            inspectWorkspaceFile(relPath)
+        }
+    }
+
+    fun deleteWorkspaceFile(relPath: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { c.workspace.delete(relPath) }
+            if (_selectedWorkspaceFile.value == relPath) {
+                _selectedWorkspaceFile.value = null
+                _selectedWorkspaceContent.value = null
+                _selectedWorkspaceSnapshots.value = emptyList()
+                _selectedWorkspaceDiff.value = null
+            }
+            refreshWorkspace()
+        }
+    }
+
+    fun setShellTier(tier: ShellTier) { _selectedShellTier.value = tier }
+
+    fun updateCompanionConfig(url: String, token: String) {
+        _companionUrl.value = url
+        _companionToken.value = token
+        c.updateCompanionSettings(url, token)
+    }
+
+    fun pingCompanion() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _companionOnline.value = c.currentCompanionClient()?.pingHealth() ?: false
+        }
+    }
+
+    fun runShellCommand(cmd: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = c.shellEngine.execute(cmd, tier = _selectedShellTier.value)
+            _terminalOutput.value = buildString {
+                appendLine("$ $cmd [${res.backendUsed}, exit=${res.exitCode}]")
+                if (res.stdout.isNotBlank()) appendLine(res.stdout)
+                if (res.stderr.isNotBlank()) appendLine("ERR: ${res.stderr}")
+            }
+            refreshWorkspace()
+        }
+    }
+
+    fun toggleBrowserTakeover() {
+        val current = c.mobileBrowser.snapshot.value
+        if (!current.isTakeoverActive) {
+            c.takeoverTracker.beginTakeover(current, "Control manual usuario")
+            c.mobileBrowser.setManualTakeover(true)
+            _takeoverStatus.value = "Control manual activo: inicia sesión o corrige la página y pulsa 'Finalizar Control'."
+        } else {
+            viewModelScope.launch {
+                c.mobileBrowser.extractReadableText()
+                val after = c.mobileBrowser.snapshot.value
+                c.mobileBrowser.setManualTakeover(false)
+                val diff = c.takeoverTracker.completeTakeover(after)
+                if (diff != null) {
+                    val bot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.first()
+                    c.failureJournal.record(
+                        FailureEntry(
+                            botId = bot.id,
+                            modelId = bot.brainConfig.localModelId,
+                            taskCategory = "web_navigation",
+                            toolName = "browser_open",
+                            kind = FailureKind.MANUAL_WEB_TAKEOVER,
+                            symptom = diff.summary,
+                            correctionOrFix = "Usuario completó flujo hasta ${diff.urlAfter}",
+                            taint = TaintOrigin.TRUSTED_USER,
+                        )
+                    )
+                    _takeoverStatus.value = "Takeover guardado en Diario de Fallos: ${diff.summary}"
+                }
+            }
+        }
+    }
+
+    private fun parseSlideDeck(title: String, bodyLines: String): List<SlidePage> {
+        val defaultTitle = title.ifBlank { "Presentación MobileBot" }
+        val sections = bodyLines.split(Regex("(?m)^---+$"))
+            .map { sec -> sec.lines().map { it.trim() }.filter { it.isNotEmpty() } }
+            .filter { it.isNotEmpty() }
+        if (sections.isEmpty()) {
+            return listOf(SlidePage(defaultTitle, listOf("Generado 100% offline en celular")))
+        }
+        return sections.mapIndexed { idx, lines ->
+            if (sections.size == 1) {
+                SlidePage(defaultTitle, lines)
+            } else {
+                val slideTitle = lines.firstOrNull()?.removePrefix("#")?.trim().orEmpty().ifBlank { "$defaultTitle · ${idx + 1}" }
+                val bullets = lines.drop(1).ifEmpty { listOf(slideTitle) }
+                SlidePage(slideTitle, bullets)
+            }
+        }
+    }
+
+    fun exportDemoSlides(title: String, bodyLines: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val deckTitle = title.ifBlank { "Presentación MobileBot" }
+            val slides = parseSlideDeck(deckTitle, bodyLines)
+            val out = File(c.workspaceDir, "slides/deck_${System.currentTimeMillis()}.pptx")
+            SlideDeckExporter.exportPptx(out, deckTitle, slides)
+            _slidesFeedback.value = "Exportado PPTX: slides/${out.name} (${slides.size} slides)"
+            refreshWorkspace()
+        }
+    }
+
+    fun exportDemoPdfSlides(title: String, bodyLines: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val deckTitle = title.ifBlank { "Presentación MobileBot" }
+            val slides = parseSlideDeck(deckTitle, bodyLines)
+            val out = File(c.workspaceDir, "slides/deck_${System.currentTimeMillis()}.pdf")
+            AndroidPdfSlideExporter.exportPdf(out, deckTitle, slides)
+            _slidesFeedback.value = "Exportado PDF: slides/${out.name} (${slides.size} páginas)"
+            refreshWorkspace()
+        }
+    }
+
+    fun finishTeachRecordingAndSave(skillName: String) {
+        val actions = c.teachRecorder.stopAndDrain()
+        val compiled = SkillManager.compileTeachRecording(
+            skillName = skillName.ifBlank { "tarea-web" },
+            goalDescription = "Flujo grabado en navegador móvil",
+            actions = actions,
+        )
+        c.skillPatcher.registerInitial(compiled.name, compiled.rawMarkdown)
+        c.workspace.writeText("skills/${compiled.name}.md", compiled.rawMarkdown)
+        refreshWorkspace()
+    }
+
+    fun recordUserCorrectionAndReflect(correction: String) {
+        viewModelScope.launch(Dispatchers.Default) {
+            c.failureJournal.record(
+                FailureEntry(
+                    botId = _selectedBotId.value,
+                    modelId = bots.value.first { it.id == _selectedBotId.value }.brainConfig.localModelId,
+                    taskCategory = "user_feedback",
+                    toolName = null,
+                    kind = FailureKind.USER_CORRECTION,
+                    symptom = "Corrección directa del usuario",
+                    correctionOrFix = correction,
+                    taint = TaintOrigin.TRUSTED_USER,
+                )
+            )
+            runReflectionNow()
+        }
+    }
+
+    fun runReflectionNow() {
+        viewModelScope.launch(Dispatchers.Default) {
+            c.reflectionEngine.runBatch()
+            val md = c.instinctStore.exportCustomRulesMarkdown(_selectedBotId.value)
+            c.workspace.writeText(".memory/CUSTOM_RULES.md", md)
+            refreshWorkspace()
+        }
+    }
+
+    fun approveRule(ruleId: String) { c.instinctStore.approveRule(ruleId) }
+    fun forgetRule(ruleId: String) { c.instinctStore.forgetRule(ruleId) }
+    fun rollbackSkill(skillId: String) { c.skillPatcher.rollback(skillId) }
+
+    fun refreshInstalledModels() {
+        val installed = ModelCatalog.defaultModels
+            .filter { ResilientModelDownloader.isInstalled(c.modelsDir, it) }
+            .map { it.id }
+            .toSet()
+        _installedModelIds.value = installed
+    }
+
+    fun downloadModel(spec: LocalModelSpec, autoActivate: Boolean = false) {
+        val compat = ModelCatalog.evaluateCompatibility(spec, _deviceProfile.value)
+        if (compat == CompatibilityStatus.BLOCKED_OOM_RISK) {
+            _modelHubFeedback.value = "${spec.displayName} excede la RAM segura de este equipo."
+            return
+        }
+        if (activeDownloadJobs[spec.id]?.isActive == true) return
+        _downloadErrors.update { it - spec.id }
+        _downloadProgress.update { it + (spec.id to 0.01f) }
+        _downloadStatus.update { it + (spec.id to "Conectando con servidor...") }
+        _modelHubFeedback.value = "Iniciando descarga de ${spec.displayName} (${spec.diskSizeMb} MB)..."
+
+        val job = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                c.downloader.download(spec).collect { prog ->
+                    val dlMb = prog.bytesDownloaded / (1024L * 1024L)
+                    val totMb = (prog.totalBytes / (1024L * 1024L)).coerceAtLeast(spec.diskSizeMb.toLong())
+                    val pct = (prog.fraction * 100f).toInt().coerceIn(0, 100)
+                    _downloadProgress.update { it + (spec.id to prog.fraction.coerceAtLeast(0.01f)) }
+                    _downloadStatus.update { it + (spec.id to "$dlMb / $totMb MB ($pct%)") }
+                }
+                _downloadProgress.update { it - spec.id }
+                _downloadStatus.update { it + (spec.id to "Instalado ✓") }
+                refreshInstalledModels()
+                if (autoActivate) {
+                    activateModelForCurrentBot(spec)
+                } else {
+                    _modelHubFeedback.value = "${spec.displayName} listo offline. Toca 'Activar' para usarlo."
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _downloadProgress.update { it - spec.id }
+                _downloadStatus.update { it + (spec.id to "Descarga cancelada") }
+                _modelHubFeedback.value = "Descarga de ${spec.displayName} cancelada (puedes reanudarla cuando quieras)."
+                throw e
+            } catch (err: Throwable) {
+                _downloadProgress.update { it - spec.id }
+                val msg = err.message?.take(110) ?: "Error de red o almacenamiento"
+                _downloadErrors.update { it + (spec.id to msg) }
+                _downloadStatus.update { it - spec.id }
+                _modelHubFeedback.value = "No se pudo descargar ${spec.displayName}: $msg"
+            } finally {
+                activeDownloadJobs.remove(spec.id)
+            }
+        }
+        activeDownloadJobs[spec.id] = job
+    }
+
+    fun cancelModelDownload(modelId: String) {
+        activeDownloadJobs[modelId]?.cancel()
+        activeDownloadJobs.remove(modelId)
+    }
+
+    fun deleteInstalledModel(spec: LocalModelSpec) {
+        if (spec.isBundledStarter) return
+        viewModelScope.launch(Dispatchers.IO) {
+            cancelModelDownload(spec.id)
+            val resolved = ResilientModelDownloader.resolveInstalledPath(c.modelsDir, spec)
+            resolved?.deleteRecursively()
+            File(c.modelsDir, "${spec.id}.bin.part").delete()
+            File(c.modelsDir, "${spec.id}.mmproj.bin").delete()
+            _downloadProgress.update { it - spec.id }
+            _downloadStatus.update { it - spec.id }
+            _downloadErrors.update { it - spec.id }
+            refreshInstalledModels()
+            _modelHubFeedback.value = "Modelo eliminado: ${spec.displayName} (espacio liberado)."
+        }
+    }
+
+    fun activateModelForCurrentBot(spec: LocalModelSpec) {
+        val activeBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.firstOrNull() ?: return
+        when (spec.modality) {
+            ModelModality.TEXT_LLM -> {
+                updateBotApiConfig(
+                    botId = activeBot.id,
+                    mode = BrainMode.LOCAL_ONLY,
+                    provider = activeBot.brainConfig.apiProvider,
+                    apiKey = activeBot.brainConfig.apiKey,
+                    baseUrl = activeBot.brainConfig.apiBaseUrl,
+                    model = activeBot.brainConfig.apiModel,
+                    localModelId = spec.id,
+                )
+                _modelHubFeedback.value = "${spec.displayName} activado en @${activeBot.name} (modo 100% offline)."
+            }
+            ModelModality.IMAGE_DIFFUSION -> {
+                _modelHubFeedback.value = "${spec.displayName} listo para generar imágenes en la pestaña Crear."
+            }
+            else -> {
+                _modelHubFeedback.value = "${spec.displayName} instalado y disponible offline."
+            }
+        }
+    }
+
+    fun installRecommendedPack() {
+        val tier = _deviceProfile.value.constraints.tier
+        val recText = ModelCatalog.recommendedTextModel(tier)
+        val recImg = ModelCatalog.recommendedDiffusionModel(tier)
+        if (!ResilientModelDownloader.isInstalled(c.modelsDir, recText)) {
+            downloadModel(recText, autoActivate = true)
+        }
+        if (!ResilientModelDownloader.isInstalled(c.modelsDir, recImg)) {
+            downloadModel(recImg, autoActivate = false)
+        }
+        if (ResilientModelDownloader.isInstalled(c.modelsDir, recText) &&
+            ResilientModelDownloader.isInstalled(c.modelsDir, recImg)
+        ) {
+            activateModelForCurrentBot(recText)
+            _modelHubFeedback.value = "Tu paquete recomendado ya está instalado y activo."
+        }
+    }
+
+    // ---- Local Book / PDF Study RAG ----
+
+    fun importLocalBookUri(uri: Uri, customTitle: String? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _bookIngestStatus.value = "Copiando e indexando documento localmente..."
+            runCatching {
+                val copied = AndroidPdfExtractor.copyPickedDocumentToLibrary(getApplication(), uri, c.booksLibraryDir)
+                    ?: error("No se pudo abrir el documento seleccionado.")
+                c.bookRag.ingestBook(
+                    file = copied,
+                    scopeId = "global",
+                    titleOverride = customTitle?.takeIf { it.isNotBlank() },
+                ) { cur, total ->
+                    _bookIngestStatus.value = "Indexando ${copied.name}: página $cur/$total..."
+                }
+            }.fold(
+                onSuccess = { indexed ->
+                    _bookIngestStatus.value = "Libro listo offline: '${indexed.title}' (${indexed.totalPages} págs/caps · ${indexed.chunkCount} fragmentos vectorizados)"
+                },
+                onFailure = { err ->
+                    _bookIngestStatus.value = "Error indexando libro: ${err.message}"
+                },
+            )
+        }
+    }
+
+    fun ingestWorkspaceBook(relPath: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val file = c.workspace.resolveSafe(relPath)
+            _bookIngestStatus.value = "Indexando ${file.name}..."
+            runCatching {
+                c.bookRag.ingestBook(file, scopeId = "global") { cur, total ->
+                    _bookIngestStatus.value = "Indexando ${file.name}: $cur/$total..."
+                }
+            }.fold(
+                onSuccess = { indexed ->
+                    _bookIngestStatus.value = "Indexado '${indexed.title}' (${indexed.chunkCount} fragmentos)"
+                },
+                onFailure = { err ->
+                    _bookIngestStatus.value = "Error: ${err.message}"
+                },
+            )
+        }
+    }
+
+    fun toggleBookSelection(bookId: String) {
+        _selectedBookIds.update { cur -> if (bookId in cur) cur - bookId else cur + bookId }
+    }
+
+    fun clearBookSelection() {
+        _selectedBookIds.value = emptySet()
+    }
+
+    fun deleteRagBook(bookId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.memoryEngine.removeBook(bookId)
+            _selectedBookIds.update { it - bookId }
+            _bookIngestStatus.value = "Libro eliminado de la biblioteca RAG local."
+        }
+    }
+
+    fun askBooksQuestion(question: String) {
+        val clean = question.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch(Dispatchers.Default) {
+            _isBusy.value = true
+            try {
+                val activeBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.first()
+                val ans = c.bookRag.askBooks(
+                    question = clean,
+                    scopeId = "global",
+                    bookIds = _selectedBookIds.value,
+                    topK = 5,
+                    llmSynthesizer = { groundedPrompt, _ -> c.synthesizeTextWithBot(activeBot, groundedPrompt) ?: "" },
+                )
+                _bookStudyAnswer.value = ans
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun generateStudyFlashcards(topicQuery: String = "") {
+        val targetBook = resolveTargetStudyBook() ?: run {
+            _bookIngestStatus.value = "Sube al menos 1 PDF/EPUB/Markdown para generar tarjetas."
+            return
+        }
+        viewModelScope.launch(Dispatchers.Default) {
+            _isBusy.value = true
+            try {
+                val activeBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.first()
+                _studyFlashcards.value = c.bookRag.generateFlashcards(
+                    bookId = targetBook.id,
+                    topicQuery = topicQuery.trim(),
+                    count = 6,
+                    llmSynthesizer = { prompt -> c.synthesizeTextWithBot(activeBot, prompt) ?: "" },
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun generateStudyQuiz(topicQuery: String = "") {
+        val targetBook = resolveTargetStudyBook() ?: run {
+            _bookIngestStatus.value = "Sube al menos 1 PDF/EPUB/Markdown para generar quiz."
+            return
+        }
+        viewModelScope.launch(Dispatchers.Default) {
+            _isBusy.value = true
+            try {
+                _studyQuiz.value = c.bookRag.generateQuiz(
+                    bookId = targetBook.id,
+                    topicQuery = topicQuery.trim(),
+                    count = 4,
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    private fun resolveTargetStudyBook(): IndexedBook? {
+        val selected = _selectedBookIds.value
+        val books = ragBooks.value
+        return books.firstOrNull { it.id in selected } ?: books.firstOrNull()
+    }
+
+    fun clearActiveChatDocument() {
+        _activeChatDocument.value = null
+    }
+
+    fun importDocumentIntoChat(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val activeBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.first()
+            _isBusy.value = true
+            _bookIngestStatus.value = "Analizando documento para el chat..."
+            try {
+                val copied = AndroidPdfExtractor.copyPickedDocumentToLibrary(getApplication(), uri, c.booksLibraryDir)
+                    ?: error("No se pudo abrir el documento seleccionado.")
+                val indexed = c.bookRag.ingestBook(
+                    file = copied,
+                    scopeId = "global",
+                ) { cur, total ->
+                    _bookIngestStatus.value = "Indexando ${copied.name}: $cur/$total..."
+                }
+                _activeChatDocument.value = indexed
+                _selectedBookIds.value = setOf(indexed.id)
+                _bookIngestStatus.value = "Documento listo en chat: '${indexed.title}' (${indexed.totalPages} págs · ${indexed.chunkCount} fragmentos)"
+                appendPersistedMessage(
+                    ThreadMessage(
+                        threadId = "main",
+                        senderId = "user",
+                        senderName = "Tú",
+                        isUser = true,
+                        content = "Adjunté el documento: ${indexed.title} (${indexed.format})",
+                    )
+                )
+                appendPersistedMessage(
+                    ThreadMessage(
+                        threadId = "main",
+                        senderId = activeBot.id,
+                        senderName = activeBot.name,
+                        isUser = false,
+                        content = "Documento indexado 100% offline:\n" +
+                            "• Título: ${indexed.title}\n" +
+                            "• Formato: ${indexed.format} · ${indexed.totalPages} págs/secciones · ${indexed.chunkCount} fragmentos vectorizados\n\n" +
+                            "Usa los botones rápidos de abajo (Resumir, Puntos clave, Tarjetas, Quiz) o hazme cualquier pregunta con citas exactas de página.",
+                    )
+                )
+            } catch (err: Throwable) {
+                _bookIngestStatus.value = "Error abriendo documento: ${err.message}"
+                appendPersistedMessage(
+                    ThreadMessage(
+                        threadId = "main",
+                        senderId = activeBot.id,
+                        senderName = activeBot.name,
+                        isUser = false,
+                        content = "No pude leer ese documento: ${err.message}. Formatos soportados: PDF, EPUB, TXT y Markdown.",
+                    )
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun runChatDocumentAction(action: String) {
+        val doc = _activeChatDocument.value ?: resolveTargetStudyBook() ?: return
+        val activeBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.first()
+        val userLabel = when (action) {
+            "summary" -> "Resume el documento '${doc.title}' con citas de página"
+            "keypoints" -> "Extrae los puntos clave de '${doc.title}' con citas"
+            "flashcards" -> "Crea tarjetas de estudio de '${doc.title}'"
+            "quiz" -> "Hazme un quiz rápido sobre '${doc.title}'"
+            else -> "Analiza '${doc.title}'"
+        }
+        appendPersistedMessage(
+            ThreadMessage(
+                threadId = "main",
+                senderId = "user",
+                senderName = "Tú",
+                isUser = true,
+                content = userLabel,
+            )
+        )
+        viewModelScope.launch(Dispatchers.Default) {
+            _isBusy.value = true
+            try {
+                val replyText = when (action) {
+                    "summary" -> {
+                        val ans = c.bookRag.askBooks(
+                            question = "Resume de forma clara y estructurada los temas principales y conclusiones de este documento.",
+                            scopeId = "global",
+                            bookIds = setOf(doc.id),
+                            topK = 5,
+                            llmSynthesizer = { p, _ -> c.synthesizeTextWithBot(activeBot, p) ?: "" },
+                        )
+                        formatBookAnswerForChat("Resumen ejecutivo · ${doc.title}", ans)
+                    }
+                    "keypoints" -> {
+                        val ans = c.bookRag.askBooks(
+                            question = "Lista los 5 puntos clave, datos o definiciones más importantes de este documento.",
+                            scopeId = "global",
+                            bookIds = setOf(doc.id),
+                            topK = 5,
+                            llmSynthesizer = { p, _ -> c.synthesizeTextWithBot(activeBot, p) ?: "" },
+                        )
+                        formatBookAnswerForChat("Puntos clave · ${doc.title}", ans)
+                    }
+                    "flashcards" -> {
+                        val cards = c.bookRag.generateFlashcards(
+                            bookId = doc.id,
+                            topicQuery = "",
+                            count = 5,
+                            llmSynthesizer = { p -> c.synthesizeTextWithBot(activeBot, p) ?: "" },
+                        )
+                        _studyFlashcards.value = cards
+                        if (cards.isEmpty()) {
+                            "No encontré suficientes fragmentos para generar tarjetas en '${doc.title}'."
+                        } else {
+                            buildString {
+                                appendLine("Tarjetas de estudio · ${doc.title}")
+                                cards.forEachIndexed { idx, card ->
+                                    appendLine("\n${idx + 1}. P: ${card.front}")
+                                    appendLine("   R: ${card.back}")
+                                    appendLine("   Fuente: [${card.citation}]")
+                                }
+                            }.trim()
+                        }
+                    }
+                    "quiz" -> {
+                        val qs = c.bookRag.generateQuiz(
+                            bookId = doc.id,
+                            topicQuery = "",
+                            count = 3,
+                        )
+                        _studyQuiz.value = qs
+                        if (qs.isEmpty()) {
+                            "No encontré suficientes fragmentos para generar un quiz en '${doc.title}'."
+                        } else {
+                            buildString {
+                                appendLine("Quiz rápido · ${doc.title}")
+                                qs.forEachIndexed { idx, q ->
+                                    appendLine("\nP${idx + 1}. ${q.question}")
+                                    q.options.forEachIndexed { oIdx, opt ->
+                                        val letter = ('A' + oIdx)
+                                        appendLine("   $letter) $opt")
+                                    }
+                                    appendLine("   Fuente: [${q.citation}]")
+                                }
+                                appendLine("\nTip: También puedes responder este quiz interactivamente en la pestaña Libros.")
+                            }.trim()
+                        }
+                    }
+                    else -> "Acción no reconocida."
+                }
+                appendPersistedMessage(
+                    ThreadMessage(
+                        threadId = "main",
+                        senderId = activeBot.id,
+                        senderName = activeBot.name,
+                        isUser = false,
+                        content = replyText,
+                    )
+                )
+                if (_ttsAutoRead.value) voiceController.speakReply(replyText)
+            } catch (err: Throwable) {
+                appendPersistedMessage(
+                    ThreadMessage(
+                        threadId = "main",
+                        senderId = activeBot.id,
+                        senderName = activeBot.name,
+                        isUser = false,
+                        content = "Error procesando documento: ${err.message}",
+                    )
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    private fun formatBookAnswerForChat(header: String, ans: BookStudyAnswer): String = buildString {
+        appendLine(header)
+        appendLine()
+        appendLine(ans.answerText.trim())
+        if (ans.citations.isNotEmpty()) {
+            appendLine()
+            appendLine("Citas verificadas:")
+            ans.citations.take(4).forEach { cit ->
+                val loc = cit.pageLabel.ifBlank { "sec." }
+                appendLine("• [${cit.bookTitle} · $loc] \"${cit.excerpt.take(120)}\"")
+            }
+        }
+    }.trim()
+
+    fun askQuickBookPreset(preset: String) {
+        val prompt = when (preset) {
+            "summary" -> "Haz un resumen ejecutivo claro de las ideas principales y conclusiones."
+            "keypoints" -> "Extrae los 5 puntos clave, conceptos y datos más importantes."
+            else -> "Resume los temas principales."
+        }
+        askBooksQuestion(prompt)
+    }
+
+    fun exportBookStudyToPdf(bookId: String? = null) {
+        val targetBook = bookId?.let { id -> ragBooks.value.firstOrNull { it.id == id } } ?: resolveTargetStudyBook()
+        if (targetBook == null) {
+            _bookIngestStatus.value = "Sube al menos 1 documento antes de exportar tu guía de estudio a PDF."
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _isBusy.value = true
+            _bookIngestStatus.value = "Generando guía de estudio PDF para '${targetBook.title}'..."
+            try {
+                val activeBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.first()
+                val summary = c.bookRag.askBooks(
+                    question = "Resume los temas principales, definiciones clave y conclusiones de este documento.",
+                    scopeId = "global",
+                    bookIds = setOf(targetBook.id),
+                    topK = 5,
+                    llmSynthesizer = { p, _ -> c.synthesizeTextWithBot(activeBot, p) ?: "" },
+                )
+                val cards = c.bookRag.generateFlashcards(
+                    bookId = targetBook.id,
+                    topicQuery = "",
+                    count = 5,
+                    llmSynthesizer = { p -> c.synthesizeTextWithBot(activeBot, p) ?: "" },
+                )
+                val slides = buildList {
+                    add(
+                        SlidePage(
+                            title = "Guía de Estudio: ${targetBook.title}",
+                            bullets = listOf(
+                                "Formato original: ${targetBook.format} (${targetBook.totalPages} págs/secciones)",
+                                "Fragmentos analizados offline: ${targetBook.chunkCount}",
+                                "Generado 100% en dispositivo con MobileBot RAG",
+                            ),
+                        )
+                    )
+                    val summaryBullets = summary.answerText
+                        .lines()
+                        .map { it.trim().removePrefix("-").removePrefix("•").trim() }
+                        .filter { it.isNotEmpty() }
+                        .take(6)
+                        .ifEmpty { listOf(summary.answerText.take(240)) }
+                    add(SlidePage(title = "Resumen Ejecutivo", bullets = summaryBullets))
+                    if (summary.citations.isNotEmpty()) {
+                        add(
+                            SlidePage(
+                                title = "Citas Verificadas del Documento",
+                                bullets = summary.citations.take(5).map { cit ->
+                                    "[${cit.pageLabel.ifBlank { "sec." }}] ${cit.excerpt.take(110)}"
+                                },
+                            )
+                        )
+                    }
+                    if (cards.isNotEmpty()) {
+                        add(
+                            SlidePage(
+                                title = "Tarjetas de Repaso (${cards.size})",
+                                bullets = cards.mapIndexed { idx, cItem ->
+                                    "${idx + 1}. ${cItem.front} -> ${cItem.back.take(90)}"
+                                },
+                            )
+                        )
+                    }
+                }
+                val slug = targetBook.title.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(24).ifBlank { "documento" }
+                val out = File(c.workspaceDir, "slides/estudio_${slug}_${System.currentTimeMillis()}.pdf")
+                AndroidPdfSlideExporter.exportPdf(out, "Estudio: ${targetBook.title}", slides)
+                _bookIngestStatus.value = "Guía PDF guardada offline en slides/${out.name} (${slides.size} páginas)"
+                refreshWorkspace()
+            } catch (err: Throwable) {
+                _bookIngestStatus.value = "Error exportando PDF de estudio: ${err.message}"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    // ---- Routines, MCP, OAuth PKCE & Accessibility ----
+
+    fun addRoutine(
+        name: String,
+        prompt: String,
+        triggerType: RoutineTriggerType,
+        intervalMinutes: Long,
+        triggerKeyword: String,
+        alarmDelayMinutes: Long,
+    ) {
+        val cleanName = name.trim().ifBlank { "Rutina MobileBot" }
+        val cleanPrompt = prompt.trim().ifBlank { "Resume mis apuntes recientes." }
+        val triggerAtMs = if (triggerType == RoutineTriggerType.EXACT_ALARM) {
+            System.currentTimeMillis() + alarmDelayMinutes.coerceAtLeast(1L) * 60_000L
+        } else null
+        val spec = RoutineSpec(
+            name = cleanName,
+            botId = _selectedBotId.value,
+            prompt = cleanPrompt,
+            intervalMinutes = intervalMinutes.coerceAtLeast(15L),
+            triggerType = triggerType,
+            triggerKeyword = triggerKeyword.trim(),
+            exactTriggerAtMs = triggerAtMs,
+            enabled = true,
+        )
+        c.routineManager.addOrUpdate(spec)
+        when (triggerType) {
+            RoutineTriggerType.PERIODIC_WORKMANAGER -> RoutineWorker.schedule(getApplication())
+            RoutineTriggerType.EXACT_ALARM -> RoutineAlarmReceiver.scheduleExact(getApplication(), spec.id, triggerAtMs!!)
+            RoutineTriggerType.NOTIFICATION_KEYWORD -> Unit
+        }
+        _routineStatus.value = "Rutina '$cleanName' guardada (${triggerType.name})."
+    }
+
+    fun toggleRoutine(id: String, enabled: Boolean) {
+        c.routineManager.toggleEnabled(id, enabled)
+    }
+
+    fun deleteRoutine(id: String) {
+        c.routineManager.remove(id)
+    }
+
+    fun runRoutineNow(spec: RoutineSpec) {
+        viewModelScope.launch(Dispatchers.Default) {
+            _routineStatus.value = "Ejecutando '${spec.name}'..."
+            val bot = bots.value.firstOrNull { it.id == spec.botId } ?: bots.value.first()
+            val res = c.agentOrchestrator.runTurn("manual_${spec.id}", bot, spec.prompt, taskCategory = "manual_routine")
+            res.fold(
+                onSuccess = { msg ->
+                    c.routineManager.recordExecution(spec.id, msg.content)
+                    _routineStatus.value = "Rutina '${spec.name}' completada."
+                },
+                onFailure = { err ->
+                    c.routineManager.recordExecution(spec.id, "Error: ${err.message}")
+                    _routineStatus.value = "Error en rutina: ${err.message}"
+                },
+            )
+        }
+    }
+
+    fun addMcpServer(name: String, url: String, bearerToken: String) {
+        val cleanUrl = url.trim()
+        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+            _mcpSyncStatus.value = "La URL MCP debe comenzar por http:// o https://"
+            return
+        }
+        val next = mcpServers.value + McpServerConfig(
+            name = name.trim().ifBlank { "MCP Server" },
+            url = cleanUrl,
+            bearerToken = bearerToken.trim(),
+            enabled = true,
+        )
+        c.saveMcpServers(next)
+        syncMcpToolsNow()
+    }
+
+    fun toggleMcpServer(id: String, enabled: Boolean) {
+        c.saveMcpServers(mcpServers.value.map { if (it.id == id) it.copy(enabled = enabled) else it })
+        syncMcpToolsNow()
+    }
+
+    fun removeMcpServer(id: String) {
+        c.saveMcpServers(mcpServers.value.filterNot { it.id == id })
+        syncMcpToolsNow()
+    }
+
+    fun syncMcpToolsNow() {
+        viewModelScope.launch {
+            _mcpSyncStatus.value = "Sincronizando servidores MCP..."
+            _mcpSyncStatus.value = c.syncMcpTools()
+        }
+    }
+
+    fun buildOAuthPkceUrl(provider: OAuthProvider, clientId: String): String {
+        val url = c.oauthVault.buildAuthorizeUrl(provider, clientId.trim())
+        _lastOAuthUrl.value = url
+        _oauthFeedback.value = "Challenge PKCE S256 generado para ${provider.displayName}."
+        return url
+    }
+
+    fun exchangeOAuthCode(provider: OAuthProvider, clientId: String, authCode: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.oauthVault.exchangeCode(provider, clientId.trim(), authCode.trim()).fold(
+                onSuccess = {
+                    refreshOAuthStates()
+                    _oauthFeedback.value = "Token PKCE cifrado en AndroidKeyStore para ${provider.displayName}."
+                },
+                onFailure = { err ->
+                    _oauthFeedback.value = "Error OAuth PKCE: ${err.message}"
+                },
+            )
+        }
+    }
+
+    fun saveManualOAuthToken(provider: OAuthProvider, token: String) {
+        if (token.isBlank()) return
+        c.oauthVault.saveManualToken(provider, token)
+        refreshOAuthStates()
+        _oauthFeedback.value = "Token guardado con cifrado AES-GCM para ${provider.displayName}."
+    }
+
+    fun revokeOAuth(provider: OAuthProvider) {
+        c.oauthVault.revoke(provider)
+        refreshOAuthStates()
+        _oauthFeedback.value = "Token revocado para ${provider.displayName}."
+    }
+
+    private fun refreshOAuthStates() {
+        _oauthConnected.value = OAuthProvider.entries.associateWith { c.oauthVault.getAccessToken(it) != null }
+    }
+
+    fun refreshAccessibilityNodes(): String = AccessibilityScreenBridge.refreshSnapshot()
+
+    fun selectGalleryImage(file: File) {
+        if (file.isFile) {
+            _imagineResultFile.value = file
+            _imagineOutput.value = "Mostrando de galería: ${file.name}"
+        }
+    }
+
+    fun loadSampleStudyGuide() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val file = StarterModelsInstaller.copySampleStudyGuide(getApplication(), c.booksLibraryDir)
+                ?: return@launch
+            _bookIngestStatus.value = "Indexando guía de demostración..."
+            runCatching {
+                c.bookRag.ingestBook(file, scopeId = "global", titleOverride = "Guía Rápida MobileBot")
+            }.fold(
+                onSuccess = { indexed ->
+                    _bookIngestStatus.value = "Guía lista offline: '${indexed.title}' (${indexed.totalPages} págs · ${indexed.chunkCount} fragmentos)"
+                },
+                onFailure = { err ->
+                    _bookIngestStatus.value = "Error cargando guía: ${err.message}"
+                },
+            )
+        }
+    }
+
+    fun refreshWorkspace() {
+        _workspaceFiles.value = c.workspace.list(recursive = true)
+        val imagesDir = File(c.workspaceDir, "images")
+        _galleryImages.value = imagesDir.listFiles().orEmpty()
+            .filter { it.isFile && it.extension.lowercase() in setOf("png", "jpg", "jpeg", "webp") }
+            .sortedByDescending { it.lastModified() }
+            .take(16)
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        voiceController.release()
+    }
+}

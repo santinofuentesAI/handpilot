@@ -1,0 +1,28 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "MobileBot"
+
+include(
+    ":core-runtime",
+    ":core-avatar",
+    ":core-security",
+    ":core-self-improve",
+    ":core-agent",
+    ":core-sandbox",
+    ":core-ecosystem",
+    ":app"
+)

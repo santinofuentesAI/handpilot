@@ -1,0 +1,40 @@
+# Gradle & Android Build Outputs
+.gradle/
+.kotlin/
+build/
+*/build/
+app/.cxx/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# IDE & OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Local AI Models & Runtime Caches (never commit multi-hundred-MB weights)
+*.gguf
+*.onnx
+*.tflite
+*.safetensors
+*.ckpt
+*.bin.part
+models/
+workspace/
+
+# Native C++ Build Artifacts
+native-engines/build/
+native-engines/cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+*.o
+*.so
+*.a

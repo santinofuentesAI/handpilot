@@ -1,0 +1,504 @@
+package com.mobilebot.agent
+
+import com.mobilebot.runtime.DeviceProfiler
+import com.mobilebot.runtime.HeavySlotType
+import com.mobilebot.runtime.LocalModelSpec
+import com.mobilebot.runtime.ModelCatalog
+import com.mobilebot.runtime.ModelSlotOrchestrator
+import com.mobilebot.runtime.NativeModelHandle
+import com.mobilebot.selfimprove.ModelCalibrator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+@Serializable
+enum class BrainMode {
+    LOCAL_ONLY,
+    API_ONLY,
+    HYBRID_SMART,
+}
+
+@Serializable
+enum class ApiProviderKind {
+    XAI_GROK,
+    OPENAI_COMPATIBLE,
+    ANTHROPIC,
+    GOOGLE_GEMINI,
+    OLLAMA_LAN,
+}
+
+@Serializable
+data class BotBrainConfig(
+    val mode: BrainMode = BrainMode.HYBRID_SMART,
+    val localModelId: String = "qwen3-0.6b-q4km",
+    val apiProvider: ApiProviderKind = ApiProviderKind.XAI_GROK,
+    val apiBaseUrl: String = "https://api.x.ai/v1",
+    val apiModel: String = "grok-3-mini",
+    val apiKey: String = "",
+    val temperature: Double = 0.35,
+    val maxTokens: Int = 1024,
+)
+
+@Serializable
+data class ChatTurnMessage(
+    val role: String, // "system" | "user" | "assistant" | "tool"
+    val content: String,
+    val imagePaths: List<String> = emptyList(),
+)
+
+data class LlmRequest(
+    val messages: List<ChatTurnMessage>,
+    val tools: List<AgentToolSpec>,
+    val gbnfGrammar: String? = null,
+    val temperature: Double = 0.35,
+    val maxTokens: Int = 1024,
+    val taskCategory: String = "general",
+) {
+    val hasImages: Boolean get() = messages.any { it.imagePaths.isNotEmpty() }
+}
+
+sealed interface LlmStreamEvent {
+    data class TokenDelta(val text: String) : LlmStreamEvent
+    data class Completed(
+        val fullText: String,
+        val parsedToolCall: ParsedToolCall? = null,
+        val tokensPerSec: Double = 0.0,
+        val usedBackend: String,
+    ) : LlmStreamEvent
+    data class Failed(val error: Throwable) : LlmStreamEvent
+}
+
+@Serializable
+data class ParsedToolCall(
+    val name: String,
+    val arguments: JsonObject,
+)
+
+interface LocalLlamaBridge : NativeModelHandle {
+    fun generateTokens(
+        prompt: String,
+        gbnfGrammar: String?,
+        maxTokens: Int,
+        temperature: Float,
+        onToken: (String) -> Unit,
+    ): String
+}
+
+interface LocalVisionBridge : NativeModelHandle {
+    fun describeImage(
+        prompt: String,
+        imagePath: String,
+        maxTokens: Int,
+        temperature: Float,
+    ): String
+}
+
+interface LlmBackend {
+    val backendName: String
+    fun streamCompletion(request: LlmRequest, config: BotBrainConfig): Flow<LlmStreamEvent>
+}
+
+object ToolCallParser {
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val TAG_REGEX = Regex("<tool_call>\\s*(\\{.*?\\})\\s*</tool_call>", setOf(RegexOption.DOT_MATCHES_ALL))
+
+    fun extract(text: String): ParsedToolCall? {
+        val match = TAG_REGEX.find(text) ?: return null
+        return runCatching {
+            val obj = json.parseToJsonElement(match.groupValues[1]).jsonObject
+            val name = obj["name"]?.jsonPrimitive?.content ?: return null
+            val args = obj["arguments"]?.jsonObject ?: JsonObject(emptyMap())
+            ParsedToolCall(name, args)
+        }.getOrNull()
+    }
+}
+
+/**
+ * Runs local `llama.cpp` inference inside [ModelSlotOrchestrator] with GBNF grammar enforcement.
+ */
+class LocalSlotLlmBackend(
+    private val orchestrator: ModelSlotOrchestrator,
+    private val catalog: List<LocalModelSpec> = ModelCatalog.defaultModels,
+    private val ocrExtractor: OcrExtractor? = null,
+) : LlmBackend {
+    override val backendName: String = "local_llama_cpp"
+
+    override fun streamCompletion(request: LlmRequest, config: BotBrainConfig): Flow<LlmStreamEvent> = flow {
+        val lastImageMsg = request.messages.lastOrNull { it.imagePaths.isNotEmpty() }
+        val activeImagePath = lastImageMsg?.imagePaths?.lastOrNull()
+
+        if (activeImagePath != null) {
+            val vlmSpec = catalog.firstOrNull { it.slotType == HeavySlotType.VISION_VLM }
+                ?: ModelCatalog.recommendedVisionModel()
+            val started = System.nanoTime()
+            val ocrText = ocrExtractor?.extractText(File(activeImagePath))?.getOrNull()?.takeIf { it.isNotBlank() }
+            val combinedPrompt = buildString {
+                append(request.messages.lastOrNull()?.content.orEmpty())
+                if (!ocrText.isNullOrBlank()) {
+                    append("\n[Texto OCR detectado en la imagen]:\n").append(ocrText.take(600))
+                }
+            }
+            val result = orchestrator.withSlot(HeavySlotType.VISION_VLM, vlmSpec) { handle ->
+                val vlm = handle as? LocalVisionBridge
+                    ?: error("Loaded handle ${handle.modelId} does not implement LocalVisionBridge")
+                vlm.describeImage(
+                    prompt = combinedPrompt,
+                    imagePath = activeImagePath,
+                    maxTokens = request.maxTokens,
+                    temperature = config.temperature.toFloat(),
+                )
+            }
+            result.fold(
+                onSuccess = { fullText ->
+                    val elapsedSec = ((System.nanoTime() - started) / 1_000_000_000.0).coerceAtLeast(0.01)
+                    emit(LlmStreamEvent.TokenDelta(fullText))
+                    emit(
+                        LlmStreamEvent.Completed(
+                            fullText = fullText,
+                            parsedToolCall = ToolCallParser.extract(fullText),
+                            tokensPerSec = (fullText.length / 4.0) / elapsedSec,
+                            usedBackend = "local_smolvlm:${vlmSpec.id}",
+                        )
+                    )
+                },
+                onFailure = { err -> emit(LlmStreamEvent.Failed(err)) },
+            )
+            return@flow
+        }
+
+        val spec = catalog.firstOrNull { it.id == config.localModelId }
+            ?: ModelCatalog.recommendedTextModel(com.mobilebot.runtime.DeviceTier.TIER_ULTRA_LITE)
+
+        val prompt = buildChatMlPrompt(request.messages, request.tools)
+        val started = System.nanoTime()
+        var tokenCount = 0
+
+        val result = orchestrator.withSlot(HeavySlotType.TEXT_LLM, spec) { handle ->
+            val llama = handle as? LocalLlamaBridge
+                ?: error("Loaded handle ${handle.modelId} does not implement LocalLlamaBridge")
+            llama.generateTokens(
+                prompt = prompt,
+                gbnfGrammar = request.gbnfGrammar,
+                maxTokens = request.maxTokens,
+                temperature = config.temperature.toFloat(),
+            ) {
+                tokenCount++
+            }
+        }
+
+        result.fold(
+            onSuccess = { fullText ->
+                val elapsedSec = ((System.nanoTime() - started) / 1_000_000_000.0).coerceAtLeast(0.01)
+                emit(LlmStreamEvent.TokenDelta(fullText))
+                emit(
+                    LlmStreamEvent.Completed(
+                        fullText = fullText,
+                        parsedToolCall = ToolCallParser.extract(fullText),
+                        tokensPerSec = tokenCount / elapsedSec,
+                        usedBackend = "$backendName:${spec.id}",
+                    )
+                )
+            },
+            onFailure = { err -> emit(LlmStreamEvent.Failed(err)) },
+        )
+    }.flowOn(Dispatchers.Default)
+
+    private fun buildChatMlPrompt(messages: List<ChatTurnMessage>, tools: List<AgentToolSpec>): String = buildString {
+        for (msg in messages) {
+            append("<|im_start|>").append(msg.role).append('\n')
+            if (msg.role == "system" && tools.isNotEmpty()) {
+                append(msg.content).append("\n\nHerramientas disponibles (responde con <tool_call>{\"name\":...,\"arguments\":{...}}</tool_call> cuando necesites usar una):\n")
+                for (t in tools) {
+                    append("- ").append(t.name).append(": ").append(t.description).append(" schema=").append(t.parametersSchema).append('\n')
+                }
+            } else {
+                append(msg.content)
+            }
+            append("<|im_end|>\n")
+        }
+        append("<|im_start|>assistant\n")
+    }
+}
+
+/**
+ * Unified HTTP API client supporting xAI Grok, OpenAI-compatible (OpenRouter/Ollama LAN),
+ * Anthropic Messages, and Google Gemini endpoints.
+ */
+class HttpApiLlmBackend(
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .build(),
+) : LlmBackend {
+    override val backendName: String = "remote_api"
+    private val json = Json { ignoreUnknownKeys = true }
+    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+
+    override fun streamCompletion(request: LlmRequest, config: BotBrainConfig): Flow<LlmStreamEvent> = flow {
+        if (config.apiKey.isBlank() && config.apiProvider != ApiProviderKind.OLLAMA_LAN) {
+            emit(LlmStreamEvent.Failed(IllegalStateException("Falta API key para ${config.apiProvider}")))
+            return@flow
+        }
+
+        val started = System.nanoTime()
+        val reply = runCatching {
+            when (config.apiProvider) {
+                ApiProviderKind.XAI_GROK,
+                ApiProviderKind.OPENAI_COMPATIBLE,
+                ApiProviderKind.OLLAMA_LAN -> callOpenAiCompatible(request, config)
+                ApiProviderKind.ANTHROPIC -> callAnthropic(request, config)
+                ApiProviderKind.GOOGLE_GEMINI -> callGemini(request, config)
+            }
+        }
+
+        reply.fold(
+            onSuccess = { (text, parsedTool) ->
+                val sec = ((System.nanoTime() - started) / 1_000_000_000.0).coerceAtLeast(0.01)
+                emit(LlmStreamEvent.TokenDelta(text))
+                emit(
+                    LlmStreamEvent.Completed(
+                        fullText = text,
+                        parsedToolCall = parsedTool ?: ToolCallParser.extract(text),
+                        tokensPerSec = (text.length / 4.0) / sec,
+                        usedBackend = "${config.apiProvider.name}:${config.apiModel}",
+                    )
+                )
+            },
+            onFailure = { emit(LlmStreamEvent.Failed(it)) },
+        )
+    }.flowOn(Dispatchers.IO)
+
+    private fun callOpenAiCompatible(request: LlmRequest, config: BotBrainConfig): Pair<String, ParsedToolCall?> {
+        val baseUrl = config.apiBaseUrl.trimEnd('/')
+        val bodyObj = buildJsonObject {
+            put("model", config.apiModel)
+            put("temperature", config.temperature)
+            put("max_tokens", config.maxTokens)
+            put("messages", buildJsonArray {
+                for (m in request.messages) {
+                    add(buildJsonObject {
+                        put("role", if (m.role == "tool") "user" else m.role)
+                        val encoded = m.imagePaths.mapNotNull { ImagePayloadEncoder.encodeForMultimodalApi(File(it)) }
+                        if (encoded.isEmpty()) {
+                            put("content", m.content)
+                        } else {
+                            put("content", buildJsonArray {
+                                add(buildJsonObject {
+                                    put("type", "text")
+                                    put("text", m.content)
+                                })
+                                for (img in encoded) {
+                                    add(buildJsonObject {
+                                        put("type", "image_url")
+                                        put("image_url", buildJsonObject {
+                                            put("url", "data:${img.mimeType};base64,${img.base64Data}")
+                                        })
+                                    })
+                                }
+                            })
+                        }
+                    })
+                }
+            })
+            if (request.tools.isNotEmpty()) {
+                put("tools", buildJsonArray {
+                    for (t in request.tools) {
+                        add(buildJsonObject {
+                            put("type", "function")
+                            put("function", buildJsonObject {
+                                put("name", t.name)
+                                put("description", t.description)
+                                put("parameters", t.parametersSchema)
+                            })
+                        })
+                    }
+                })
+            }
+        }
+
+        val reqBuilder = Request.Builder()
+            .url("$baseUrl/chat/completions")
+            .post(bodyObj.toString().toRequestBody(jsonMedia))
+        if (config.apiKey.isNotBlank()) {
+            reqBuilder.header("Authorization", "Bearer ${config.apiKey}")
+        }
+
+        httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            check(resp.isSuccessful) { "API HTTP ${resp.code}: $raw" }
+            val root = json.parseToJsonElement(raw).jsonObject
+            val msg = root["choices"]!!.jsonArray[0].jsonObject["message"]!!.jsonObject
+            val content = msg["content"]?.let { if (it is JsonPrimitive) it.content else "" }.orEmpty()
+            val toolCalls = msg["tool_calls"] as? JsonArray
+            val parsedTool = toolCalls?.firstOrNull()?.jsonObject?.let { tc ->
+                val fn = tc["function"]!!.jsonObject
+                val name = fn["name"]!!.jsonPrimitive.content
+                val argStr = fn["arguments"]!!.jsonPrimitive.content
+                val argsObj = json.parseToJsonElement(argStr).jsonObject
+                ParsedToolCall(name, argsObj)
+            }
+            return content to parsedTool
+        }
+    }
+
+    private fun callAnthropic(request: LlmRequest, config: BotBrainConfig): Pair<String, ParsedToolCall?> {
+        val baseUrl = config.apiBaseUrl.trimEnd('/')
+        val systemText = request.messages.filter { it.role == "system" }.joinToString("\n\n") { it.content }
+        val nonSystem = request.messages.filter { it.role != "system" }
+        val bodyObj = buildJsonObject {
+            put("model", config.apiModel)
+            put("max_tokens", config.maxTokens)
+            if (systemText.isNotBlank()) put("system", systemText)
+            put("messages", buildJsonArray {
+                for (m in nonSystem) {
+                    add(buildJsonObject {
+                        put("role", if (m.role == "assistant") "assistant" else "user")
+                        val encoded = m.imagePaths.mapNotNull { ImagePayloadEncoder.encodeForMultimodalApi(File(it)) }
+                        if (encoded.isEmpty()) {
+                            put("content", m.content)
+                        } else {
+                            put("content", buildJsonArray {
+                                for (img in encoded) {
+                                    add(buildJsonObject {
+                                        put("type", "image")
+                                        put("source", buildJsonObject {
+                                            put("type", "base64")
+                                            put("media_type", img.mimeType)
+                                            put("data", img.base64Data)
+                                        })
+                                    })
+                                }
+                                add(buildJsonObject {
+                                    put("type", "text")
+                                    put("text", m.content)
+                                })
+                            })
+                        }
+                    })
+                }
+            })
+            if (request.tools.isNotEmpty()) {
+                put("tools", buildJsonArray {
+                    for (t in request.tools) {
+                        add(buildJsonObject {
+                            put("name", t.name)
+                            put("description", t.description)
+                            put("input_schema", t.parametersSchema)
+                        })
+                    }
+                })
+            }
+        }
+        val req = Request.Builder()
+            .url("$baseUrl/messages")
+            .header("x-api-key", config.apiKey)
+            .header("anthropic-version", "2023-06-01")
+            .post(bodyObj.toString().toRequestBody(jsonMedia))
+            .build()
+
+        httpClient.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            check(resp.isSuccessful) { "Anthropic HTTP ${resp.code}: $raw" }
+            val root = json.parseToJsonElement(raw).jsonObject
+            val blocks = root["content"]!!.jsonArray
+            var text = ""
+            var parsedTool: ParsedToolCall? = null
+            for (b in blocks) {
+                val obj = b.jsonObject
+                when (obj["type"]?.jsonPrimitive?.content) {
+                    "text" -> text += obj["text"]?.jsonPrimitive?.content.orEmpty()
+                    "tool_use" -> if (parsedTool == null) {
+                        parsedTool = ParsedToolCall(
+                            name = obj["name"]!!.jsonPrimitive.content,
+                            arguments = obj["input"]?.jsonObject ?: JsonObject(emptyMap()),
+                        )
+                    }
+                }
+            }
+            return text to parsedTool
+        }
+    }
+
+    private fun callGemini(request: LlmRequest, config: BotBrainConfig): Pair<String, ParsedToolCall?> {
+        val baseUrl = config.apiBaseUrl.trimEnd('/')
+        val bodyObj = buildJsonObject {
+            put("contents", buildJsonArray {
+                for (m in request.messages.filter { it.role != "system" }) {
+                    add(buildJsonObject {
+                        put("role", if (m.role == "assistant") "model" else "user")
+                        put("parts", buildJsonArray {
+                            add(buildJsonObject { put("text", m.content) })
+                            for (p in m.imagePaths) {
+                                ImagePayloadEncoder.encodeForMultimodalApi(File(p))?.let { img ->
+                                    add(buildJsonObject {
+                                        put("inlineData", buildJsonObject {
+                                            put("mimeType", img.mimeType)
+                                            put("data", img.base64Data)
+                                        })
+                                    })
+                                }
+                            }
+                        })
+                    })
+                }
+            })
+        }
+        val req = Request.Builder()
+            .url("$baseUrl/models/${config.apiModel}:generateContent?key=${config.apiKey}")
+            .post(bodyObj.toString().toRequestBody(jsonMedia))
+            .build()
+
+        httpClient.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            check(resp.isSuccessful) { "Gemini HTTP ${resp.code}: $raw" }
+            val root = json.parseToJsonElement(raw).jsonObject
+            val text = root["candidates"]!!.jsonArray[0].jsonObject["content"]!!.jsonObject["parts"]!!.jsonArray[0]
+                .jsonObject["text"]?.jsonPrimitive?.content.orEmpty()
+            return text to null
+        }
+    }
+}
+
+/**
+ * Selects local on-device vs remote API execution dynamically based on [BotBrainConfig],
+ * device RAM constraints, and [ModelCalibrator] self-improvement reliability metrics.
+ */
+class HybridBrainRouter(
+    private val localBackend: LlmBackend,
+    private val apiBackend: LlmBackend,
+    private val profiler: DeviceProfiler,
+    private val calibrator: ModelCalibrator,
+) {
+    fun chooseBackend(config: BotBrainConfig, taskCategory: String, promptCharCount: Int): LlmBackend {
+        val profile = profiler.snapshotProfile()
+        return when (config.mode) {
+            BrainMode.LOCAL_ONLY -> localBackend
+            BrainMode.API_ONLY -> apiBackend
+            BrainMode.HYBRID_SMART -> {
+                val hasApi = config.apiKey.isNotBlank() || config.apiProvider == ApiProviderKind.OLLAMA_LAN
+                if (!hasApi) return localBackend
+                val maxLocalChars = profile.constraints.defaultContextTokens * 3
+                val escalated = calibrator.shouldEscalate(config.localModelId, taskCategory)
+                if (escalated || promptCharCount > maxLocalChars) apiBackend else localBackend
+            }
+        }
+    }
+}
