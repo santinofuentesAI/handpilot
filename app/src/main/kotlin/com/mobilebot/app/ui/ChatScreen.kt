@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -463,6 +465,24 @@ fun ChatScreen(
                     }
                     item {
                         MbPillChip(
+                            text = "Plantilla de correo",
+                            onClick = { vm.sendMessage("plantilla de correo") },
+                        )
+                    }
+                    item {
+                        MbPillChip(
+                            text = "Plan de estudio",
+                            onClick = { vm.sendMessage("plan de estudio") },
+                        )
+                    }
+                    item {
+                        MbPillChip(
+                            text = "Ver mis skills",
+                            onClick = { vm.sendMessage("skills") },
+                        )
+                    }
+                    item {
+                        MbPillChip(
                             text = "Crear mi propio bot",
                             onClick = { showCreateBotDialog = true },
                             leadingIcon = {
@@ -470,15 +490,17 @@ fun ChatScreen(
                             },
                         )
                     }
-                    item {
-                        MbPillChip(
-                            text = "Crear imagen",
-                            onClick = { onNavigateTab(2) },
-                        )
-                    }
                 }
             } else {
+                val listState = rememberLazyListState()
+                LaunchedEffect(messages.size, busy) {
+                    val target = (messages.size + if (busy) 1 else 0) - 1
+                    if (target >= 0) {
+                        listState.animateScrollToItem(target)
+                    }
+                }
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                     contentPadding = PaddingValues(vertical = 12.dp),
@@ -583,6 +605,66 @@ fun ChatScreen(
                                         modifier = Modifier.size(17.dp).mbClickable(pressedScale = 0.88f) {
                                             vm.voiceController.speakReply(msg.content)
                                         },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (busy) {
+                        item(key = "thinking-indicator") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            ) {
+                                ProceduralAvatar(
+                                    config = vm.c.avatarConfig,
+                                    state = "thinking",
+                                    theme = selectedTheme,
+                                    seed = selectedBot.avatarSeed,
+                                    size = 24.dp,
+                                    maxFps = 24,
+                                    raySamples = 96,
+                                    includeHalo = false,
+                                    interactive = false,
+                                )
+                                Text(
+                                    "${selectedBot.name} está pensando...",
+                                    fontSize = 13.5.sp,
+                                    color = MbColors.TextSecondary,
+                                )
+                            }
+                        }
+                    } else if (messages.lastOrNull()?.isUser == false) {
+                        item(key = "follow-up-strip") {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                            ) {
+                                item {
+                                    MbPillChip(
+                                        text = "Subir PDF",
+                                        onClick = { launchDocumentPicker() },
+                                    )
+                                }
+                                item {
+                                    MbPillChip(
+                                        text = "Analizar foto",
+                                        onClick = {
+                                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        },
+                                    )
+                                }
+                                item {
+                                    MbPillChip(
+                                        text = "Ver mis skills",
+                                        onClick = { vm.sendMessage("skills") },
+                                    )
+                                }
+                                item {
+                                    MbPillChip(
+                                        text = "Nueva conversación",
+                                        onClick = { vm.clearChatThread() },
                                     )
                                 }
                             }

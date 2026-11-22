@@ -396,4 +396,23 @@ class CoreAgentTest {
         val replyBook = StarterLocalAssistant.generateReply(promptBook)
         assertEquals("rag_book_search", ToolCallParser.extract(replyBook)?.name)
     }
+
+    @Test
+    fun `StarterLocalAssistant handles everyday offline use cases deterministically without hallucinating`() {
+        fun ask(q: String): String = StarterLocalAssistant.generateReply(
+            "<|im_start|>system\nEres GrokLite.\n<|im_end|>\n<|im_start|>user\n$q\n<|im_end|>"
+        )
+
+        assertTrue(ask("20% de 450").contains("90"))
+        assertTrue(ask("descuento 30% de 1000").contains("700"))
+        assertTrue(ask("100 c a f").contains("212"))
+        assertTrue(ask("5 km a millas").contains("3.11"))
+        assertTrue(ask("plantilla de correo").contains("Asunto:"))
+        assertTrue(ask("lista: pan, leche, café").contains("- [ ] pan"))
+        assertTrue(ask("ordena: zeta, alfa, beta, alfa").contains("• alfa\n• beta\n• zeta"))
+        assertTrue(ask("extrae correos: escribe a ana@test.com o dev@acme.org").contains("ana@test.com"))
+        assertTrue(ask("revisa privacidad: token sk-1234567890abcdef").contains("Alerta de privacidad"))
+        assertTrue(ask("cómo subo un pdf").contains("Libros"))
+        assertTrue(ask("qué día es hoy").contains("Fecha:"))
+    }
 }

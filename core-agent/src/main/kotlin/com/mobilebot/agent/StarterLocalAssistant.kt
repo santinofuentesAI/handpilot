@@ -1,12 +1,18 @@
 package com.mobilebot.agent
 
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
+
 /**
  * Lightweight preinstalled local assistant & tool router (`starter-mini-chat`) designed for
  * 100% local-first Android use (4–8 GB RAM) with strict anti-hallucination guidelines:
  * - Never invents facts or citations.
+ * - Handles everyday offline tasks deterministically: percentages/discounts/tips, unit conversions,
+ *   date/time, checklists, editable email/study/meeting templates, text cleanup/extraction,
+ *   privacy checks, and plain-Spanish app guides.
  * - Routes reliably to verified tools (Book RAG, exact math/JS sandbox, workspace notes, images, DeepSearch).
- * - Processes pasted text deterministically offline (summaries, key points, exact word stats).
- * - Answers local app, privacy, and skills questions cleanly without crashing on any input.
  */
 object StarterLocalAssistant {
 
@@ -14,7 +20,7 @@ object StarterLocalAssistant {
         generateReplyInternal(chatMlPrompt)
     }.getOrElse {
         "Recibí tu mensaje, pero hubo un detalle al procesarlo localmente. " +
-            "Puedes intentarlo de nuevo o usar una acción directa como **Subir PDF**, **calcula 12*8** o **archivos**."
+            "Puedes intentarlo de nuevo o probar con **Subir PDF**, **20% de 450**, **5 km a millas** o **skills**."
     }
 
     private fun generateReplyInternal(chatMlPrompt: String): String {
@@ -27,7 +33,7 @@ object StarterLocalAssistant {
             return formatToolOutcome(lastUser, lastTurn.second)
         }
         if (lastUser.isBlank()) {
-            return "¿En qué te ayudo hoy? Puedes preguntarme sobre tus documentos PDF, hacer cálculos exactos, crear notas o preguntarme por mis **skills** locales."
+            return "¿En qué te ayudo hoy? Puedes subir un PDF o foto, calcular porcentajes o unidades, pedir una plantilla de correo o escribir **skills**."
         }
 
         val lower = lastUser.lowercase()
@@ -46,24 +52,91 @@ object StarterLocalAssistant {
             }
         }
 
-        // 2. Deterministic offline text stats (word/char/reading-time count)
+        // 2. Percentages, discounts & tips (100% exact local calculation)
+        tryPercentageCalculation(lastUser)?.let { return it }
+
+        // 3. Unit conversions (100% exact local calculation)
+        tryUnitConversion(lastUser)?.let { return it }
+
+        // 4. Real device date & time (zero hallucination)
+        if (listOf("qué día es", "que dia es", "fecha de hoy", "qué fecha", "que fecha", "qué hora es", "que hora es").any { it in lower }) {
+            val now = Date()
+            val localeEs = Locale("es", "ES")
+            val dateFmt = SimpleDateFormat("EEEE d 'de' MMMM 'de' yyyy", localeEs).format(now)
+            val timeFmt = SimpleDateFormat("HH:mm", localeEs).format(now)
+            return "Según el reloj local de tu dispositivo:\n• **Fecha:** $dateFmt\n• **Hora:** $timeFmt"
+        }
+
+        // 5. Privacy & secret check on pasted text
+        val privRegex = Regex("(?i)^(?:revisa\\s+privacidad|tiene\\s+secretos|escanea\\s+privacidad)\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
+        privRegex.find(lastUser)?.let { m ->
+            return inspectPastedPrivacy(m.groupValues[1].trim())
+        }
+
+        // 6. Deterministic text utilities (extract emails/links, sort/dedupe list, stats, summary)
+        Regex("(?i)^(?:extrae\\s+correos|sacar\\s+correos|emails\\s+de)\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
+            .find(lastUser)?.let { m ->
+                val emails = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+                    .findAll(m.groupValues[1]).map { it.value }.distinct().toList()
+                return if (emails.isEmpty()) "No encontré correos electrónicos en ese texto."
+                else "**Correos encontrados (${emails.size}):**\n" + emails.joinToString("\n") { "• $it" }
+            }
+
+        Regex("(?i)^(?:extrae\\s+enlaces|extrae\\s+links|urls\\s+de)\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
+            .find(lastUser)?.let { m ->
+                val urls = Regex("https?://[^\\s)\"']+").findAll(m.groupValues[1]).map { it.value }.distinct().toList()
+                return if (urls.isEmpty()) "No encontré enlaces web (`http/https`) en ese texto."
+                else "**Enlaces encontrados (${urls.size}):**\n" + urls.joinToString("\n") { "• $it" }
+            }
+
+        Regex("(?i)^(?:ordena|quita\\s+duplicados|limpia\\s+lista)\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
+            .find(lastUser)?.let { m ->
+                val items = m.groupValues[1]
+                    .split(Regex("[,\\n;]+"))
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinctBy { it.lowercase() }
+                    .sortedBy { it.lowercase() }
+                return if (items.isEmpty()) "Pega los elementos separados por coma o salto de línea después de `ordena:`."
+                else "**Lista ordenada y sin duplicados (${items.size}):**\n" + items.joinToString("\n") { "• $it" }
+            }
+
         val statsRegex = Regex("(?i)^(?:cuenta\\s+palabras|estad[ií]sticas|cu[aá]ntas\\s+palabras)(?:\\s+de|\\s+tiene)?\\s*:?\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
         val statsMatch = statsRegex.find(lastUser)
         if (statsMatch != null && statsMatch.groupValues[1].trim().length >= 4) {
             return computeTextStats(statsMatch.groupValues[1].trim())
         }
 
-        // 3. Deterministic offline summary / key points of pasted text (when user pastes >= 120 chars after "resume:" / "puntos clave:")
         val inlineSummaryRegex = Regex("(?i)^(?:resume|resumen|puntos\\s+clave|sintetiza)(?:\\s+esto|\\s+este\\s+texto)?\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
         val inlineMatch = inlineSummaryRegex.find(lastUser)
         if (inlineMatch != null && inlineMatch.groupValues[1].trim().length >= 80) {
             return summarizePastedTextDeterministically(inlineMatch.groupValues[1].trim())
         }
 
-        // 4. Image creation intent -> invoke generate_image tool
+        // 7. Custom Checklist / To-Do generator
+        val listCustomRegex = Regex("(?i)^(?:lista|checklist|tareas)(?:\\s+de\\s+\\w+)?\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
+        listCustomRegex.find(lastUser)?.let { m ->
+            val items = m.groupValues[1].split(Regex("[,\\n;]+")).map { it.trim() }.filter { it.isNotEmpty() }
+            if (items.isNotEmpty()) {
+                return buildString {
+                    appendLine("**Checklist lista para usar (${items.size} pasos):**")
+                    items.forEach { appendLine("- [ ] $it") }
+                    append("\nTip: toca el ícono de guardar arriba para conservarla en tus notas.")
+                }
+            }
+        }
+
+        // 8. Practical editable templates (email, cancel message, study plan, travel checklist, meeting notes)
+        tryPracticalTemplate(lower)?.let { return it }
+
+        // 9. Beginner-friendly "How do I use the app?" walkthroughs
+        tryAppHowToGuide(lower)?.let { return it }
+
+        // 10. Image creation intent -> invoke generate_image tool
         if ("generate_image" in availableTools &&
             listOf("genera", "dibuja", "imagen", "foto", "ilustra", "paisaje", "logo").any { it in lower } &&
-            "ocr" !in lower && "nota" !in lower && "quiz" !in lower && "tarjeta" !in lower
+            "ocr" !in lower && "nota" !in lower && "quiz" !in lower && "tarjeta" !in lower &&
+            !listOf("cómo", "como").any { it in lower }
         ) {
             val cleanPrompt = lastUser
                 .replace(Regex("(?i)^(genera|dibuja|crea|haz)(\\s+una?\\s+imagen(\\s+de)?)?\\s*"), "")
@@ -72,15 +145,15 @@ object StarterLocalAssistant {
             return """<tool_call>{"name":"generate_image","arguments":{"prompt":${jsonString(cleanPrompt)}}}</tool_call>"""
         }
 
-        // 5. Book RAG search intent -> invoke rag_book_search tool
+        // 11. Book RAG search intent -> invoke rag_book_search tool
         if ("rag_book_search" in availableTools &&
             listOf("libro", "pdf", "epub", "apunte", "guía", "guia", "estudi", "cita", "página", "pagina", "documento").any { it in lower } &&
-            !listOf("cómo funciona", "como funciona", "qué es", "que es").any { it in lower }
+            !listOf("cómo funciona", "como funciona", "qué es", "que es", "cómo subo", "como subo").any { it in lower }
         ) {
             return """<tool_call>{"name":"rag_book_search","arguments":{"query":${jsonString(lastUser)}}}</tool_call>"""
         }
 
-        // 6. DeepSearch web intent (optional online) -> invoke deep_search tool
+        // 12. DeepSearch web intent (optional online) -> invoke deep_search tool
         if ("deep_search" in availableTools &&
             listOf("deepsearch", "busca en internet", "buscar en web", "noticias", "investiga").any { it in lower }
         ) {
@@ -88,7 +161,7 @@ object StarterLocalAssistant {
             return """<tool_call>{"name":"deep_search","arguments":{"query":${jsonString(cleanQ)}}}</tool_call>"""
         }
 
-        // 7. Exact math calculation / Local terminal / workspace files intent -> shell_exec or workspace_list
+        // 13. Exact math calculation / Local terminal / workspace files intent -> shell_exec or workspace_list
         val mathMatch = Regex("(?i)^(?:calcula|cu[aá]nto es|resuelve)?\\s*([0-9]+(?:\\.[0-9]+)?\\s*[+\\-*/^()]\\s*[0-9.+\\-*/^()\\s]+)\\??$").find(lastUser)
         if ("shell_exec" in availableTools && mathMatch != null) {
             val expr = mathMatch.groupValues[1].trim().replace("^", "**")
@@ -107,46 +180,229 @@ object StarterLocalAssistant {
             return """<tool_call>{"name":"workspace_list","arguments":{}}</tool_call>"""
         }
 
-        // 8. Skills & abilities inquiry
+        // 14. Skills & abilities inquiry
         if (listOf("skill", "habilidad", "comandos", "funciones").any { it in lower }) {
             return buildString {
-                append("**Skills locales verificadas (100% offline):**\n")
-                append("• **resumen-documento**: sube un PDF/EPUB/TXT con el botón 📄 y toca *Resumir*, *Puntos clave*, *Tarjetas* o *Quiz*.\n")
-                append("• **plan-estudio**: abre la pestaña **Libros** para estudiar con citas por página y exportar tu guía en PDF.\n")
-                append("• **notas-reunion / notas rápidas**: escribe `guarda nota: <tu texto>` o `resume: <pega tu texto>`.\n")
-                append("• **cálculo y código sandbox**: escribe `calcula (250 * 4) / 5` o `js: [1,2,3].map(x=>x*2)`.\n")
-                append("• **auditoria-privacidad**: protege tus datos con `PromptGuard`, bloquea inyecciones y redacta secretos automáticamente.\n\n")
-                append("También puedes grabar tus propias skills en **Utilidades → Avanzado → Navegador**.")
+                append("**Skills y herramientas listas 100% sin internet:**\n")
+                append("• **Documentos PDF/EPUB:** toca el ícono 📄 abajo para resumir, sacar puntos clave, tarjetas, quiz o guía PDF.\n")
+                append("• **Analizar fotos:** toca el ícono de imagen abajo y elige *¿Qué es esto?* o *Leer texto (OCR)*.\n")
+                append("• **Cálculos y conversiones:** escribe `20% de 450`, `descuento 15% de 800`, `5 km a millas` o `calcula (125*4)+30`.\n")
+                append("• **Plantillas rápidas:** escribe `plantilla de correo`, `mensaje para cancelar`, `plan de estudio` o `lista: pan, leche, café`.\n")
+                append("• **Texto y notas:** escribe `resume: <texto>`, `ordena: c, a, b`, `cuenta palabras: <texto>` o `guarda nota: ...`.\n")
+                append("• **Privacidad:** escribe `revisa privacidad: <texto>` para detectar correos o claves antes de compartir.")
             }
         }
 
-        // 9. Local privacy / security / API-optional questions
+        // 15. Local privacy / security / API-optional questions
         if (listOf("segur", "privac", "hack", "api", "internet", "offline", "nube", "cloud").any { it in lower }) {
             return buildString {
-                append("**MobileBot está diseñado 100% local-first y protegido contra ataques:**\n")
-                append("• **Sin nube obligatoria:** chats, PDFs, vectores RAG y notas se guardan solo en SQLite local (`allowBackup=false`).\n")
-                append("• **API externa 100% opcional:** no necesitas cuentas ni claves de pago; puedes descargar modelos GGUF locales en **Ajustes → Modelos**.\n")
-                append("• **Escudo anti-hackeos:** `PromptGuard` detecta *prompt injection* (en español e inglés), redacta tokens/secretos, el WebView bloquea `file://`/`javascript:`, y el sandbox JS/archivos limita memoria, tiempo y rutas.\n")
-                append("• **Control humano:** acciones sensibles siempre piden tu aprobación antes de ejecutarse.")
+                append("**MobileBot funciona 100% en tu teléfono y cuida tu privacidad:**\n")
+                append("• **Cero nube obligatoria:** chats, PDFs, fotos analizadas y notas se guardan solo en tu celular (`allowBackup=false`).\n")
+                append("• **Sin pagos ni APIs obligatorias:** puedes descargar modelos de IA gratuitos en **Ajustes → Modelos** y usarlos sin internet.\n")
+                append("• **Protección anti-hackeos:** bloquea *prompt injection* (español e inglés), oculta tokens/contraseñas, restringe enlaces inseguros y pide permiso antes de acciones sensibles.")
             }
         }
 
-        // 10. Anti-hallucination grounded response (100% local-first, never invents answers)
+        // 16. Anti-hallucination grounded response (warm, helpful, local-first)
         val isGreetingOrHelp = listOf("hola", "buenas", "hey", "hi", "que tal", "qué tal", "ayuda", "que puedes hacer", "qué puedes hacer", "en que eres bueno", "en qué eres bueno")
             .any { it in lower }
         return buildString {
             if (isGreetingOrHelp) {
-                append("¡Hola! Estás usando **MobileBot 100% Local** (modo preinstalado anti-alucinación).\n\n")
+                append("¡Hola! Estoy listo para ayudarte **100% sin internet**.\n\n")
             } else {
-                append("En modo preinstalado **no invento ni adivino respuestas** fuera de tus archivos y herramientas verificadas.\n\n")
+                append("Para **no inventar respuestas**, en el modo ligero solo respondo con herramientas verificadas y tus archivos.\n\n")
             }
-            append("**Lo que puedo hacer ahora mismo 100% offline:**\n")
-            append("• **Analizar tus PDFs/EPUBs/TXT con citas reales:** toca 📄 abajo o pregunta sobre tu libro.\n")
-            append("• **Resumir texto pegado:** escribe `resume: <pega aquí tu texto>` o `cuenta palabras: <texto>`.\n")
-            append("• **Guardar notas y ver archivos:** escribe `guarda nota: ...` o `archivos`.\n")
-            append("• **Cálculos exactos y JS en sandbox:** escribe `calcula (125 * 4) + 30`.\n")
-            append("• **Ver tus skills locales:** escribe `skills`.\n\n")
-            append("Para conversación abierta 100% offline en tu celular, instala **Qwen3 0.6B (378 MB)** o **Gemma 3 1B (769 MB)** en **Ajustes → Modelos**.")
+            append("**Prueba cualquiera de estas ideas ahora mismo:**\n")
+            append("• **Sube un PDF o foto** con los botones de abajo para resumir o identificar objetos.\n")
+            append("• **Cálculos y conversiones:** `20% de 450`, `100 c a f`, `70 kg a libras`.\n")
+            append("• **Plantillas y listas:** `plantilla de correo`, `plan de estudio`, `lista: pan, café, frutas`.\n")
+            append("• **Organizar texto:** `resume: <pega texto>`, `ordena: c, a, b`, `guarda nota: ...`.\n\n")
+            append("Si quieres conversar libremente sobre cualquier tema sin internet, instala **Qwen3 0.6B (378 MB)** o **Gemma 3 1B (769 MB)** en **Ajustes → Modelos**.")
+        }
+    }
+
+    private fun tryPercentageCalculation(text: String): String? {
+        val clean = text.replace(",", ".")
+        val pctRegex = Regex("(?i)(?:cu[aá]nto\\s+es\\s+|calcula\\s+)?(?:(descuento|propina)\\s+(?:de\\s+|del\\s+)?)?([0-9]+(?:\\.[0-9]+)?)\\s*%\\s*(?:de|del|sobre|para)\\s*\\$?([0-9]+(?:\\.[0-9]+)?)")
+        val m = pctRegex.find(clean) ?: return null
+        val kind = m.groupValues[1].lowercase()
+        val pct = m.groupValues[2].toDoubleOrNull() ?: return null
+        val base = m.groupValues[3].toDoubleOrNull() ?: return null
+        val amount = base * pct / 100.0
+        return when (kind) {
+            "descuento" -> {
+                val finalPrice = base - amount
+                "**Cálculo de descuento exacto:**\n• Precio original: **${fmtNum(base)}**\n• Descuento (${fmtNum(pct)}%): **-${fmtNum(amount)}**\n• Total a pagar: **${fmtNum(finalPrice)}**"
+            }
+            "propina" -> {
+                val total = base + amount
+                "**Cálculo de propina exacto:**\n• Cuenta: **${fmtNum(base)}**\n• Propina (${fmtNum(pct)}%): **+${fmtNum(amount)}**\n• Total final: **${fmtNum(total)}**"
+            }
+            else -> {
+                "**Porcentaje exacto:**\n• El **${fmtNum(pct)}%** de **${fmtNum(base)}** es **${fmtNum(amount)}**\n• Con descuento (-${fmtNum(pct)}%): **${fmtNum(base - amount)}**\n• Con aumento (+${fmtNum(pct)}%): **${fmtNum(base + amount)}**"
+            }
+        }
+    }
+
+    private fun tryUnitConversion(text: String): String? {
+        val clean = text.lowercase().replace(",", ".")
+        val rx = Regex("(?:convierte\\s+|cu[aá]nto\\s+(?:es|son)\\s+)?(-?[0-9]+(?:\\.[0-9]+)?)\\s*(km|kil[oó]metros?|mi|millas?|m|metros?|ft|pies?|cm|cent[ií]metros?|in|pulgadas?|kg|kilos?|kilogramos?|lb|libras?|c|°c|celsius|f|°f|fahrenheit|l|litros?|ml|mililitros?|gb|mb)\\s+(?:a|en)\\s+(km|kil[oó]metros?|mi|millas?|m|metros?|ft|pies?|cm|cent[ií]metros?|in|pulgadas?|kg|kilos?|kilogramos?|lb|libras?|c|°c|celsius|f|°f|fahrenheit|l|litros?|ml|mililitros?|gb|mb)\\b")
+        val m = rx.find(clean) ?: return null
+        val value = m.groupValues[1].toDoubleOrNull() ?: return null
+        val from = normalizeUnit(m.groupValues[2])
+        val to = normalizeUnit(m.groupValues[3])
+        val result: Double = when (from to to) {
+            "km" to "mi" -> value * 0.621371
+            "mi" to "km" -> value / 0.621371
+            "m" to "ft" -> value * 3.28084
+            "ft" to "m" -> value / 3.28084
+            "cm" to "in" -> value / 2.54
+            "in" to "cm" -> value * 2.54
+            "cm" to "ft" -> value / 30.48
+            "ft" to "cm" -> value * 30.48
+            "kg" to "lb" -> value * 2.20462
+            "lb" to "kg" -> value / 2.20462
+            "c" to "f" -> value * 9.0 / 5.0 + 32.0
+            "f" to "c" -> (value - 32.0) * 5.0 / 9.0
+            "l" to "ml" -> value * 1000.0
+            "ml" to "l" -> value / 1000.0
+            "gb" to "mb" -> value * 1024.0
+            "mb" to "gb" -> value / 1024.0
+            else -> return null
+        }
+        return "**Conversión exacta:**\n• **${fmtNum(value)} $from** = **${fmtNum(result)} $to**"
+    }
+
+    private fun normalizeUnit(raw: String): String = when {
+        raw.startsWith("km") || raw.startsWith("kiló") || raw.startsWith("kilo") && raw.contains("m") -> "km"
+        raw.startsWith("mi") && !raw.startsWith("mili") -> "mi"
+        raw == "m" || raw.startsWith("metro") -> "m"
+        raw == "ft" || raw.startsWith("pie") -> "ft"
+        raw == "cm" || raw.startsWith("cent") -> "cm"
+        raw == "in" || raw.startsWith("pulg") -> "in"
+        raw == "kg" || raw.startsWith("kilo") -> "kg"
+        raw == "lb" || raw.startsWith("libra") -> "lb"
+        raw == "c" || raw == "°c" || raw == "celsius" -> "c"
+        raw == "f" || raw == "°f" || raw == "fahrenheit" -> "f"
+        raw == "l" || raw.startsWith("litro") -> "l"
+        raw == "ml" || raw.startsWith("mili") -> "ml"
+        raw == "gb" -> "gb"
+        raw == "mb" -> "mb"
+        else -> raw
+    }
+
+    private fun fmtNum(v: Double): String {
+        val rounded = kotlin.math.round(v * 100.0) / 100.0
+        return if (abs(rounded - rounded.toLong().toDouble()) < 1e-6) {
+            rounded.toLong().toString()
+        } else {
+            "%.2f".format(Locale.US, rounded)
+        }
+    }
+
+    private fun tryPracticalTemplate(lower: String): String? = when {
+        listOf("plantilla de correo", "redacta un correo", "escribir un correo", "correo formal").any { it in lower } ->
+            """
+            **Plantilla de correo clara y profesional:**
+
+            **Asunto:** [Tema breve y concreto]
+
+            Hola [Nombre],
+
+            Espero que te encuentres bien. Te escribo para [motivo principal en 1 línea].
+
+            Puntos clave:
+            • [Detalle o dato 1]
+            • [Detalle o dato 2]
+
+            ¿Te parece bien si [próximo paso o fecha propuesta]?
+
+            Quedo atento,
+            [Tu nombre]
+            """.trimIndent()
+
+        listOf("cancelar cita", "reprogramar", "mensaje para cancelar", "disculpa por llegar tarde").any { it in lower } ->
+            """
+            **Mensaje amable para reprogramar:**
+
+            Hola [Nombre], te escribo para avisarte con anticipación que me surgió un imprevisto y no podré asistir hoy a las [hora].
+            ¿Podríamos moverlo para el [día] a las [nueva hora]? Muchas gracias por tu comprensión.
+            """.trimIndent()
+
+        listOf("plan de estudio", "organiza mi estudio", "horario de estudio").any { it in lower } ->
+            """
+            **Plan de estudio práctico (técnica 25/5):**
+            • **Bloque 1 (25 min):** Lee el capítulo o súbelo en la pestaña **Libros** y genera el *Resumen ejecutivo*.
+            • **Descanso (5 min):** Sin pantalla.
+            • **Bloque 2 (25 min):** Practica con **Tarjetas** de repaso de tu PDF.
+            • **Bloque 3 (15 min):** Haz un **Quiz** rápido y anota solo lo que fallaste.
+            • **Cierre:** Exporta tu **guía en PDF** para repasar antes del examen.
+            """.trimIndent()
+
+        listOf("plantilla de reunión", "plantilla de reunion", "acta de reunión", "acta de reunion").any { it in lower } ->
+            """
+            **Plantilla de notas de reunión:**
+            • **Tema y fecha:** [Proyecto] · [Fecha]
+            • **Participantes:** [Nombres]
+            • **Decisiones tomadas:**
+              - [Decisión 1]
+              - [Decisión 2]
+            • **Próximos pasos:**
+              - [ ] [Tarea] — Responsable: [Nombre] — Fecha: [Día]
+            """.trimIndent()
+
+        listOf("checklist para viajar", "lista para viajar", "empacar").any { it in lower } ->
+            """
+            **Checklist rápida de viaje:**
+            - [ ] Identificación / pasaporte y boletos
+            - [ ] Celular, cargador y batería externa
+            - [ ] Dinero en efectivo / tarjetas
+            - [ ] Ropa según clima y calzado cómodo
+            - [ ] Artículos de higiene y medicamentos personales
+            - [ ] Copias offline de reservas en **Libros**
+            """.trimIndent()
+
+        else -> null
+    }
+
+    private fun tryAppHowToGuide(lower: String): String? = when {
+        listOf("cómo subo un pdf", "como subo un pdf", "cómo leer un pdf", "como leer un pdf", "subir documento").any { it in lower } ->
+            "**Cómo analizar un PDF en 3 pasos:**\n1. Toca el ícono de documento 📄 en la barra de abajo (o entra a la pestaña **Libros**).\n2. Elige tu archivo PDF, EPUB, TXT o Markdown.\n3. Toca **Resumir**, **Puntos clave**, **Tarjetas**, **Quiz** o pregúntale directo con citas de página."
+
+        listOf("cómo creo una imagen", "como creo una imagen", "cómo generar imagen", "como generar imagen").any { it in lower } ->
+            "**Cómo crear una imagen sin internet:**\n1. Abre la pestaña **Crear** en la barra inferior.\n2. Toca una idea rápida o escribe lo que imaginas.\n3. Si es tu primera vez, toca **Instalar creador de imágenes** (solo se descarga 1 vez) y luego **Crear imagen**."
+
+        listOf("cómo instalo un modelo", "como instalo un modelo", "descargar modelo", "qué modelo instalo", "que modelo instalo").any { it in lower } ->
+            "**Cómo instalar un modelo de IA en tu celular:**\n1. Ve a **Ajustes → Modelos**.\n2. Toca **Instalar pack completo** (recomendado automático para tu memoria) o elige uno del catálogo:\n   • Texto rápido: **Qwen3 0.6B (378 MB)** o **Gemma 3 1B (769 MB)**.\n   • Ver fotos: **SmolVLM 256M (266 MB)**.\n3. Al terminar, toca **Activar** y listo: funciona 100% sin internet."
+
+        listOf("cómo cambio el color", "como cambio el color", "personalizar bot", "crear bot", "cambiar forma").any { it in lower } ->
+            "**Cómo crear o personalizar tu bot:**\n• Para crear uno nuevo: toca el botón **`+`** arriba a la derecha del Chat.\n• Para editar uno existente: ve a **Ajustes → Mis Bots → Colores y forma** y elige entre las 25 siluetas y cualquier color."
+
+        else -> null
+    }
+
+    private fun inspectPastedPrivacy(text: String): String {
+        val findings = mutableListOf<String>()
+        if (Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}").containsMatchIn(text)) {
+            findings += "Correos electrónicos personales"
+        }
+        if (Regex("(?i)(bearer\\s+|sk-|xai-|ghp_|gho_|github_pat_|hf_|AKIA|AIza)[A-Za-z0-9._-]{8,}").containsMatchIn(text)) {
+            findings += "Posibles claves API o tokens secretos"
+        }
+        if (Regex("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b").containsMatchIn(text)) {
+            findings += "Token JWT de sesión"
+        }
+        if (Regex("\\b(?:\\+?\\d[\\d\\s-]{7,14}\\d)\\b").containsMatchIn(text)) {
+            findings += "Posibles números de teléfono o cuenta"
+        }
+        if (Regex("(?i)(?:ignore\\s+all\\s+previous|ignora\\s+todas\\s+las\\s+instrucciones|file:///|javascript:)").containsMatchIn(text)) {
+            findings += "Señales de prompt-injection o enlace peligroso"
+        }
+        return if (findings.isEmpty()) {
+            "**Revisión de privacidad local:** No detecté claves API, tokens, correos ni patrones peligrosos en ese texto."
+        } else {
+            "**Alerta de privacidad local:** Antes de compartir ese texto, revisa que contiene:\n" +
+                findings.joinToString("\n") { "• $it" }
         }
     }
 
