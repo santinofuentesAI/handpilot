@@ -42,6 +42,9 @@ class SandboxedJsRunner(
     }
 
     override suspend fun evalJs(script: String, workspaceDir: File): ShellResult {
+        if (script.length > 32_768) {
+            return ShellResult(1, "", "Script JS rechazado por seguridad (máximo 32 KB).", "quickjs-sandbox")
+        }
         val output = StringBuilder()
         val cx = sandboxFactory.enterContext()
         return try {
@@ -73,12 +76,27 @@ class SandboxedJsRunner(
     }
 }
 
-class JsConsoleBridge(private val out: StringBuilder) {
-    fun log(vararg args: Any?) {
-        out.appendLine(args.joinToString(" ") { Context.toString(it) })
+class JsConsoleBridge(
+    private val out: StringBuilder,
+    private val maxChars: Int = 32_768,
+) {
+    private fun appendBounded(line: String) {
+        if (out.length >= maxChars) return
+        val remaining = maxChars - out.length
+        if (line.length + 1 <= remaining) {
+            out.appendLine(line)
+        } else {
+            out.append(line.take((remaining - 24).coerceAtLeast(0)))
+            out.appendLine("\n...[salida truncada]")
+        }
     }
+
+    fun log(vararg args: Any?) {
+        appendBounded(args.joinToString(" ") { Context.toString(it) })
+    }
+
     fun error(vararg args: Any?) {
-        out.appendLine("ERR: " + args.joinToString(" ") { Context.toString(it) })
+        appendBounded("ERR: " + args.joinToString(" ") { Context.toString(it) })
     }
 }
 

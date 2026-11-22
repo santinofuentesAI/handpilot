@@ -230,10 +230,11 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         refreshWorkspace()
         refreshOAuthStates()
         refreshInstalledModels()
-        c.skillPatcher.registerInitial(
-            "resumen-noticias",
-            "---\nname: resumen-noticias\ndescription: Busca titulares y genera resumen\n---\nUsa deep_search y guarda notas.md",
-        )
+        for (skill in SkillManager.builtInStarterSkills) {
+            if (SkillManager.validateSkillSafety(skill).isSafe) {
+                c.skillPatcher.registerInitial(skill.name, skill.rawMarkdown)
+            }
+        }
     }
 
     fun selectBot(botId: String) {
@@ -800,6 +801,11 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
             goalDescription = "Flujo grabado en navegador móvil",
             actions = actions,
         )
+        val safety = SkillManager.validateSkillSafety(compiled)
+        if (!safety.isSafe) {
+            _takeoverStatus.value = "Skill bloqueada por seguridad: ${safety.warnings.joinToString("; ")}"
+            return
+        }
         c.skillPatcher.registerInitial(compiled.name, compiled.rawMarkdown)
         c.workspace.writeText("skills/${compiled.name}.md", compiled.rawMarkdown)
         refreshWorkspace()

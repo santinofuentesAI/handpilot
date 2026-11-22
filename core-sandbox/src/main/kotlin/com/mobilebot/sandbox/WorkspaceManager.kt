@@ -34,6 +34,7 @@ class WorkspaceManager(
     }
 
     fun resolveSafe(relativePath: String): File {
+        require('\u0000' !in relativePath) { "Ruta inválida: contiene caracteres nulos." }
         val clean = relativePath.trimStart('/')
         val candidate = if (clean.isEmpty()) workspaceRoot else File(workspaceRoot, clean)
         val rootCanon = workspaceRoot.canonicalFile
@@ -74,13 +75,17 @@ class WorkspaceManager(
         }
     }
 
-    fun writeText(relativePath: String, content: String): FileEntryInfo {
+    fun writeText(relativePath: String, content: String, maxBytes: Int = 2 * 1024 * 1024): FileEntryInfo {
+        val utf8 = content.toByteArray(Charsets.UTF_8)
+        require(utf8.size <= maxBytes) {
+            "Archivo demasiado grande (${utf8.size} bytes; límite seguro: $maxBytes bytes)."
+        }
         val file = resolveSafe(relativePath)
         file.parentFile?.mkdirs()
         if (file.exists() && file.isFile) {
             saveSnapshotOf(file)
         }
-        file.writeText(content, Charsets.UTF_8)
+        file.writeBytes(utf8)
         return FileEntryInfo(relativePath.trimStart('/'), false, file.length(), file.lastModified())
     }
 
