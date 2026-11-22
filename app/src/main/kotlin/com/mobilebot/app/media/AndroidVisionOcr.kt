@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.label.ImageLabeling
+import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.mobilebot.agent.OcrExtractor
@@ -195,17 +197,58 @@ class AndroidVisionOcr(private val context: Context) : OcrExtractor {
         val avgR = if (samples > 0) rSum / samples else 0
         val avgG = if (samples > 0) gSum / samples else 0
         val avgB = if (samples > 0) bSum / samples else 0
+        val labels = labelImage(imageFile)
         val ocr = extractText(imageFile).getOrNull().orEmpty()
         buildString {
-            appendLine("Archivo: ${imageFile.name} (${w}x${h}px)")
-            appendLine("Tono medio RGB: ($avgR, $avgG, $avgB)")
+            appendLine("Análisis visual local (Google ML Kit 100% offline):")
+            appendLine("• Archivo: ${imageFile.name} (${w}x${h}px)")
+            if (labels.isNotEmpty()) {
+                val topLabels = labels.take(6).joinToString(", ") { (name, conf) ->
+                    "$name (${(conf * 100).roundToInt()}%)"
+                }
+                appendLine("• Elementos detectados: $topLabels")
+            } else {
+                appendLine("• Elementos detectados: sin etiquetas con alta confianza (prueba con SmolVLM o Gemma 3 Multimodal en Ajustes → Modelos).")
+            }
+            val lum = (0.299 * avgR + 0.587 * avgG + 0.114 * avgB).roundToInt()
+            val lightLabel = when {
+                lum < 70 -> "oscura / nocturna"
+                lum > 185 -> "muy iluminada / clara"
+                else -> "iluminación equilibrada"
+            }
+            appendLine("• Luz y tono: $lightLabel · RGB medio ($avgR, $avgG, $avgB)")
             if (ocr.isNotBlank()) {
-                appendLine("Texto OCR detectado:")
+                appendLine("• Texto OCR encontrado:")
                 appendLine(ocr.take(800))
             } else {
-                appendLine("OCR: sin texto legible detectado.")
+                appendLine("• Texto OCR: sin texto legible detectado.")
             }
         }.trim()
+    }
+
+    suspend fun labelImage(imageFile: File): List<Pair<String, Float>> = withContext(Dispatchers.Default) {
+        val bmp = BitmapCodec.loadBitmap(imageFile) ?: return@withContext emptyList()
+        try {
+            val image = InputImage.fromBitmap(bmp, 0)
+            val labeler = ImageLabeling.getClient(
+                ImageLabelerOptions.Builder()
+                    .setConfidenceThreshold(0.55f)
+                    .build()
+            )
+            suspendCancellableCoroutine { cont ->
+                labeler.process(image)
+                    .addOnSuccessListener { results ->
+                        val mapped = results.sortedByDescending { it.confidence }
+                            .map { it.text to it.confidence }
+                        if (cont.isActive) cont.resume(mapped)
+                    }
+                    .addOnFailureListener {
+                        if (cont.isActive) cont.resume(emptyList())
+                    }
+            }
+        } finally {
+            bmp.recycle()
+        }
     }
 
     private suspend fun awaitTaskText(image: InputImage): String =

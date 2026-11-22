@@ -564,27 +564,50 @@ fun ChatScreen(
 
             pendingImage?.let { file ->
                 Spacer(Modifier.height(4.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(6.dp),
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MbColors.SurfaceElevated,
+                    border = BorderStroke(1.dp, MbColors.Info.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    val previewBmp = remember(file.absolutePath) { BitmapCodec.loadBitmap(file)?.asImageBitmap() }
-                    if (previewBmp != null) {
-                        Image(
-                            bitmap = previewBmp,
-                            contentDescription = file.name,
-                            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)),
-                            contentScale = ContentScale.Crop,
-                        )
-                    }
-                    Text("Imagen lista: ${file.name}", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { vm.clearPendingChatImage() }, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Quitar imagen")
+                    Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            val previewBmp = remember(file.absolutePath) { BitmapCodec.loadBitmap(file)?.asImageBitmap() }
+                            if (previewBmp != null) {
+                                Image(
+                                    bitmap = previewBmp,
+                                    contentDescription = file.name,
+                                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)),
+                                    contentScale = ContentScale.Crop,
+                                )
+                            }
+                            Text(
+                                "Imagen lista: ${file.name}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MbColors.TextPrimary,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                            )
+                            IconButton(onClick = { vm.clearPendingChatImage() }, modifier = Modifier.size(26.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Quitar imagen", tint = MbColors.TextMuted)
+                            }
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            AssistChip(
+                                enabled = !busy,
+                                onClick = { vm.analyzePendingImage("describe") },
+                                label = { Text("¿Qué es esto?", style = MaterialTheme.typography.labelSmall) },
+                            )
+                            AssistChip(
+                                enabled = !busy,
+                                onClick = { vm.analyzePendingImage("ocr") },
+                                label = { Text("Leer texto (OCR)", style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
                     }
                 }
             }

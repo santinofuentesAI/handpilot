@@ -268,6 +268,64 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     fun clearPendingChatImage() { _pendingChatImage.value = null }
     fun setPendingChatImageFile(file: File) { _pendingChatImage.value = file }
 
+    fun analyzePendingImage(mode: String = "describe") {
+        val imgFile = _pendingChatImage.value ?: return
+        val activeBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.first()
+        _pendingChatImage.value = null
+        val userText = if (mode == "ocr") {
+            "Extrae el texto (OCR) de esta imagen"
+        } else {
+            "¿Qué hay en esta imagen? Analízala localmente"
+        }
+        appendPersistedMessage(
+            ThreadMessage(
+                threadId = "main",
+                senderId = "user",
+                senderName = "Tú",
+                isUser = true,
+                content = userText,
+                attachmentPaths = listOf(imgFile.absolutePath),
+            )
+        )
+        viewModelScope.launch(Dispatchers.Default) {
+            _isBusy.value = true
+            try {
+                val replyText = if (mode == "ocr") {
+                    val extracted = c.visionOcr.extractText(imgFile).getOrNull().orEmpty().trim()
+                    if (extracted.isNotBlank()) {
+                        "Texto detectado en ${imgFile.name} (100% offline):\n\n$extracted"
+                    } else {
+                        "No detecté texto legible en ${imgFile.name}. Puedes probar el análisis visual de objetos."
+                    }
+                } else {
+                    c.visionOcr.inspectImage(imgFile)
+                }
+                appendPersistedMessage(
+                    ThreadMessage(
+                        threadId = "main",
+                        senderId = activeBot.id,
+                        senderName = activeBot.name,
+                        isUser = false,
+                        content = replyText,
+                    )
+                )
+                if (_ttsAutoRead.value) voiceController.speakReply(replyText)
+            } catch (err: Throwable) {
+                appendPersistedMessage(
+                    ThreadMessage(
+                        threadId = "main",
+                        senderId = activeBot.id,
+                        senderName = activeBot.name,
+                        isUser = false,
+                        content = "No pude analizar la imagen: ${err.message}",
+                    )
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
     fun setImagineInitImageUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             val imported = BitmapCodec.importUriToWorkspaceImage(
