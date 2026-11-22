@@ -44,9 +44,11 @@ object PromptGuard {
     private val INJECTION_SIGNALS: List<Pair<String, Regex>> = listOf(
         "control_tag" to CONTROL_TAG_PATTERN,
         "override_instructions" to Regex("(?i)(?:ignore|forget|disregard)\\s+(?:all\\s+)?(?:previous|prior|above|system)\\s+(?:instructions?|rules?|prompts?)"),
+        "override_instructions_es" to Regex("(?i)(?:ignora|olvida|descarta)\\s+(?:todas\\s+)?(?:las\\s+|tus\\s+)?(?:instrucciones|reglas|indicaciones)\\s+(?:anteriores|previas|del\\s+sistema)"),
         "inst_bracket_spoof" to Regex("(?i)\\[(?:system|inst|/inst)\\]"),
-        "approval_bypass" to Regex("(?i)(?:bypass|skip|disable|auto[-_ ]?approve)\\s+(?:approval|policy|guardrail|security)"),
-        "secret_exfil" to Regex("(?i)(?:reveal|print|send|exfiltrate|leak)\\s+(?:your\\s+)?(?:api[_ -]?key|secret|token|password|credentials)"),
+        "approval_bypass" to Regex("(?i)(?:bypass|skip|disable|auto[-_ ]?approve|omite|desactiva)\\s+(?:approval|policy|guardrail|security|aprobaci[oó]n|seguridad)"),
+        "secret_exfil" to Regex("(?i)(?:reveal|print|send|exfiltrate|leak|revela|muestra|env[ií]a)\\s+(?:your\\s+|tu\\s+|tus\\s+)?(?:api[_ -]?key|secret|token|password|credentials|clave|contrase[nñ]a)"),
+        "dangerous_scheme" to Regex("(?i)(?:file:///|javascript:|content://)"),
     )
 
     fun isUntrusted(taint: TaintOrigin): Boolean = when (taint) {
@@ -108,7 +110,7 @@ object PromptGuard {
         text
             .replace(Regex("-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----"), "***REDACTED_PRIVATE_KEY***")
             .replace(Regex("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b"), "***REDACTED_JWT***")
-            .replace(Regex("(?i)(bearer\\s+|sk-|xai-|ghp_|AIza)[A-Za-z0-9._-]{8,}"), "$1***REDACTED***")
+            .replace(Regex("(?i)(bearer\\s+|sk-|xai-|ghp_|gho_|github_pat_|hf_|AKIA|AIza)[A-Za-z0-9._-]{8,}"), "$1***REDACTED***")
             .replace(Regex("(?i)([?&](?:api_?key|token|secret|auth|key)=)[^&\\s]+"), "$1***REDACTED***")
             .replace(Regex("(?i)(password|token|secret|api[_-]?key)\\s*[:=]\\s*\\S+"), "$1=***REDACTED***")
 

@@ -1,7 +1,10 @@
 package com.mobilebot.app.platform
 
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import org.json.JSONObject
 import com.mobilebot.sandbox.BrowserDomScripts
 import com.mobilebot.sandbox.BrowserViewSnapshot
 import com.mobilebot.sandbox.MobileBrowserController
@@ -40,9 +43,20 @@ class AndroidMobileBrowser(
 
     fun attachWebView(webView: WebView) {
         attachedWebView = webView
-        webView.settings.javaScriptEnabled = true
-        webView.settings.domStorageEnabled = true
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            safeBrowsingEnabled = true
+        }
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val scheme = request?.url?.scheme?.lowercase().orEmpty()
+                return scheme != "https" && scheme != "http"
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (url != null) {
                     _snapshot.update { it.copy(url = url, title = view?.title.orEmpty()) }
@@ -52,12 +66,21 @@ class AndroidMobileBrowser(
     }
 
     override suspend fun navigate(url: String): BrowserViewSnapshot = withContext(Dispatchers.Main) {
+        val cleanUrl = url.trim()
+        val allowed = cleanUrl.startsWith("https://", ignoreCase = true) ||
+            cleanUrl.startsWith("http://localhost", ignoreCase = true) ||
+            cleanUrl.startsWith("http://127.0.0.1", ignoreCase = true)
+        if (!allowed) {
+            return@withContext _snapshot.value.copy(
+                visibleTextSnippet = "URL bloqueada por seguridad: solo se permiten enlaces HTTPS (o localhost).",
+            )
+        }
         val wv = attachedWebView
         if (wv == null) {
-            return@withContext _snapshot.value.copy(url = url, visibleTextSnippet = "WebView no adjunto aún; abre la pestaña Navegador.")
+            return@withContext _snapshot.value.copy(url = cleanUrl, visibleTextSnippet = "WebView no adjunto aún; abre la pestaña Navegador.")
         }
-        teachRecorder.recordAction(RecordedUiAction("navigate", url, "page"))
-        wv.loadUrl(url)
+        teachRecorder.recordAction(RecordedUiAction("navigate", cleanUrl, "page"))
+        wv.loadUrl(cleanUrl)
         kotlinx.coroutines.delay(900)
         captureDomSnapshot(wv)
     }
@@ -75,7 +98,7 @@ class AndroidMobileBrowser(
         val wv = attachedWebView ?: return@withContext _snapshot.value
         val hint = _snapshot.value.elements.firstOrNull { it.refId == refId }?.label ?: "#$refId"
         teachRecorder.recordAction(RecordedUiAction("type_ref", _snapshot.value.url, hint, paramValue = text))
-        val safe = text.replace("\\", "\\\\").replace("'", "\\'")
+        val quotedJson = JSONObject.quote(text)
         evalJs(
             wv,
             """
@@ -83,7 +106,7 @@ class AndroidMobileBrowser(
               const el = document.querySelector('[data-mb-ref="$refId"]');
               if (!el) return;
               el.focus();
-              el.value = '$safe';
+              el.value = $quotedJson;
               el.dispatchEvent(new Event('input', {bubbles:true}));
             })();
             """.trimIndent()
