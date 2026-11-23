@@ -38,3 +38,6 @@ CMakeCache.txt
 *.o
 *.so
 *.a
+
+# Native CMake build cache
+**/.cxx/
