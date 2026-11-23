@@ -97,7 +97,7 @@ class SandboxedJsRunner(
             }
             val finalOut = buildString {
                 if (output.isNotEmpty()) append(output.toString().trimEnd())
-                if (strRes.isNotBlank() && strRes != "undefined") {
+                if (strRes.isNotBlank()) {
                     if (isNotEmpty()) appendLine()
                     append(strRes)
                 }

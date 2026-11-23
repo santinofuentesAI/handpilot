@@ -8,11 +8,10 @@ import kotlin.math.abs
 /**
  * Lightweight preinstalled local assistant & tool router (`starter-mini-chat`) designed for
  * 100% local-first Android use (4–8 GB RAM) with strict anti-hallucination guidelines:
- * - Never invents facts or citations.
- * - Handles everyday offline tasks deterministically: percentages/discounts/tips, unit conversions,
- *   date/time, checklists, editable email/study/meeting templates, text cleanup/extraction,
- *   privacy checks, and plain-Spanish app guides.
- * - Routes reliably to verified tools (Book RAG, exact math/JS sandbox, workspace notes, images, DeepSearch).
+ * - Executes real sandboxed JavaScript (`code_calc`) for everyday math, bill splitting, IVA/taxes,
+ *   rule-of-3, loans/savings, BMI, unit conversions, statistics, JSON validation, and primality checks.
+ * - Routes reliably to verified tools (Book RAG, workspace notes, images, shell, DeepSearch).
+ * - Handles checklists, templates, text cleanup, privacy audits, and beginner app guides cleanly.
  */
 object StarterLocalAssistant {
 
@@ -20,7 +19,7 @@ object StarterLocalAssistant {
         generateReplyInternal(chatMlPrompt)
     }.getOrElse {
         "Recibí tu mensaje, pero hubo un detalle al procesarlo localmente. " +
-            "Puedes intentarlo de nuevo o probar con **Subir PDF**, **20% de 450**, **5 km a millas** o **skills**."
+            "Prueba con **20% de 450**, **dividir 1200 entre 4**, **verifica si 97 es primo** o **Subir PDF**."
     }
 
     private fun generateReplyInternal(chatMlPrompt: String): String {
@@ -33,11 +32,12 @@ object StarterLocalAssistant {
             return formatToolOutcome(lastUser, lastTurn.second)
         }
         if (lastUser.isBlank()) {
-            return "¿En qué te ayudo hoy? Puedes subir un PDF o foto, calcular porcentajes o unidades, pedir una plantilla de correo o escribir **skills**."
+            return "¿En qué te ayudo hoy? Puedes subir un PDF o foto, hacer cálculos verificados con código, dividir una cuenta, verificar JSON o escribir **skills**."
         }
 
         val lower = lastUser.lowercase()
         val availableTools = extractAvailableToolNames(systemText)
+        val hasCodeCalc = "code_calc" in availableTools
 
         // 1. Save / create local note intent -> invoke workspace_write
         val noteRegex = Regex("(?i)^(?:guarda|crea|anota)(?:\\s+una?)?\\s+nota(?:\\s+sobre|\\s+de)?\\s*:?\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
@@ -52,33 +52,45 @@ object StarterLocalAssistant {
             }
         }
 
-        // 2. Percentages, discounts & tips -> run real sandboxed JS via `code_calc` when available
-        tryPercentageToolOrText(lastUser, hasCodeCalc = "code_calc" in availableTools)?.let { return it }
+        // 2. Everyday real-code calculations & verifications (via `code_calc` sandboxed JS!)
+        if (hasCodeCalc) {
+            tryJsonValidationCodeCall(lastUser)?.let { return it }
+            tryBillSplitCodeCall(lastUser)?.let { return it }
+            tryTaxIvaCodeCall(lastUser)?.let { return it }
+            tryRuleOfThreeCodeCall(lastUser)?.let { return it }
+            tryLoanOrSavingsCodeCall(lastUser)?.let { return it }
+            tryBmiCodeCall(lastUser)?.let { return it }
+            tryPrimeCheckCodeCall(lastUser)?.let { return it }
+            tryBirthYearAgeCodeCall(lastUser)?.let { return it }
+        }
 
-        // 3. Unit conversions -> run real sandboxed JS via `code_calc` when available
-        tryUnitConversionToolOrText(lastUser, hasCodeCalc = "code_calc" in availableTools)?.let { return it }
+        // 3. Percentages, discounts & tips -> run real sandboxed JS via `code_calc` when available
+        tryPercentageToolOrText(lastUser, hasCodeCalc = hasCodeCalc)?.let { return it }
 
-        // 3b. Natural math helpers (square root, average, sum) -> run real sandboxed JS via `code_calc`
-        if ("code_calc" in availableTools) {
+        // 4. Unit conversions -> run real sandboxed JS via `code_calc` when available
+        tryUnitConversionToolOrText(lastUser, hasCodeCalc = hasCodeCalc)?.let { return it }
+
+        // 5. Natural math helpers (square root, stats/average/median/sum, Spanish math words)
+        if (hasCodeCalc) {
             tryNaturalMathCodeCall(lastUser)?.let { return it }
         }
 
-        // 4. Real device date & time (zero hallucination)
+        // 6. Real device date & time (zero hallucination)
         if (listOf("qué día es", "que dia es", "fecha de hoy", "qué fecha", "que fecha", "qué hora es", "que hora es").any { it in lower }) {
             val now = Date()
-            val localeEs = Locale("es", "ES")
+            val localeEs = Locale.forLanguageTag("es-ES")
             val dateFmt = SimpleDateFormat("EEEE d 'de' MMMM 'de' yyyy", localeEs).format(now)
             val timeFmt = SimpleDateFormat("HH:mm", localeEs).format(now)
             return "Según el reloj local de tu dispositivo:\n• **Fecha:** $dateFmt\n• **Hora:** $timeFmt"
         }
 
-        // 5. Privacy & secret check on pasted text
+        // 7. Privacy & secret check on pasted text
         val privRegex = Regex("(?i)^(?:revisa\\s+privacidad|tiene\\s+secretos|escanea\\s+privacidad)\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
         privRegex.find(lastUser)?.let { m ->
             return inspectPastedPrivacy(m.groupValues[1].trim())
         }
 
-        // 6. Deterministic text utilities (extract emails/links, sort/dedupe list, stats, summary)
+        // 8. Deterministic text utilities (extract emails/links, sort/dedupe list, stats, summary)
         Regex("(?i)^(?:extrae\\s+correos|sacar\\s+correos|emails\\s+de)\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
             .find(lastUser)?.let { m ->
                 val emails = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
@@ -106,7 +118,7 @@ object StarterLocalAssistant {
                 else "**Lista ordenada y sin duplicados (${items.size}):**\n" + items.joinToString("\n") { "• $it" }
             }
 
-        val statsRegex = Regex("(?i)^(?:cuenta\\s+palabras|estad[ií]sticas|cu[aá]ntas\\s+palabras)(?:\\s+de|\\s+tiene)?\\s*:?\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
+        val statsRegex = Regex("(?i)^(?:cuenta\\s+palabras|estad[ií]sticas\\s+de\\s+texto|cu[aá]ntas\\s+palabras)(?:\\s+de|\\s+tiene)?\\s*:?\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
         val statsMatch = statsRegex.find(lastUser)
         if (statsMatch != null && statsMatch.groupValues[1].trim().length >= 4) {
             return computeTextStats(statsMatch.groupValues[1].trim())
@@ -118,7 +130,7 @@ object StarterLocalAssistant {
             return summarizePastedTextDeterministically(inlineMatch.groupValues[1].trim())
         }
 
-        // 7. Custom Checklist / To-Do generator
+        // 9. Custom Checklist / To-Do generator
         val listCustomRegex = Regex("(?i)^(?:lista|checklist|tareas)(?:\\s+de\\s+\\w+)?\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
         listCustomRegex.find(lastUser)?.let { m ->
             val items = m.groupValues[1].split(Regex("[,\\n;]+")).map { it.trim() }.filter { it.isNotEmpty() }
@@ -126,18 +138,18 @@ object StarterLocalAssistant {
                 return buildString {
                     appendLine("**Checklist lista para usar (${items.size} pasos):**")
                     items.forEach { appendLine("- [ ] $it") }
-                    append("\nTip: toca el ícono de guardar arriba para conservarla en tus notas.")
+                    append("\nTip: toca el ícono de guardar para conservarla en tus notas.")
                 }
             }
         }
 
-        // 8. Practical editable templates (email, cancel message, study plan, travel checklist, meeting notes)
+        // 10. Practical editable templates (email, cancel message, study plan, travel checklist, meeting notes)
         tryPracticalTemplate(lower)?.let { return it }
 
-        // 9. Beginner-friendly "How do I use the app?" walkthroughs
+        // 11. Beginner-friendly "How do I use the app?" walkthroughs
         tryAppHowToGuide(lower)?.let { return it }
 
-        // 10. Image creation intent -> invoke generate_image tool
+        // 12. Image creation intent -> invoke generate_image tool
         if ("generate_image" in availableTools &&
             listOf("genera", "dibuja", "imagen", "foto", "ilustra", "paisaje", "logo").any { it in lower } &&
             "ocr" !in lower && "nota" !in lower && "quiz" !in lower && "tarjeta" !in lower &&
@@ -150,7 +162,7 @@ object StarterLocalAssistant {
             return """<tool_call>{"name":"generate_image","arguments":{"prompt":${jsonString(cleanPrompt)}}}</tool_call>"""
         }
 
-        // 11. Book RAG search intent -> invoke rag_book_search tool
+        // 13. Book RAG search intent -> invoke rag_book_search tool
         if ("rag_book_search" in availableTools &&
             listOf("libro", "pdf", "epub", "apunte", "guía", "guia", "estudi", "cita", "página", "pagina", "documento").any { it in lower } &&
             !listOf("cómo funciona", "como funciona", "qué es", "que es", "cómo subo", "como subo").any { it in lower }
@@ -158,7 +170,7 @@ object StarterLocalAssistant {
             return """<tool_call>{"name":"rag_book_search","arguments":{"query":${jsonString(lastUser)}}}</tool_call>"""
         }
 
-        // 12. DeepSearch web intent (optional online) -> invoke deep_search tool
+        // 14. DeepSearch web intent (optional online) -> invoke deep_search tool
         if ("deep_search" in availableTools &&
             listOf("deepsearch", "busca en internet", "buscar en web", "noticias", "investiga").any { it in lower }
         ) {
@@ -166,23 +178,21 @@ object StarterLocalAssistant {
             return """<tool_call>{"name":"deep_search","arguments":{"query":${jsonString(cleanQ)}}}</tool_call>"""
         }
 
-        // 13. Exact math calculation / Local JS compute / terminal / workspace files intent
+        // 15. Direct math expression / JS compute / terminal / workspace files intent
         val mathMatch = Regex("(?i)^(?:calcula|cu[aá]nto es|resuelve)?\\s*([0-9]+(?:\\.[0-9]+)?\\s*[+\\-*/^()]\\s*[0-9.+\\-*/^()\\s]+)\\??$").find(lastUser)
         if (mathMatch != null) {
             val expr = mathMatch.groupValues[1].trim().replace("^", "**")
-            if ("code_calc" in availableTools) {
-                val jsCode = "const expr = ${jsonString(expr)}; const r = ($expr); `Resultado exacto: \${Number(r.toFixed(6))}`;"
-                return """<tool_call>{"name":"code_calc","arguments":{"code":${jsonString(jsCode)}}}</tool_call>"""
+            if (hasCodeCalc) {
+                val jsCode = "const r = ($expr); `Resultado exacto: \${Number(r.toFixed(6))}`;"
+                return emitCodeCalc(jsCode)
             }
             if ("shell_exec" in availableTools) {
                 return """<tool_call>{"name":"shell_exec","arguments":{"command":${jsonString("js: $expr")}}}</tool_call>"""
             }
         }
-        if (lower.startsWith("js:") && "code_calc" in availableTools && "fs." !in lower) {
+        if (lower.startsWith("js:") && hasCodeCalc && "fs." !in lower) {
             val jsBody = lastUser.substringAfter(":").trim()
-            if (jsBody.isNotEmpty()) {
-                return """<tool_call>{"name":"code_calc","arguments":{"code":${jsonString(jsBody)}}}</tool_call>"""
-            }
+            if (jsBody.isNotEmpty()) return emitCodeCalc(jsBody)
         }
         if ("shell_exec" in availableTools &&
             (lower.startsWith("ls") || lower.startsWith("pwd") || lower.startsWith("cat ") || lower.startsWith("js:") || "@coder ls" in lower)
@@ -197,45 +207,179 @@ object StarterLocalAssistant {
             return """<tool_call>{"name":"workspace_list","arguments":{}}</tool_call>"""
         }
 
-        // 14. Skills & abilities inquiry
+        // 16. Skills & abilities inquiry
         if (listOf("skill", "habilidad", "comandos", "funciones").any { it in lower }) {
             return buildString {
-                append("**Skills y herramientas listas 100% sin internet:**\n")
-                append("• **Documentos PDF/EPUB:** toca el ícono 📄 abajo para resumir, sacar puntos clave, tarjetas, quiz o guía PDF.\n")
-                append("• **Analizar fotos:** toca el ícono de imagen abajo y elige *¿Qué es esto?* o *Leer texto (OCR)*.\n")
-                append("• **Cálculos y conversiones:** escribe `20% de 450`, `descuento 15% de 800`, `5 km a millas` o `calcula (125*4)+30`.\n")
-                append("• **Plantillas rápidas:** escribe `plantilla de correo`, `mensaje para cancelar`, `plan de estudio` o `lista: pan, leche, café`.\n")
-                append("• **Texto y notas:** escribe `resume: <texto>`, `ordena: c, a, b`, `cuenta palabras: <texto>` o `guarda nota: ...`.\n")
-                append("• **Privacidad:** escribe `revisa privacidad: <texto>` para detectar correos o claves antes de compartir.")
+                append("**Herramientas y skills listas 100% sin internet:**\n")
+                append("• **Cálculos verificados con código JS:** `20% de 450`, `dividir 1200 entre 4 con 10% propina`, `iva 16% de 850`, `si 5 cuestan 120 cuánto cuestan 8`, `préstamo 50000 a 12 meses con 18%`.\n")
+                append("• **Verificaciones rápidas con código:** `verifica si 97 es primo`, `verifica json: {\"ok\": true}`, `imc 72 kg 1.75 m`, `promedio de 10, 20, 30`.\n")
+                append("• **Documentos PDF/EPUB:** toca 📄 abajo para resumir, sacar puntos clave, tarjetas, quiz o guía PDF.\n")
+                append("• **Analizar fotos:** toca el ícono de imagen y elige *¿Qué es esto?* o *Leer texto (OCR)*.\n")
+                append("• **Plantillas y listas:** `plantilla de correo`, `plan de estudio`, `lista: pan, leche, café`, `ordena: c, a, b`.\n")
+                append("• **Privacidad:** `revisa privacidad: <texto>` para detectar claves o correos antes de compartir.")
             }
         }
 
-        // 15. Local privacy / security / API-optional questions
+        // 17. Local privacy / security / API-optional questions
         if (listOf("segur", "privac", "hack", "api", "internet", "offline", "nube", "cloud").any { it in lower }) {
             return buildString {
-                append("**MobileBot funciona 100% en tu teléfono y cuida tu privacidad:**\n")
-                append("• **Cero nube obligatoria:** chats, PDFs, fotos analizadas y notas se guardan solo en tu celular (`allowBackup=false`).\n")
-                append("• **Sin pagos ni APIs obligatorias:** puedes descargar modelos de IA gratuitos en **Ajustes → Modelos** y usarlos sin internet.\n")
-                append("• **Protección anti-hackeos:** bloquea *prompt injection* (español e inglés), oculta tokens/contraseñas, restringe enlaces inseguros y pide permiso antes de acciones sensibles.")
+                append("**MobileBot funciona 100% en tu teléfono y protege tus datos:**\n")
+                append("• **Cero nube obligatoria:** chats, PDFs, fotos analizadas y notas viven solo en tu teléfono (`allowBackup=false`).\n")
+                append("• **Código aislado en sandbox:** los cálculos corren en JavaScript puro sin acceso a tus archivos ni internet.\n")
+                append("• **Sin APIs obligatorias:** instala modelos gratuitos en **Ajustes → Modelos** para conversar sin internet.\n")
+                append("• **Protección anti-hackeos:** bloquea *prompt injection*, oculta tokens/contraseñas y pide permiso humano en acciones sensibles.")
             }
         }
 
-        // 16. Anti-hallucination grounded response (warm, helpful, local-first)
+        // 18. Anti-hallucination grounded response (warm, helpful, local-first)
         val isGreetingOrHelp = listOf("hola", "buenas", "hey", "hi", "que tal", "qué tal", "ayuda", "que puedes hacer", "qué puedes hacer", "en que eres bueno", "en qué eres bueno")
             .any { it in lower }
         return buildString {
             if (isGreetingOrHelp) {
                 append("¡Hola! Estoy listo para ayudarte **100% sin internet**.\n\n")
             } else {
-                append("Para **no inventar respuestas**, en el modo ligero solo respondo con herramientas verificadas y tus archivos.\n\n")
+                append("Para **no inventar respuestas**, en modo ligero solo respondo con código verificado, tus archivos y herramientas locales.\n\n")
             }
             append("**Prueba cualquiera de estas ideas ahora mismo:**\n")
+            append("• **Cálculos con código real:** `dividir 1200 entre 4 con 10% propina`, `iva 16% de 850`, `si 5 cuestan 120 cuánto cuestan 8`.\n")
+            append("• **Verificaciones:** `verifica si 97 es primo`, `verifica json: {\"ok\": true}`, `imc 72 kg 1.75 m`.\n")
             append("• **Sube un PDF o foto** con los botones de abajo para resumir o identificar objetos.\n")
-            append("• **Cálculos y conversiones:** `20% de 450`, `100 c a f`, `70 kg a libras`.\n")
-            append("• **Plantillas y listas:** `plantilla de correo`, `plan de estudio`, `lista: pan, café, frutas`.\n")
-            append("• **Organizar texto:** `resume: <pega texto>`, `ordena: c, a, b`, `guarda nota: ...`.\n\n")
-            append("Si quieres conversar libremente sobre cualquier tema sin internet, instala **Qwen3 0.6B (378 MB)** o **Gemma 3 1B (769 MB)** en **Ajustes → Modelos**.")
+            append("• **Plantillas y listas:** `plantilla de correo`, `plan de estudio`, `lista: pan, café, frutas`.\n\n")
+            append("Para conversación abierta sobre cualquier tema sin internet, instala **Qwen3 0.6B (378 MB)** o **Gemma 3 1B (769 MB)** en **Ajustes → Modelos**.")
         }
+    }
+
+    private fun emitCodeCalc(jsCode: String): String =
+        """<tool_call>{"name":"code_calc","arguments":{"code":${jsonString(jsCode)}}}</tool_call>"""
+
+    // ---- Everyday Real-Code Compute & Verification Generators ----
+
+    private fun tryBillSplitCodeCall(text: String): String? {
+        val clean = text.lowercase().replace(",", ".")
+        if (!listOf("dividir", "divide", "repartir", "reparte").any { it in clean }) return null
+        val m = Regex("(?:dividir|divide|repartir|reparte)\\s+(?:una?\\s+cuenta\\s+de\\s+|cuenta\\s+de\\s+)?\\$?([0-9]+(?:\\.[0-9]+)?)\\s+(?:entre|para)\\s+([0-9]+)(?:\\s+personas?)?(?:.*?([0-9]+(?:\\.[0-9]+)?)\\s*%\\s*(?:de\\s+)?propina)?").find(clean)
+            ?: return null
+        val total = m.groupValues[1].toDoubleOrNull() ?: return null
+        val people = m.groupValues[2].toIntOrNull()?.coerceAtLeast(1) ?: return null
+        val tipPct = m.groupValues[3].toDoubleOrNull() ?: 0.0
+        val jsCode = buildString {
+            append("const cuenta = $total, personas = $people, propinaPct = $tipPct; ")
+            append("const propina = +(cuenta * propinaPct / 100).toFixed(2); ")
+            append("const totalFinal = +(cuenta + propina).toFixed(2); ")
+            append("const porPersona = +(totalFinal / personas).toFixed(2); ")
+            append("`Cuenta: \${cuenta}\\nPropina (\${propinaPct}%): \${propina}\\nTotal: \${totalFinal}\\nCada persona (\${personas}): \${porPersona}`;")
+        }
+        return emitCodeCalc(jsCode)
+    }
+
+    private fun tryTaxIvaCodeCall(text: String): String? {
+        val clean = text.lowercase().replace(",", ".")
+        if ("iva" !in clean && "impuesto" !in clean) return null
+        val removeMode = listOf("quitar", "sin iva", "desglosa", "extraer", "neto").any { it in clean }
+        val pctMatch = Regex("([0-9]+(?:\\.[0-9]+)?)\\s*%").find(clean)
+        val rate = pctMatch?.groupValues?.get(1)?.toDoubleOrNull() ?: 16.0
+        val stripped = if (pctMatch != null) clean.replace(pctMatch.value, " ") else clean
+        val amount = Regex("\\$?([0-9]+(?:\\.[0-9]+)?)").find(stripped)?.groupValues?.get(1)?.toDoubleOrNull() ?: return null
+        val jsCode = if (removeMode) {
+            "const total = $amount, tasa = $rate; const base = +(total / (1 + tasa/100)).toFixed(2); const iva = +(total - base).toFixed(2); " +
+                "`Desglose IVA (\${tasa}%):\\n• Base sin IVA: \${base}\\n• IVA: \${iva}\\n• Total original: \${total}`;"
+        } else {
+            "const base = $amount, tasa = $rate; const iva = +(base * tasa / 100).toFixed(2); const total = +(base + iva).toFixed(2); " +
+                "`Cálculo de IVA (\${tasa}%):\\n• Subtotal: \${base}\\n• IVA: +\${iva}\\n• Total con IVA: \${total}`;"
+        }
+        return emitCodeCalc(jsCode)
+    }
+
+    private fun tryRuleOfThreeCodeCall(text: String): String? {
+        val clean = text.lowercase().replace(",", ".")
+        val isRule3 = "regla de 3" in clean || "regla de tres" in clean ||
+            (clean.contains("si ") && (clean.contains("cuestan") || clean.contains("valen") || clean.contains("equivale") || clean.contains("son")))
+        if (!isRule3) return null
+        val nums = Regex("[0-9]+(?:\\.[0-9]+)?").findAll(clean.replace("regla de 3", "")).mapNotNull { it.value.toDoubleOrNull() }.toList()
+        if (nums.size < 3 || nums[0] == 0.0) return null
+        val (a, b, c) = Triple(nums[0], nums[1], nums[2])
+        val jsCode = "const a = $a, b = $b, c = $c; const x = +((b * c) / a).toFixed(2); " +
+            "`Regla de 3 simple:\\nSi \${a} → \${b}, entonces \${c} → \${x}`;"
+        return emitCodeCalc(jsCode)
+    }
+
+    private fun tryLoanOrSavingsCodeCall(text: String): String? {
+        val clean = text.lowercase().replace(",", ".")
+        if (listOf("préstamo", "prestamo", "crédito", "credito", "cuota").any { it in clean }) {
+            val amount = Regex("(?:pr[eé]stamo|cr[eé]dito|monto|de)\\s+\\$?([0-9]+(?:\\.[0-9]+)?)").find(clean)?.groupValues?.get(1)?.toDoubleOrNull() ?: return null
+            val months = Regex("([0-9]+)\\s*(?:meses|cuotas)").find(clean)?.groupValues?.get(1)?.toIntOrNull()?.coerceAtLeast(1) ?: return null
+            val annualRate = Regex("([0-9]+(?:\\.[0-9]+)?)\\s*%").find(clean)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+            val jsCode = buildString {
+                append("const P = $amount, n = $months, anual = $annualRate, r = (anual / 100) / 12; ")
+                append("const cuota = r === 0 ? +(P / n).toFixed(2) : +((P * r * Math.pow(1+r, n)) / (Math.pow(1+r, n) - 1)).toFixed(2); ")
+                append("const total = +(cuota * n).toFixed(2); const interes = +(total - P).toFixed(2); ")
+                append("`Simulación de préstamo:\\n• Monto: \${P} a \${n} meses (\${anual}% anual)\\n• Cuota mensual: \${cuota}\\n• Interés total: \${interes}\\n• Total a pagar: \${total}`;")
+            }
+            return emitCodeCalc(jsCode)
+        }
+        if ("ahorr" in clean) {
+            val monthly = Regex("([0-9]+(?:\\.[0-9]+)?)").find(clean)?.groupValues?.get(1)?.toDoubleOrNull() ?: return null
+            val months = Regex("([0-9]+)\\s*meses").find(clean)?.groupValues?.get(1)?.toIntOrNull()
+                ?: Regex("([0-9]+)\\s*a[nñ]os").find(clean)?.groupValues?.get(1)?.toIntOrNull()?.times(12)
+                ?: return null
+            val jsCode = "const mensual = $monthly, meses = $months, total = +(mensual * meses).toFixed(2); " +
+                "`Plan de ahorro:\\n• Aporte mensual: \${mensual} durante \${meses} meses\\n• Total ahorrado (sin interés): \${total}`;"
+            return emitCodeCalc(jsCode)
+        }
+        return null
+    }
+
+    private fun tryBmiCodeCall(text: String): String? {
+        val clean = text.lowercase().replace(",", ".")
+        if ("imc" !in clean && "masa corporal" !in clean) return null
+        val nums = Regex("[0-9]+(?:\\.[0-9]+)?").findAll(clean).mapNotNull { it.value.toDoubleOrNull() }.toList()
+        if (nums.size < 2) return null
+        val weight = nums[0]
+        val rawHeight = nums[1]
+        val heightM = if (rawHeight > 3.0) rawHeight / 100.0 else rawHeight
+        if (weight <= 0.0 || heightM <= 0.3) return null
+        val jsCode = buildString {
+            append("const peso = $weight, altura = $heightM; ")
+            append("const imc = +(peso / (altura * altura)).toFixed(1); ")
+            append("const cat = imc < 18.5 ? 'Bajo peso' : imc < 25 ? 'Peso normal' : imc < 30 ? 'Sobrepeso' : 'Obesidad'; ")
+            append("`IMC calculado: \${imc} (\${cat})\\nReferencia OMS orientativa (no sustituye consulta médica).`;")
+        }
+        return emitCodeCalc(jsCode)
+    }
+
+    private fun tryPrimeCheckCodeCall(text: String): String? {
+        val clean = text.lowercase()
+        if ("primo" !in clean) return null
+        val n = Regex("\\b([0-9]{1,12})\\b").find(clean)?.groupValues?.get(1)?.toLongOrNull() ?: return null
+        val jsCode = buildString {
+            append("const n = $n; let div = null; ")
+            append("if (n < 2) div = 1; else { for (let i = 2; i * i <= n; i++) { if (n % i === 0) { div = i; break; } } } ")
+            append("div === null ? `\${n} SÍ es un número primo (verificado hasta √\${n}).` : (n < 2 ? `\${n} NO es primo.` : `\${n} NO es primo: es divisible entre \${div} (\${div} × \${n / div}).`);")
+        }
+        return emitCodeCalc(jsCode)
+    }
+
+    private fun tryJsonValidationCodeCall(text: String): String? {
+        val m = Regex("(?i)^(?:verifica|valida|comprueba|formatea)\\s+json\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL).find(text)
+            ?: return null
+        val payload = m.groupValues[1].trim()
+        val jsCode = buildString {
+            append("const raw = ${jsonString(payload)}; ")
+            append("try { const obj = JSON.parse(raw); ")
+            append("const tipo = Array.isArray(obj) ? `Arreglo (\${obj.length} elementos)` : (obj && typeof obj === 'object' ? `Objeto (\${Object.keys(obj).length} claves: \${Object.keys(obj).slice(0,8).join(', ')})` : typeof obj); ")
+            append("`JSON VÁLIDO ✓\\n• Estructura: \${tipo}`; } catch (e) { `JSON INVÁLIDO ✗\\n• Error: \${e.message}`; }")
+        }
+        return emitCodeCalc(jsCode)
+    }
+
+    private fun tryBirthYearAgeCodeCall(text: String): String? {
+        val clean = text.lowercase()
+        if (!listOf("nací", "naci", "nacido", "edad").any { it in clean }) return null
+        val year = Regex("\\b(19[2-9][0-9]|20[0-2][0-9])\\b").find(clean)?.groupValues?.get(1)?.toIntOrNull() ?: return null
+        val currentYear = SimpleDateFormat("yyyy", Locale.US).format(Date()).toIntOrNull() ?: 2026
+        val jsCode = "const anioNac = $year, actual = $currentYear, edad = actual - anioNac; " +
+            "`Si naciste en \${anioNac}, en \${actual} cumples \${edad} años (o tienes \${edad - 1} si aún no pasa tu cumpleaños).`;"
+        return emitCodeCalc(jsCode)
     }
 
     private fun tryPercentageToolOrText(text: String, hasCodeCalc: Boolean): String? {
@@ -257,21 +401,13 @@ object StarterLocalAssistant {
                     "const base = $base, pct = $pct, val = +(base * pct / 100).toFixed(2); " +
                         "`El \${pct}% de \${base} es \${val}\\nCon descuento (-\${pct}%): \${+(base - val).toFixed(2)}\\nCon aumento (+\${pct}%): \${+(base + val).toFixed(2)}`;"
             }
-            return """<tool_call>{"name":"code_calc","arguments":{"code":${jsonString(jsCode)}}}</tool_call>"""
+            return emitCodeCalc(jsCode)
         }
         val amount = base * pct / 100.0
         return when (kind) {
-            "descuento" -> {
-                val finalPrice = base - amount
-                "**Cálculo de descuento exacto:**\n• Precio original: **${fmtNum(base)}**\n• Descuento (${fmtNum(pct)}%): **-${fmtNum(amount)}**\n• Total a pagar: **${fmtNum(finalPrice)}**"
-            }
-            "propina" -> {
-                val total = base + amount
-                "**Cálculo de propina exacto:**\n• Cuenta: **${fmtNum(base)}**\n• Propina (${fmtNum(pct)}%): **+${fmtNum(amount)}**\n• Total final: **${fmtNum(total)}**"
-            }
-            else -> {
-                "**Porcentaje exacto:**\n• El **${fmtNum(pct)}%** de **${fmtNum(base)}** es **${fmtNum(amount)}**\n• Con descuento (-${fmtNum(pct)}%): **${fmtNum(base - amount)}**\n• Con aumento (+${fmtNum(pct)}%): **${fmtNum(base + amount)}**"
-            }
+            "descuento" -> "**Cálculo de descuento exacto:**\n• Precio original: **${fmtNum(base)}**\n• Descuento (${fmtNum(pct)}%): **-${fmtNum(amount)}**\n• Total a pagar: **${fmtNum(base - amount)}**"
+            "propina" -> "**Cálculo de propina exacto:**\n• Cuenta: **${fmtNum(base)}**\n• Propina (${fmtNum(pct)}%): **+${fmtNum(amount)}**\n• Total final: **${fmtNum(base + amount)}**"
+            else -> "**Porcentaje exacto:**\n• El **${fmtNum(pct)}%** de **${fmtNum(base)}** es **${fmtNum(amount)}**\n• Con descuento (-${fmtNum(pct)}%): **${fmtNum(base - amount)}**\n• Con aumento (+${fmtNum(pct)}%): **${fmtNum(base + amount)}**"
         }
     }
 
@@ -303,7 +439,7 @@ object StarterLocalAssistant {
         }
         if (hasCodeCalc) {
             val jsCode = "const v = $value; const res = +($formulaJs).toFixed(2); `\${v} $from = \${res} $to`;"
-            return """<tool_call>{"name":"code_calc","arguments":{"code":${jsonString(jsCode)}}}</tool_call>"""
+            return emitCodeCalc(jsCode)
         }
         val result: Double = when (from to to) {
             "km" to "mi" -> value * 0.621371
@@ -331,26 +467,50 @@ object StarterLocalAssistant {
         val sqrtMatch = Regex("(?i)ra[ií]z(?:\\s+cuadrada)?\\s+(?:de\\s+)?([0-9]+(?:\\.[0-9]+)?)").find(text)
         if (sqrtMatch != null) {
             val n = sqrtMatch.groupValues[1]
-            val jsCode = "const n = $n; const r = +Math.sqrt(n).toFixed(4); `Raíz cuadrada de \${n} = \${r}`;"
-            return """<tool_call>{"name":"code_calc","arguments":{"code":${jsonString(jsCode)}}}</tool_call>"""
+            return emitCodeCalc("const n = $n; const r = +Math.sqrt(n).toFixed(4); `Raíz cuadrada de \${n} = \${r}`;")
         }
         val nums = Regex("-?[0-9]+(?:\\.[0-9]+)?").findAll(text).map { it.value }.toList()
         val lower = text.lowercase()
-        if (nums.size >= 2 && listOf("promedio", "media").any { it in lower }) {
+        if (nums.size >= 2 && listOf("promedio", "media", "mediana", "estadísticas de", "estadisticas de").any { it in lower }) {
             val arr = nums.joinToString(", ")
-            val jsCode = "const vals = [$arr]; const sum = vals.reduce((a,b) => a+b, 0); const avg = +(sum / vals.length).toFixed(2); `Cantidad: \${vals.length}\\nSuma: \${sum}\\nPromedio: \${avg}`;"
-            return """<tool_call>{"name":"code_calc","arguments":{"code":${jsonString(jsCode)}}}</tool_call>"""
+            val jsCode = buildString {
+                append("const vals = [$arr].sort((a,b) => a-b); ")
+                append("const sum = +vals.reduce((a,b) => a+b, 0).toFixed(2); ")
+                append("const avg = +(sum / vals.length).toFixed(2); ")
+                append("const mid = Math.floor(vals.length / 2); ")
+                append("const med = vals.length % 2 ? vals[mid] : +((vals[mid-1] + vals[mid]) / 2).toFixed(2); ")
+                append("`Cantidad: \${vals.length}\\nSuma: \${sum}\\nPromedio: \${avg}\\nMediana: \${med}\\nMín / Máx: \${vals[0]} / \${vals[vals.length-1]}`;")
+            }
+            return emitCodeCalc(jsCode)
         }
         if (nums.size >= 2 && listOf("suma ", "sumar ", "total de ").any { it in lower }) {
             val arr = nums.joinToString(", ")
-            val jsCode = "const vals = [$arr]; const sum = +vals.reduce((a,b) => a+b, 0).toFixed(2); `Elementos: \${vals.length}\\nSuma total: \${sum}`;"
-            return """<tool_call>{"name":"code_calc","arguments":{"code":${jsonString(jsCode)}}}</tool_call>"""
+            return emitCodeCalc("const vals = [$arr]; const sum = +vals.reduce((a,b) => a+b, 0).toFixed(2); `Elementos: \${vals.length}\\nSuma total: \${sum}`;")
+        }
+        // Natural Spanish arithmetic words: "cuánto es 15 por 8 más 40", "200 dividido entre 8", "3 elevado a 5"
+        if (listOf(" por ", " entre ", " dividido ", " más ", " mas ", " menos ", " elevado a ").any { it in lower }) {
+            val translated = lower
+                .replace(Regex("^(?:calcula|cu[aá]nto\\s+es|resuelve)\\s+"), "")
+                .replace("?", "")
+                .replace(" elevado a la ", " ** ")
+                .replace(" elevado a ", " ** ")
+                .replace(" dividido entre ", " / ")
+                .replace(" dividido por ", " / ")
+                .replace(" entre ", " / ")
+                .replace(" por ", " * ")
+                .replace(" más ", " + ")
+                .replace(" mas ", " + ")
+                .replace(" menos ", " - ")
+                .trim()
+            if (Regex("^[0-9.+\\-*/()\\s]+$").matches(translated) && Regex("[+\\-*/]").containsMatchIn(translated)) {
+                return emitCodeCalc("const r = ($translated); `Resultado exacto: \${Number(r.toFixed(6))}`;")
+            }
         }
         return null
     }
 
     private fun normalizeUnit(raw: String): String = when {
-        raw.startsWith("km") || raw.startsWith("kiló") || raw.startsWith("kilo") && raw.contains("m") -> "km"
+        raw.startsWith("km") || raw.startsWith("kiló") || (raw.startsWith("kilo") && raw.contains("m")) -> "km"
         raw.startsWith("mi") && !raw.startsWith("mili") -> "mi"
         raw == "m" || raw.startsWith("metro") -> "m"
         raw == "ft" || raw.startsWith("pie") -> "ft"
@@ -519,7 +679,8 @@ object StarterLocalAssistant {
             .trim()
         return when {
             "Imagen generada en" in body -> "¡Listo! Generé tu imagen para \"$userPrompt\".\n$body"
-            else -> "Resultado verificado para \"$userPrompt\":\n$body"
+            body.isNotBlank() -> body
+            else -> "Listo, completé \"$userPrompt\"."
         }
     }
 

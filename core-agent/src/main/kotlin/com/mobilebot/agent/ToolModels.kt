@@ -59,11 +59,25 @@ class ToolFilter {
                 val docTokens = tokenize(haystack)
                 val overlap = queryTokens.count { q -> docTokens.any { d -> d.startsWith(q) || q.startsWith(d) } }
                 val exactNameBoost = if (tool.spec.name.lowercase() in userPrompt.lowercase()) 4 else 0
-                tool to (overlap + exactNameBoost)
+                val calcBoost = if (tool.spec.name == "code_calc" && looksLikeComputeOrVerify(userPrompt)) 6 else 0
+                tool to (overlap + exactNameBoost + calcBoost)
             }
             .sortedByDescending { it.second }
             .take(maxTools)
             .map { it.first }
+    }
+
+    private fun looksLikeComputeOrVerify(prompt: String): Boolean {
+        val lower = prompt.lowercase()
+        if (Regex("[0-9]+\\s*[+\\-*/^%()]").containsMatchIn(prompt)) return true
+        if (lower.startsWith("js:") || "json" in lower) return true
+        val cues = listOf(
+            "calcula", "cuanto", "cuánto", "porcentaje", "descuento", "propina", "iva",
+            "dividir", "repartir", "entre", "regla de 3", "cuestan", "préstamo", "prestamo",
+            "cuota", "ahorro", "imc", "primo", "verifica", "convierte", "promedio", "media",
+            "mediana", "suma", "raíz", "raiz", "por ", "elevado", "edad", "nac",
+        )
+        return cues.any { it in lower }
     }
 
     private fun tokenize(text: String): Set<String> =
