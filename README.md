@@ -7,11 +7,15 @@
 **Agente de IA autónomo 100% local-first para teléfonos Android de 4 a 8 GB de RAM.**  
 Chat OLED minimalista · Estudio de PDFs/EPUBs offline con citas por página · Difusión real de imágenes on-device (`stable-diffusion.cpp`) · Avatares procedurales interactivos.
 
-[![Platform](https://img.shields.io/badge/Android-API%2028--35-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://developer.android.com)
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org)
+[![Platform](https://img.shields.io/badge/Android-API%2026--35-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://developer.android.com)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
-[![C++20 NDK](https://img.shields.io/badge/C%2B%2B20-JNI%20%2F%20stable--diffusion.cpp-00599C?style=for-the-badge&logo=cplusplus&logoColor=white)](https://github.com/leejet/stable-diffusion.cpp)
-[![Offline First](https://img.shields.io/badge/Privacy-100%25%20Offline--First-10B981?style=for-the-badge)](#privacidad-y-seguridad-local)
+[![C++20 NDK](https://img.shields.io/badge/C%2B%2B20-llama.cpp%20%2B%20sd.cpp-00599C?style=for-the-badge&logo=cplusplus&logoColor=white)](https://github.com/ggml-org/llama.cpp)
+[![Release](https://img.shields.io/github/v/release/santinofuentesAI/mobilebot?style=for-the-badge&color=10B981&label=Descargar%20APK)](https://github.com/santinofuentesAI/mobilebot/releases/latest)
+
+<br />
+
+### [⬇️ Descargar MobileBot v0.1.0 APK (Android ARM64)](https://github.com/santinofuentesAI/mobilebot/releases/latest)
 
 </div>
 
@@ -112,6 +116,15 @@ flowchart LR
 | `:core-security` | `PromptGuard`, control de taint, aprobaciones humanas, audit log inmutable |
 | `:core-self-improve` | Diario de fallos, reflexión diferida, reglas/instintos y skills versionadas |
 | `native-engines` | Motor C++20 JNI + submódulo `stable-diffusion.cpp` |
+
+---
+
+## Descarga e Instalación Rápida (Sin compilar)
+
+1. Ve a [**Releases → MobileBot v0.1.0**](https://github.com/santinofuentesAI/mobilebot/releases/latest).
+2. Descarga **`MobileBot-v0.1.0-arm64-v8a.apk`** (recomendado para casi todos los teléfonos Android modernos) o **`MobileBot-v0.1.0-universal.apk`** si usas emulador `x86_64`.
+3. Abre el APK en tu celular y acepta instalar aplicaciones de fuentes desconocidas.
+4. *(Opcional)* Dentro de la app, ve a **Ajustes → Modelos** para descargar modelos offline (por ejemplo **Qwen3 0.6B** · 378 MB o **SDXS-512** · 651 MB) o úsala desde el primer segundo con el asistente integrado, cálculo JS, visión/OCR ML Kit y Book RAG.
 
 ---
 
