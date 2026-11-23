@@ -147,3 +147,22 @@ El APK quedará generado en `app/build/outputs/apk/debug/app-debug.apk`.
 
 Proyecto desarrollado por [@santinofuentesAI](https://github.com/santinofuentesAI).  
 Integra [`leejet/stable-diffusion.cpp`](https://github.com/leejet/stable-diffusion.cpp) como submódulo nativo bajo su respectiva licencia MIT.
+
+---
+
+## Capturas de la App
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/assets/screenshots/01_chat_home.png" alt="Chat OLED y Avatar Procedural" width="280" /><br />
+      <sub><b>Chat OLED + Avatar Procedural</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/assets/screenshots/03_chat_code_calc.png" alt="Planificación y Código JS en Sandbox" width="280" /><br />
+      <sub><b>Planificación y Código JS en Sandbox</b></sub>
+    </td>
+  </tr>
+</table>
+</div>
