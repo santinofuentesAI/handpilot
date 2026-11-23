@@ -1,0 +1,2 @@
+-keep class com.mobilebot.llama.NativeLlamaEngine { *; }
+-keep interface com.mobilebot.llama.LlamaTokenCallback { *; }

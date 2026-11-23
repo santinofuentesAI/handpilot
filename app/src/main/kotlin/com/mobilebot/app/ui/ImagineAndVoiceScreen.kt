@@ -70,7 +70,10 @@ import com.mobilebot.runtime.ModelModality
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ImagineAndVoiceScreen(vm: MobileBotViewModel) {
+fun ImagineAndVoiceScreen(
+    vm: MobileBotViewModel,
+    onNavigateTab: (Int) -> Unit = {},
+) {
     val profile by vm.deviceProfile.collectAsState()
     val imagineOut by vm.imagineOutput.collectAsState()
     val imagineProgText by vm.imagineProgressText.collectAsState()
@@ -97,9 +100,14 @@ fun ImagineAndVoiceScreen(vm: MobileBotViewModel) {
     var studioMode by remember { mutableIntStateOf(0) }
     var prompt by remember { mutableStateOf("") }
     var negativePrompt by remember { mutableStateOf("borroso, baja calidad, artefactos") }
-    var modelId by remember { mutableStateOf(ModelCatalog.recommendedDiffusionModel(profile.constraints.tier).id) }
-    var res by remember { mutableIntStateOf(384) }
-    var steps by remember { mutableIntStateOf(12) }
+    val defaultDiffSpec = remember(profile.constraints.tier) {
+        ModelCatalog.recommendedDiffusionModel(profile.constraints.tier)
+    }
+    var modelId by remember { mutableStateOf(defaultDiffSpec.id) }
+    var res by remember {
+        mutableIntStateOf((defaultDiffSpec.recommendedResolution ?: 384).coerceAtMost(profile.constraints.maxImageResolution))
+    }
+    var steps by remember { mutableIntStateOf(defaultDiffSpec.recommendedSteps ?: 12) }
     var strength by remember { mutableFloatStateOf(0.65f) }
     var seedText by remember { mutableStateOf("42") }
     var preferApi by remember { mutableStateOf(false) }
@@ -272,13 +280,21 @@ fun ImagineAndVoiceScreen(vm: MobileBotViewModel) {
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         MbSecondaryButton(
-                            text = "Crear variación",
+                            text = "Guardar",
+                            onClick = { vm.saveImageToDeviceGallery(generatedFile!!) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        MbSecondaryButton(
+                            text = "Variación",
                             onClick = { vm.useGeneratedImageAsImg2Img(generatedFile!!) },
                             modifier = Modifier.weight(1f),
                         )
                         MbPrimaryButton(
-                            text = "Enviar al chat",
-                            onClick = { vm.setPendingChatImageFile(generatedFile!!) },
+                            text = "Al chat",
+                            onClick = {
+                                vm.setPendingChatImageFile(generatedFile!!)
+                                onNavigateTab(0)
+                            },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -352,10 +368,10 @@ fun ImagineAndVoiceScreen(vm: MobileBotViewModel) {
                         placeholder = "Qué evitar en la imagen (negative prompt)",
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        MbPillChip(text = "256px", selected = res == 256, onClick = { res = 256; steps = 4 })
-                        MbPillChip(text = "384px", selected = res == 384, onClick = { res = 384; steps = 4 })
+                        MbPillChip(text = "256px", selected = res == 256, onClick = { res = 256 })
+                        MbPillChip(text = "384px", selected = res == 384, onClick = { res = 384 })
                         if (profile.constraints.maxImageResolution >= 512) {
-                            MbPillChip(text = "512px", selected = res == 512, onClick = { res = 512; steps = 6 })
+                            MbPillChip(text = "512px", selected = res == 512, onClick = { res = 512 })
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -202,7 +202,7 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                 when (tabIdx) {
                     0 -> ChatScreen(vm = vm, onNavigateTab = { selectedTab = it })
                     1 -> BookStudyScreen(vm)
-                    2 -> ImagineAndVoiceScreen(vm)
+                    2 -> ImagineAndVoiceScreen(vm = vm, onNavigateTab = { selectedTab = it })
                     3 -> SystemHubScreen(vm)
                 }
             }

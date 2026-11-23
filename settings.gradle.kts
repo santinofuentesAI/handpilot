@@ -24,5 +24,6 @@ include(
     ":core-agent",
     ":core-sandbox",
     ":core-ecosystem",
+    ":llama-engine",
     ":app"
 )

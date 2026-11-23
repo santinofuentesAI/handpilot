@@ -115,6 +115,7 @@ Java_com_mobilebot_app_nativebridge_NativeEngineBridge_nativeRunDiffusion(
     jfloat cfgScale,
     jfloat strength,
     jlong seed,
+    jint threads,
     jobject stepCallback) {
     auto* host = reinterpret_cast<mobilebot::NativeEngineHost*>(ptr);
     if (!host) return JNI_FALSE;
@@ -130,6 +131,7 @@ Java_com_mobilebot_app_nativebridge_NativeEngineBridge_nativeRunDiffusion(
     req.cfg_scale = cfgScale;
     req.strength = strength;
     req.seed = seed;
+    req.threads = threads > 0 ? threads : 4;
 
     jmethodID onStepMethod = nullptr;
     if (stepCallback != nullptr) {

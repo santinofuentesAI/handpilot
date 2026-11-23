@@ -186,7 +186,7 @@ class LocalSlotLlmBackend(
         val spec = catalog.firstOrNull { it.id == config.localModelId }
             ?: ModelCatalog.recommendedTextModel(com.mobilebot.runtime.DeviceTier.TIER_ULTRA_LITE)
 
-        val prompt = buildChatMlPrompt(request.messages, request.tools)
+        val prompt = buildPromptForModel(spec.id, request.messages, request.tools)
         val started = System.nanoTime()
         var tokenCount = 0
 
@@ -219,6 +219,44 @@ class LocalSlotLlmBackend(
             onFailure = { err -> emit(LlmStreamEvent.Failed(err)) },
         )
     }.flowOn(Dispatchers.Default)
+
+    private fun buildPromptForModel(
+        modelId: String,
+        messages: List<ChatTurnMessage>,
+        tools: List<AgentToolSpec>,
+    ): String {
+        val lower = modelId.lowercase()
+        if (lower.startsWith("gemma")) {
+            return buildGemmaPrompt(messages, tools)
+        }
+        val chatMl = buildChatMlPrompt(messages, tools)
+        // Skip empty reasoning chains on Qwen3 0.6B/1.7B so mobile phones respond 3-4x faster
+        return if (lower.startsWith("qwen3")) "${chatMl}<think>\n\n</think>\n" else chatMl
+    }
+
+    private fun buildGemmaPrompt(messages: List<ChatTurnMessage>, tools: List<AgentToolSpec>): String = buildString {
+        val systemText = buildString {
+            messages.filter { it.role == "system" }.forEach { appendLine(it.content) }
+            if (tools.isNotEmpty()) {
+                appendLine("\nHerramientas disponibles (responde con <tool_call>{\"name\":...,\"arguments\":{...}}</tool_call> cuando necesites usar una):")
+                for (t in tools) {
+                    appendLine("- ${t.name}: ${t.description} schema=${t.parametersSchema}")
+                }
+            }
+        }.trim()
+        var injectedSystem = false
+        for (msg in messages) {
+            if (msg.role == "system") continue
+            val role = if (msg.role == "assistant") "model" else "user"
+            append("<start_of_turn>").append(role).append('\n')
+            if (!injectedSystem && role == "user" && systemText.isNotEmpty()) {
+                append(systemText).append("\n\n")
+                injectedSystem = true
+            }
+            append(msg.content).append("<end_of_turn>\n")
+        }
+        append("<start_of_turn>model\n")
+    }
 
     private fun buildChatMlPrompt(messages: List<ChatTurnMessage>, tools: List<AgentToolSpec>): String = buildString {
         for (msg in messages) {

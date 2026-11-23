@@ -73,6 +73,7 @@ dependencies {
     implementation(project(":core-agent"))
     implementation(project(":core-sandbox"))
     implementation(project(":core-ecosystem"))
+    implementation(project(":llama-engine"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

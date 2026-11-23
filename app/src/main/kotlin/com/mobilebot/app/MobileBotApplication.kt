@@ -345,6 +345,7 @@ class AppContainer(val app: Application) {
                         width = safeSide,
                         height = safeSide,
                         steps = safeSteps,
+                        cfgScale = downloadedSpec.recommendedCfgScale,
                         preferredModelId = downloadedSpec.id,
                     )
                 ).collect { ev ->

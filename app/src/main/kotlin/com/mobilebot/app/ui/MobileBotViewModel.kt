@@ -733,12 +733,15 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
             _imagineProgressFraction.value = 0f
             _imagineProgressText.value = "Iniciando pipeline..."
             val selectedBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.first()
+            val diffSpec = ModelCatalog.defaultModels.firstOrNull { it.id == modelId }
+                ?: ModelCatalog.recommendedDiffusionModel(_deviceProfile.value.constraints.tier)
             val req = ImageGenerationRequest(
                 prompt = prompt,
                 negativePrompt = negativePrompt,
                 width = resolution,
                 height = resolution,
                 steps = steps,
+                cfgScale = diffSpec.recommendedCfgScale,
                 strength = strength,
                 seed = seed,
                 initImagePath = _imagineInitImage.value?.absolutePath,
@@ -1637,6 +1640,51 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         if (file.isFile) {
             _imagineResultFile.value = file
             _imagineOutput.value = "Mostrando de galería: ${file.name}"
+        }
+    }
+
+    fun saveImageToDeviceGallery(sourceFile: File) {
+        if (!sourceFile.isFile) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = runCatching {
+                val app = getApplication<Application>()
+                val resolver = app.contentResolver
+                val mime = if (sourceFile.extension.equals("jpg", true) || sourceFile.extension.equals("jpeg", true)) {
+                    "image/jpeg"
+                } else {
+                    "image/png"
+                }
+                val fileName = "MobileBot_${System.currentTimeMillis()}.${sourceFile.extension.ifBlank { "png" }}"
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    val values = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                        put(android.provider.MediaStore.Images.Media.MIME_TYPE, mime)
+                        put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MobileBot")
+                        put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                    val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                        ?: error("No se pudo crear archivo en la galería")
+                    resolver.openOutputStream(uri)?.use { out ->
+                        sourceFile.inputStream().use { it.copyTo(out) }
+                    } ?: error("No se pudo escribir la imagen")
+                    values.clear()
+                    values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                    "Pictures/MobileBot/$fileName"
+                } else {
+                    val picturesDir = File(
+                        android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_PICTURES),
+                        "MobileBot",
+                    ).apply { mkdirs() }
+                    val dst = File(picturesDir, fileName)
+                    sourceFile.copyTo(dst, overwrite = true)
+                    dst.absolutePath
+                }
+            }
+            _imagineOutput.value = saved.fold(
+                onSuccess = { path -> "Guardada en tu galería ($path)" },
+                onFailure = { err -> "No se pudo guardar en galería: ${err.message}" },
+            )
         }
     }
 

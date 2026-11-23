@@ -1,0 +1,14 @@
+{
+	"backtraceGraph" : 
+	{
+		"commands" : [],
+		"files" : [],
+		"nodes" : []
+	},
+	"installers" : [],
+	"paths" : 
+	{
+		"build" : "llama_build/vendor/hash",
+		"source" : "/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/vendor/hash"
+	}
+}

@@ -4,6 +4,7 @@ import com.mobilebot.agent.LocalDiffusionBridge
 import com.mobilebot.agent.LocalLlamaBridge
 import com.mobilebot.agent.LocalVisionBridge
 import com.mobilebot.agent.StarterLocalAssistant
+import com.mobilebot.llama.NativeLlamaEngine
 import com.mobilebot.runtime.HeavySlotType
 import com.mobilebot.runtime.LocalModelSpec
 import com.mobilebot.runtime.NativeModelHandle
@@ -43,6 +44,11 @@ class NativeEngineBridge(
     }
 
     private var hostPtr: Long = nativeCreateHost()
+    private val llamaEngine = NativeLlamaEngine()
+    @Volatile
+    private var lastInferenceThreads: Int = 4
+
+    val isRealLlamaAvailable: Boolean get() = llamaEngine.isAvailable
 
     private external fun nativeCreateHost(): Long
     private external fun nativeDestroyHost(ptr: Long)
@@ -68,6 +74,7 @@ class NativeEngineBridge(
         cfgScale: Float,
         strength: Float,
         seed: Long,
+        threads: Int,
         stepCallback: DiffusionStepCallback?,
     ): Boolean
 
@@ -81,15 +88,24 @@ class NativeEngineBridge(
     override suspend fun load(spec: LocalModelSpec, constraints: RuntimeConstraints): NativeModelHandle {
         if (!modelsDir.exists()) modelsDir.mkdirs()
         if (!snapshotsDir.exists()) snapshotsDir.mkdirs()
+        lastInferenceThreads = constraints.inferenceThreads.coerceIn(1, 8)
         val installed = ResilientModelDownloader.resolveInstalledPath(modelsDir, spec)
             ?: File(modelsDir, "${spec.id}.bin")
         val companion = ResilientModelDownloader.resolveCompanionPath(modelsDir, spec)
 
         return when (spec.slotType) {
             HeavySlotType.TEXT_LLM -> {
-                val useRealGguf = !spec.isBundledStarter && installed.isFile && installed.extension != "starter"
-                val loaded = if (useRealGguf) {
-                    nativeLoadLlm(hostPtr, installed.absolutePath, constraints.defaultContextTokens, constraints.inferenceThreads)
+                val useRealGguf = !spec.isBundledStarter &&
+                    installed.isFile &&
+                    installed.length() > 1024L &&
+                    installed.extension != "starter" &&
+                    llamaEngine.isAvailable
+                val loadedRealLlama = if (useRealGguf) {
+                    llamaEngine.loadModel(
+                        modelPath = installed.absolutePath,
+                        ctxTokens = constraints.defaultContextTokens,
+                        threads = constraints.inferenceThreads,
+                    )
                 } else {
                     false
                 }
@@ -99,13 +115,13 @@ class NativeEngineBridge(
                     override val estimatedRamMb = spec.estimatedPeakRamMb
 
                     override suspend fun saveSnapshotIfSupported(): Boolean {
-                        if (!loaded) return false
+                        if (!loadedRealLlama) return false
                         val snap = File(snapshotsDir, "${spec.id}.kv")
-                        return nativeSaveSnapshot(hostPtr, snap.absolutePath)
+                        return llamaEngine.saveSnapshot(snap.absolutePath)
                     }
 
                     override suspend fun unload() {
-                        if (loaded) nativeUnloadLlm(hostPtr)
+                        if (loadedRealLlama) llamaEngine.unloadModel()
                     }
 
                     override fun generateTokens(
@@ -115,13 +131,20 @@ class NativeEngineBridge(
                         temperature: Float,
                         onToken: (String) -> Unit,
                     ): String {
-                        val reply = if (loaded) {
-                            nativeGenerateLlm(hostPtr, prompt, gbnfGrammar.orEmpty(), maxTokens, temperature)
-                        } else {
-                            StarterLocalAssistant.generateReply(prompt)
+                        if (loadedRealLlama) {
+                            val raw = llamaEngine.generate(
+                                prompt = prompt,
+                                gbnfGrammar = "",
+                                maxTokens = maxTokens,
+                                temperature = temperature,
+                                onToken = onToken,
+                            )
+                            val cleaned = stripReasoningTags(raw).ifBlank { raw.trim() }
+                            if (cleaned.isNotBlank()) return cleaned
                         }
-                        onToken(reply)
-                        return reply
+                        val fallback = StarterLocalAssistant.generateReply(prompt)
+                        onToken(fallback)
+                        return fallback
                     }
                 }
             }
@@ -195,6 +218,8 @@ class NativeEngineBridge(
         if (modelFile == null || !modelFile.isFile || modelFile.length() < 1024L || modelFile.extension == "starter") {
             return false
         }
+        // Enforce strict Single-Heavy-Slot anti-OOM rule: free llama.cpp RAM before allocating sd.cpp
+        llamaEngine.unloadModel()
         val callback = DiffusionStepCallback { s, total -> onStep(s, total) }
         return nativeRunDiffusion(
             ptr = hostPtr,
@@ -209,8 +234,15 @@ class NativeEngineBridge(
             cfgScale = cfgScale,
             strength = strength,
             seed = seed,
+            threads = lastInferenceThreads,
             stepCallback = callback,
         )
+    }
+
+    private fun stripReasoningTags(text: String): String {
+        val noClosed = text.replace(Regex("(?s)<think>.*?</think>"), "")
+        val idxOpen = noClosed.indexOf("<think>")
+        return (if (idxOpen >= 0) noClosed.substring(0, idxOpen) else noClosed).trim()
     }
 
     fun generateLocalImage(
@@ -269,6 +301,7 @@ class NativeEngineBridge(
     }
 
     fun destroy() {
+        llamaEngine.destroy()
         if (hostPtr != 0L) {
             nativeDestroyHost(hostPtr)
             hostPtr = 0L

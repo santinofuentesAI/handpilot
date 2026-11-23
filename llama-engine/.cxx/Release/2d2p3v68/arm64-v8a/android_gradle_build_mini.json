@@ -1,0 +1,68 @@
+{
+  "buildFiles": [
+    "/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/llama/CMakeLists.txt",
+    "/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/CMakeLists.txt",
+    "/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/CMakeLists.txt",
+    "/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/src/CMakeLists.txt",
+    "/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/src/ggml-cpu/CMakeLists.txt",
+    "/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/src/CMakeLists.txt",
+    "/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/vendor/CMakeLists.txt",
+    "/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/vendor/hash/CMakeLists.txt",
+    "/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/vendor/miniaudio/CMakeLists.txt",
+    "/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/vendor/nlohmann/CMakeLists.txt",
+    "/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/vendor/sheredom/CMakeLists.txt",
+    "/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/vendor/stb/CMakeLists.txt"
+  ],
+  "cleanCommandsComponents": [
+    [
+      "/home/santinofl/Android/Sdk/cmake/3.22.1/bin/ninja",
+      "-C",
+      "/home/santinofl/.gemini/antigravity/scratch/mobilebot/llama-engine/.cxx/Release/2d2p3v68/arm64-v8a",
+      "clean"
+    ]
+  ],
+  "buildTargetsCommandComponents": [
+    "/home/santinofl/Android/Sdk/cmake/3.22.1/bin/ninja",
+    "-C",
+    "/home/santinofl/.gemini/antigravity/scratch/mobilebot/llama-engine/.cxx/Release/2d2p3v68/arm64-v8a",
+    "{LIST_OF_TARGETS_TO_BUILD}"
+  ],
+  "libraries": {
+    "ggml::@ac82e33bde8b2dde67df": {
+      "artifactName": "ggml",
+      "abi": "arm64-v8a",
+      "output": "/home/santinofl/.gemini/antigravity/scratch/mobilebot/llama-engine/.cxx/Release/2d2p3v68/arm64-v8a/llama_build/ggml/src/libggml.a",
+      "runtimeFiles": []
+    },
+    "vendor-hash::@fc99fd06750354a50238": {
+      "artifactName": "vendor-hash",
+      "abi": "arm64-v8a",
+      "output": "/home/santinofl/.gemini/antigravity/scratch/mobilebot/llama-engine/.cxx/Release/2d2p3v68/arm64-v8a/llama_build/vendor/hash/libvendor-hash.a",
+      "runtimeFiles": []
+    },
+    "llama::@a28f7d715364b5d9b6c0": {
+      "artifactName": "llama",
+      "abi": "arm64-v8a",
+      "output": "/home/santinofl/.gemini/antigravity/scratch/mobilebot/llama-engine/.cxx/Release/2d2p3v68/arm64-v8a/llama_build/src/libllama.a",
+      "runtimeFiles": []
+    },
+    "ggml-base::@ac82e33bde8b2dde67df": {
+      "artifactName": "ggml-base",
+      "abi": "arm64-v8a",
+      "output": "/home/santinofl/.gemini/antigravity/scratch/mobilebot/llama-engine/.cxx/Release/2d2p3v68/arm64-v8a/llama_build/ggml/src/libggml-base.a",
+      "runtimeFiles": []
+    },
+    "mobilebot_llama::@6890427a1f51a3e7e1df": {
+      "artifactName": "mobilebot_llama",
+      "abi": "arm64-v8a",
+      "output": "/home/santinofl/.gemini/antigravity/scratch/mobilebot/llama-engine/build/intermediates/cxx/Release/2d2p3v68/obj/arm64-v8a/libmobilebot_llama.so",
+      "runtimeFiles": []
+    },
+    "ggml-cpu::@ac82e33bde8b2dde67df": {
+      "artifactName": "ggml-cpu",
+      "abi": "arm64-v8a",
+      "output": "/home/santinofl/.gemini/antigravity/scratch/mobilebot/llama-engine/.cxx/Release/2d2p3v68/arm64-v8a/llama_build/ggml/src/libggml-cpu.a",
+      "runtimeFiles": []
+    }
+  }
+}

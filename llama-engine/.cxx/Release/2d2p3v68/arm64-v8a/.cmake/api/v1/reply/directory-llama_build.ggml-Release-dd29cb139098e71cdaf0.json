@@ -1,0 +1,107 @@
+{
+	"backtraceGraph" : 
+	{
+		"commands" : 
+		[
+			"install"
+		],
+		"files" : 
+		[
+			"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/CMakeLists.txt"
+		],
+		"nodes" : 
+		[
+			{
+				"file" : 0
+			},
+			{
+				"command" : 0,
+				"file" : 0,
+				"line" : 352,
+				"parent" : 0
+			},
+			{
+				"command" : 0,
+				"file" : 0,
+				"line" : 353,
+				"parent" : 0
+			},
+			{
+				"command" : 0,
+				"file" : 0,
+				"line" : 417,
+				"parent" : 0
+			}
+		]
+	},
+	"installers" : 
+	[
+		{
+			"backtrace" : 1,
+			"component" : "Unspecified",
+			"destination" : "lib",
+			"paths" : 
+			[
+				"llama_build/ggml/src/libggml.a"
+			],
+			"targetId" : "ggml::@ac82e33bde8b2dde67df",
+			"targetIndex" : 0,
+			"type" : "target"
+		},
+		{
+			"backtrace" : 1,
+			"component" : "Unspecified",
+			"destination" : "include",
+			"paths" : 
+			[
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/include/ggml.h",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/include/ggml-cpu.h",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/include/ggml-alloc.h",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/include/ggml-backend.h",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/include/ggml-blas.h",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/include/ggml-cann.h",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/include/ggml-cpp.h",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/include/ggml-cuda.h",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/include/ggml-opt.h",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/include/ggml-metal.h",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/include/ggml-rpc.h",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/include/ggml-virtgpu.h",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/include/ggml-sycl.h",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/include/ggml-vulkan.h",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/include/ggml-webgpu.h",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/include/ggml-zendnn.h",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/include/ggml-openvino.h",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml/include/gguf.h"
+			],
+			"type" : "file"
+		},
+		{
+			"backtrace" : 2,
+			"component" : "Unspecified",
+			"destination" : "lib",
+			"paths" : 
+			[
+				"llama_build/ggml/src/libggml-base.a"
+			],
+			"targetId" : "ggml-base::@ac82e33bde8b2dde67df",
+			"targetIndex" : 1,
+			"type" : "target"
+		},
+		{
+			"backtrace" : 3,
+			"component" : "Unspecified",
+			"destination" : "lib/cmake/ggml",
+			"paths" : 
+			[
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/llama-engine/.cxx/Release/2d2p3v68/arm64-v8a/llama_build/ggml/ggml-config.cmake",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/llama-engine/.cxx/Release/2d2p3v68/arm64-v8a/llama_build/ggml/ggml-config-version.cmake"
+			],
+			"type" : "file"
+		}
+	],
+	"paths" : 
+	{
+		"build" : "llama_build/ggml",
+		"source" : "/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/ggml"
+	}
+}

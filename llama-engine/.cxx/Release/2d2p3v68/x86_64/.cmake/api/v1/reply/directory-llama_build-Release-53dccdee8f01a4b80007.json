@@ -1,0 +1,89 @@
+{
+	"backtraceGraph" : 
+	{
+		"commands" : 
+		[
+			"install"
+		],
+		"files" : 
+		[
+			"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/CMakeLists.txt"
+		],
+		"nodes" : 
+		[
+			{
+				"file" : 0
+			},
+			{
+				"command" : 0,
+				"file" : 0,
+				"line" : 294,
+				"parent" : 0
+			},
+			{
+				"command" : 0,
+				"file" : 0,
+				"line" : 313,
+				"parent" : 0
+			},
+			{
+				"command" : 0,
+				"file" : 0,
+				"line" : 321,
+				"parent" : 0
+			}
+		]
+	},
+	"installers" : 
+	[
+		{
+			"backtrace" : 1,
+			"component" : "Unspecified",
+			"destination" : "lib",
+			"paths" : 
+			[
+				"llama_build/src/libllama.a"
+			],
+			"targetId" : "llama::@a28f7d715364b5d9b6c0",
+			"targetIndex" : 3,
+			"type" : "target"
+		},
+		{
+			"backtrace" : 1,
+			"component" : "Unspecified",
+			"destination" : "include",
+			"paths" : 
+			[
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/include/llama.h",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp/include/llama-cpp.h"
+			],
+			"type" : "file"
+		},
+		{
+			"backtrace" : 2,
+			"component" : "Unspecified",
+			"destination" : "lib/cmake/llama",
+			"paths" : 
+			[
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/llama-engine/.cxx/Release/2d2p3v68/x86_64/llama_build/llama-config.cmake",
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/llama-engine/.cxx/Release/2d2p3v68/x86_64/llama_build/llama-config-version.cmake"
+			],
+			"type" : "file"
+		},
+		{
+			"backtrace" : 3,
+			"component" : "Unspecified",
+			"destination" : "lib/pkgconfig",
+			"paths" : 
+			[
+				"/home/santinofl/.gemini/antigravity/scratch/mobilebot/llama-engine/.cxx/Release/2d2p3v68/x86_64/llama_build/llama.pc"
+			],
+			"type" : "file"
+		}
+	],
+	"paths" : 
+	{
+		"build" : "llama_build",
+		"source" : "/home/santinofl/.gemini/antigravity/scratch/mobilebot/native-engines/third_party/llama.cpp"
+	}
+}

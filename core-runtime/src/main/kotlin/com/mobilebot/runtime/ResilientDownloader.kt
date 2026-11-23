@@ -87,15 +87,7 @@ class ResilientModelDownloader(
         onProgress: suspend (DownloadProgress) -> Unit,
     ) {
         var existingBytes = if (partialFile.exists()) partialFile.length() else 0L
-        validateDownloadUrl(url)
-        val conn = (URI.create(url).toURL().openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            instanceFollowRedirects = true
-            if (existingBytes > 0L) {
-                setRequestProperty("Range", "bytes=$existingBytes-")
-            }
-        }
+        val conn = openValidatedConnectionWithRedirects(url, existingBytes)
 
         try {
             val code = conn.responseCode
@@ -143,6 +135,40 @@ class ResilientModelDownloader(
         } finally {
             conn.disconnect()
         }
+    }
+
+    /**
+     * Manually follows HTTP 301/302/303/307/308 redirects (required for HuggingFace CDN hops),
+     * re-validating every hop against HTTPS & anti-SSRF rules and preserving Range resume headers.
+     */
+    private fun openValidatedConnectionWithRedirects(
+        startUrl: String,
+        existingBytes: Long,
+        maxHops: Int = 6,
+    ): HttpURLConnection {
+        var currentUrl = startUrl
+        for (hop in 0..maxHops) {
+            validateDownloadUrl(currentUrl)
+            val conn = (URI.create(currentUrl).toURL().openConnection() as HttpURLConnection).apply {
+                connectTimeout = 20_000
+                readTimeout = 60_000
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", "MobileBot/1.0 (Android)")
+                if (existingBytes > 0L) {
+                    setRequestProperty("Range", "bytes=$existingBytes-")
+                }
+            }
+            val code = conn.responseCode
+            if (code in setOf(301, 302, 303, 307, 308)) {
+                val loc = conn.getHeaderField("Location")
+                conn.disconnect()
+                check(!loc.isNullOrBlank()) { "Redirección HTTP $code sin cabecera Location" }
+                currentUrl = URI.create(currentUrl).resolve(loc).toString()
+                continue
+            }
+            return conn
+        }
+        error("Demasiadas redirecciones descargando $startUrl")
     }
 
     companion object {
