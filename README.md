@@ -18,7 +18,7 @@ Chat OLED minimalista · Estudio de PDFs/EPUBs offline con citas por página · 
 ---
 
 <div align="center">
-  <img src="docs/assets/mobilebot-features-showcase.png" alt="MobileBot Feature Showcase" width="100%" />
+  <img src="docs/assets/mobilebot-architecture-bento.png" alt="MobileBot On-Device Architecture — RAG, Code Sandbox, Local Vision & Model Hub" width="100%" />
 </div>
 
 ---
@@ -156,11 +156,11 @@ Integra [`leejet/stable-diffusion.cpp`](https://github.com/leejet/stable-diffusi
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/assets/screenshots/01_chat_home.png" alt="Chat OLED y Avatar Procedural" width="280" /><br />
+      <img src="docs/assets/screenshots/mobilebot_chat_home.png" alt="Chat OLED y Avatar Procedural" width="280" /><br />
       <sub><b>Chat OLED + Avatar Procedural</b></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/assets/screenshots/03_chat_code_calc.png" alt="Planificación y Código JS en Sandbox" width="280" /><br />
+      <img src="docs/assets/screenshots/mobilebot_code_sandbox.png" alt="Planificación y Código JS en Sandbox" width="280" /><br />
       <sub><b>Planificación y Código JS en Sandbox</b></sub>
     </td>
   </tr>
