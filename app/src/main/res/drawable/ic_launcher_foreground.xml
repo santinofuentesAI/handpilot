@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle outer halo -->
+    <path
+        android:fillColor="#4F7CFF"
+        android:fillAlpha="0.22"
+        android:pathData="M54,23a31,31 0 1,0 0,62a31,31 0 1,0 0,-62z" />
+    <!-- Primary luminous blue orb -->
+    <path
+        android:fillColor="#3A6BFF"
+        android:pathData="M54,28a26,26 0 1,0 0,52a26,26 0 1,0 0,-52z" />
+    <!-- Inner specular dome -->
+    <path
+        android:fillColor="#7AA5FF"
+        android:fillAlpha="0.55"
+        android:pathData="M54,32a21,21 0 1,0 0,42a21,21 0 1,0 0,-42z" />
+    <!-- Core highlight -->
+    <path
+        android:fillColor="#BFD6FF"
+        android:fillAlpha="0.40"
+        android:pathData="M54,36a14,14 0 1,0 0,28a14,14 0 1,0 0,-28z" />
+    <!-- Left geometric pill eye -->
+    <path
+        android:fillColor="#05060A"
+        android:pathData="M45.5,47.5h3a2.5,2.5 0 0,1 2.5,2.5v8a2.5,2.5 0 0,1 -2.5,2.5h-3a2.5,2.5 0 0,1 -2.5,-2.5v-8a2.5,2.5 0 0,1 2.5,-2.5z" />
+    <!-- Right geometric pill eye -->
+    <path
+        android:fillColor="#05060A"
+        android:pathData="M59.5,47.5h3a2.5,2.5 0 0,1 2.5,2.5v8a2.5,2.5 0 0,1 -2.5,2.5h-3a2.5,2.5 0 0,1 -2.5,-2.5v-8a2.5,2.5 0 0,1 2.5,-2.5z" />
+</vector>

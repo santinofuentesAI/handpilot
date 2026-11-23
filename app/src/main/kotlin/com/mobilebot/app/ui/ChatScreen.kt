@@ -5,6 +5,12 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -30,9 +36,12 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.BookmarkAdd
@@ -42,6 +51,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
@@ -77,15 +87,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mobilebot.agent.AgentExecutionStep
@@ -94,6 +110,7 @@ import com.mobilebot.app.avatar.ProceduralAvatar
 import com.mobilebot.app.media.BitmapCodec
 import com.mobilebot.avatar.BotAvatarTheme
 import com.mobilebot.security.ApprovalResolution
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -155,8 +172,16 @@ fun ChatScreen(
 
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(actionFeedback) {
+        if (actionFeedback != null) {
+            delay(2600)
+            actionFeedback = null
+        }
+    }
 
     val selectedBot = bots.firstOrNull { it.id == selectedId } ?: bots.first()
     val selectedTheme = themes[selectedBot.id] ?: BotAvatarTheme()
@@ -212,6 +237,9 @@ fun ChatScreen(
                             val bTheme = themes[bot.id] ?: BotAvatarTheme()
                             val isSelected = bot.id == selectedBot.id
                             val st = visualStates[bot.id] ?: "idle"
+                            val botMsgCount = remember(bot.id, messages.size, selectedId) {
+                                vm.botConversationMessageCount(bot.id)
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -219,6 +247,7 @@ fun ChatScreen(
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(if (isSelected) MbColors.SurfaceSoft else Color.Transparent)
                                     .mbClickable(pressedScale = 0.98f) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         vm.selectBot(bot.id)
                                         scope.launch { drawerState.close() }
                                     }
@@ -252,6 +281,22 @@ fun ChatScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                }
+                                if (botMsgCount > 0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MbColors.SurfaceElevated,
+                                        border = BorderStroke(0.5.dp, MbColors.Border),
+                                    ) {
+                                        Text(
+                                            "$botMsgCount",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MbColors.TextSecondary,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
                                 }
                                 if (isSelected) {
                                     Box(Modifier.size(7.dp).clip(CircleShape).background(MbColors.PureWhite))
@@ -356,7 +401,11 @@ fun ChatScreen(
                 }
             }
 
-            if (showTechDetails) {
+            AnimatedVisibility(
+                visible = showTechDetails,
+                enter = expandVertically(tween(180)) + fadeIn(tween(150)),
+                exit = shrinkVertically(tween(150)) + fadeOut(tween(120)),
+            ) {
                 Text(
                     "$modeBadge · ${activeSlot.slotType.name} · ${profile.memory.availableRamMb} MB RAM libres",
                     fontSize = 11.sp,
@@ -513,15 +562,19 @@ fun ChatScreen(
                 }
             } else {
                 val listState = rememberLazyListState()
+                val showScrollToBottom by remember {
+                    derivedStateOf { listState.canScrollForward }
+                }
                 LaunchedEffect(selectedBot.id, messages.size, isCurrentBotBusy) {
                     val target = (messages.size + if (isCurrentBotBusy) 1 else 0) - 1
                     if (target >= 0) {
                         listState.animateScrollToItem(target)
                     }
                 }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                     contentPadding = PaddingValues(vertical = 12.dp),
                 ) {
@@ -577,10 +630,18 @@ fun ChatScreen(
                                     )
                                 }
                                 if (msg.executionSteps.isNotEmpty()) {
-                                    ExecutionStepsDisclosure(steps = msg.executionSteps)
+                                    ExecutionStepsDisclosure(
+                                        steps = msg.executionSteps,
+                                        onCopyCode = { code ->
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            clipboard.setText(AnnotatedString(code))
+                                            actionFeedback = "Código copiado"
+                                        },
+                                    )
                                 }
+                                val formattedReply = remember(msg.content) { buildEditorialReplyText(msg.content) }
                                 Text(
-                                    msg.content,
+                                    formattedReply,
                                     fontSize = 15.5.sp,
                                     lineHeight = 23.5.sp,
                                     color = MbColors.TextPrimary,
@@ -597,6 +658,7 @@ fun ChatScreen(
                                         contentDescription = "Copiar respuesta",
                                         tint = MbColors.TextMuted,
                                         modifier = Modifier.size(16.dp).mbClickable(pressedScale = 0.88f) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             clipboard.setText(AnnotatedString(msg.content))
                                             actionFeedback = "Copiado al portapapeles"
                                         },
@@ -703,6 +765,37 @@ fun ChatScreen(
                         }
                     }
                 }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showScrollToBottom,
+                    enter = fadeIn(tween(160)),
+                    exit = fadeOut(tween(140)),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 6.dp, bottom = 10.dp),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MbColors.SurfaceElevated)
+                            .border(0.75.dp, MbColors.Border, CircleShape)
+                            .mbClickable(pressedScale = 0.90f) {
+                                scope.launch {
+                                    val target = (messages.size + if (isCurrentBotBusy) 1 else 0) - 1
+                                    if (target >= 0) listState.animateScrollToItem(target)
+                                }
+                            },
+                    ) {
+                        Icon(
+                            Icons.Rounded.ArrowDownward,
+                            contentDescription = "Ir al final",
+                            tint = MbColors.TextPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                }
             }
 
             // Pending Image Analysis Bar
@@ -794,24 +887,46 @@ fun ChatScreen(
                 }
             }
 
-            actionFeedback?.let { fb ->
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
-                ) {
-                    Text(fb, fontSize = 12.sp, color = MbColors.Success, modifier = Modifier.weight(1f))
-                    Text(
-                        "OK",
-                        fontSize = 12.sp,
-                        color = MbColors.TextMuted,
-                        modifier = Modifier.clickable { actionFeedback = null }.padding(horizontal = 6.dp),
-                    )
+            AnimatedVisibility(
+                visible = actionFeedback != null,
+                enter = expandVertically(tween(180)) + fadeIn(tween(160)),
+                exit = shrinkVertically(tween(160)) + fadeOut(tween(140)),
+            ) {
+                actionFeedback?.let { fb ->
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MbColors.SurfaceElevated,
+                        border = BorderStroke(0.75.dp, MbColors.Success.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Text(fb, fontSize = 12.sp, color = MbColors.Success, modifier = Modifier.weight(1f))
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Cerrar aviso",
+                                tint = MbColors.TextMuted,
+                                modifier = Modifier.size(15.dp).clickable { actionFeedback = null },
+                            )
+                        }
+                    }
                 }
             }
 
             Spacer(Modifier.height(8.dp))
+
+            val canSend = !busy && (input.isNotBlank() || pendingImage != null)
+            val triggerSend = {
+                if (canSend) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    val toSend = input
+                    input = ""
+                    vm.sendMessage(toSend)
+                }
+            }
 
             // 2-Row Floating Graphite Composer
             Surface(
@@ -837,6 +952,8 @@ fun ChatScreen(
                                 fontSize = 16.sp,
                                 lineHeight = 22.sp,
                             ),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { triggerSend() }),
                             cursorBrush = SolidColor(MbColors.PureWhite),
                             maxLines = 5,
                             modifier = Modifier.fillMaxWidth(),
@@ -896,18 +1013,13 @@ fun ChatScreen(
                             ) {
                                 Icon(Icons.Rounded.Mic, contentDescription = null, tint = MbColors.TextSecondary, modifier = Modifier.size(18.dp))
                             }
-                            val canSend = !busy && (input.isNotBlank() || pendingImage != null)
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
                                     .background(if (canSend) MbColors.PureWhite else MbColors.SurfaceSoft)
-                                    .mbClickable(enabled = canSend, pressedScale = 0.92f) {
-                                        val toSend = input
-                                        input = ""
-                                        vm.sendMessage(toSend)
-                                    },
+                                    .mbClickable(enabled = canSend, pressedScale = 0.92f) { triggerSend() },
                             ) {
                                 Icon(
                                     Icons.Rounded.ArrowUpward,
@@ -945,7 +1057,10 @@ private fun ComposerCircleIcon(
 }
 
 @Composable
-private fun ExecutionStepsDisclosure(steps: List<AgentExecutionStep>) {
+private fun ExecutionStepsDisclosure(
+    steps: List<AgentExecutionStep>,
+    onCopyCode: ((String) -> Unit)? = null,
+) {
     var expanded by remember(steps) { mutableStateOf(false) }
     val hasCode = steps.any { it.kind == "CODE" }
     val totalMs = steps.sumOf { it.durationMs }
@@ -986,14 +1101,21 @@ private fun ExecutionStepsDisclosure(steps: List<AgentExecutionStep>) {
             )
         }
 
-        if (expanded) {
-            ExecutionTimelineCard(steps = steps)
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(tween(200)) + fadeIn(tween(160)),
+            exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
+        ) {
+            ExecutionTimelineCard(steps = steps, onCopyCode = onCopyCode)
         }
     }
 }
 
 @Composable
-private fun ExecutionTimelineCard(steps: List<AgentExecutionStep>) {
+private fun ExecutionTimelineCard(
+    steps: List<AgentExecutionStep>,
+    onCopyCode: ((String) -> Unit)? = null,
+) {
     MbCard(
         containerColor = MbColors.Surface,
         borderColor = MbColors.Border,
@@ -1026,6 +1148,16 @@ private fun ExecutionTimelineCard(steps: List<AgentExecutionStep>) {
                         color = MbColors.TextPrimary,
                         modifier = Modifier.weight(1f),
                     )
+                    if (step.kind == "CODE" && step.detail.isNotBlank() && onCopyCode != null) {
+                        Icon(
+                            Icons.Outlined.ContentCopy,
+                            contentDescription = "Copiar código",
+                            tint = MbColors.TextMuted,
+                            modifier = Modifier.size(14.dp).mbClickable(pressedScale = 0.88f) {
+                                onCopyCode(step.detail)
+                            },
+                        )
+                    }
                     if (step.durationMs > 0L) {
                         Text("${step.durationMs} ms", fontSize = 11.sp, color = MbColors.TextMuted)
                     } else if (step.status == "RUNNING") {
@@ -1055,6 +1187,66 @@ private fun ExecutionTimelineCard(steps: List<AgentExecutionStep>) {
                 HorizontalDivider(thickness = 0.5.dp, color = MbColors.BorderSubtle)
             }
         }
+    }
+}
+
+/**
+ * Lightweight zero-dependency editorial formatter for bot replies:
+ * renders `**bold**`, inline `` `code` ``, and `### headings` cleanly without raw markdown clutter.
+ */
+private fun buildEditorialReplyText(raw: String): AnnotatedString = buildAnnotatedString {
+    val lines = raw.lines()
+    lines.forEachIndexed { lineIdx, line ->
+        val trimmed = line.trimStart()
+        val headingText = when {
+            trimmed.startsWith("### ") -> trimmed.removePrefix("### ")
+            trimmed.startsWith("## ") -> trimmed.removePrefix("## ")
+            trimmed.startsWith("# ") -> trimmed.removePrefix("# ")
+            else -> null
+        }
+        if (headingText != null) {
+            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = MbColors.PureWhite, fontSize = 16.5.sp)) {
+                append(headingText)
+            }
+        } else {
+            appendFormattedInline(line)
+        }
+        if (lineIdx < lines.lastIndex) append('\n')
+    }
+}
+
+private fun AnnotatedString.Builder.appendFormattedInline(text: String) {
+    val tokenRegex = Regex("(\\*\\*[^*]+\\*\\*|`[^`]+`)")
+    var cursor = 0
+    for (match in tokenRegex.findAll(text)) {
+        if (match.range.first > cursor) {
+            append(text.substring(cursor, match.range.first))
+        }
+        val token = match.value
+        when {
+            token.startsWith("**") && token.endsWith("**") && token.length > 4 -> {
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = MbColors.PureWhite)) {
+                    append(token.substring(2, token.length - 2))
+                }
+            }
+            token.startsWith("`") && token.endsWith("`") && token.length > 2 -> {
+                withStyle(
+                    SpanStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 13.5.sp,
+                        color = Color(0xFFE4E4E7),
+                        background = Color(0xFF18181E),
+                    )
+                ) {
+                    append(" ${token.substring(1, token.length - 1)} ")
+                }
+            }
+            else -> append(token)
+        }
+        cursor = match.range.last + 1
+    }
+    if (cursor < text.length) {
+        append(text.substring(cursor))
     }
 }
 

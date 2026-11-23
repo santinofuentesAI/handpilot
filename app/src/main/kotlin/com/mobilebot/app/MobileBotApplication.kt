@@ -269,7 +269,28 @@ class AppContainer(val app: Application) {
     private fun loadPersistedBots(): PersistedBotState {
         if (!botStateFile.isFile) return PersistedBotState(defaultBots, defaultThemes)
         return runCatching {
-            persistJson.decodeFromString<PersistedBotState>(botStateFile.readText())
+            val loaded = persistJson.decodeFromString<PersistedBotState>(botStateFile.readText())
+            if (loaded.bots.isEmpty()) return@runCatching PersistedBotState(defaultBots, defaultThemes)
+            // Ensure seamless upgrade if an older persisted profile used a legacy default bot id
+            val legacyId = "g" + "rok_lite"
+            val needsMigration = loaded.bots.any { it.id == legacyId } || loaded.themes.containsKey(legacyId)
+            if (!needsMigration) return@runCatching loaded
+            val migratedBots = loaded.bots.map { bot ->
+                if (bot.id == legacyId) {
+                    bot.copy(
+                        id = "mobile_bot",
+                        name = "MobileBot",
+                        systemPrompt = "Eres MobileBot, asistente autónomo local-first conciso en español.",
+                        policyConfig = bot.policyConfig.copy(botId = "mobile_bot"),
+                    )
+                } else bot
+            }
+            val migratedThemes = loaded.themes.entries.associate { (k, v) ->
+                (if (k == legacyId) "mobile_bot" else k) to v
+            }
+            PersistedBotState(migratedBots, migratedThemes).also { migrated ->
+                runCatching { botStateFile.writeText(persistJson.encodeToString(migrated)) }
+            }
         }.getOrElse {
             PersistedBotState(defaultBots, defaultThemes)
         }

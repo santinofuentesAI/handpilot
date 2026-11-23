@@ -6,6 +6,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,10 +18,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
@@ -42,7 +47,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -104,6 +113,7 @@ private data class DockTab(
 @Composable
 fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
     var selectedTab by remember { mutableIntStateOf(0) }
+    val haptics = LocalHapticFeedback.current
     val tabs = remember {
         listOf(
             DockTab("Chat", Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline),
@@ -127,7 +137,7 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(58.dp)
+                        .height(60.dp)
                         .padding(horizontal = 10.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
@@ -140,14 +150,27 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                             modifier = Modifier
                                 .weight(1f)
                                 .semantics { contentDescription = tab.label }
-                                .mbClickable(pressedScale = 0.93f) { selectedTab = idx }
-                                .padding(vertical = 6.dp),
+                                .mbClickable(pressedScale = 0.93f) {
+                                    if (selectedTab != idx) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selectedTab = idx
+                                    }
+                                }
+                                .padding(vertical = 5.dp),
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(18.dp)
+                                    .height(2.5.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (active) MbColors.PureWhite else Color.Transparent),
+                            )
+                            Spacer(Modifier.height(5.dp))
                             Icon(
                                 imageVector = if (active) tab.selectedIcon else tab.unselectedIcon,
                                 contentDescription = tab.label,
                                 tint = if (active) MbColors.PureWhite else MbColors.TextMuted,
-                                modifier = Modifier.size(21.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(
@@ -168,13 +191,20 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                 .fillMaxSize()
                 .background(MbColors.Bg)
                 .statusBarsPadding()
-                .padding(padding),
+                .padding(padding)
+                .imePadding(),
         ) {
-            when (selectedTab) {
-                0 -> ChatScreen(vm = vm, onNavigateTab = { selectedTab = it })
-                1 -> BookStudyScreen(vm)
-                2 -> ImagineAndVoiceScreen(vm)
-                3 -> SystemHubScreen(vm)
+            Crossfade(
+                targetState = selectedTab,
+                animationSpec = tween(durationMillis = 160),
+                label = "main_tab_crossfade",
+            ) { tabIdx ->
+                when (tabIdx) {
+                    0 -> ChatScreen(vm = vm, onNavigateTab = { selectedTab = it })
+                    1 -> BookStudyScreen(vm)
+                    2 -> ImagineAndVoiceScreen(vm)
+                    3 -> SystemHubScreen(vm)
+                }
             }
         }
     }
