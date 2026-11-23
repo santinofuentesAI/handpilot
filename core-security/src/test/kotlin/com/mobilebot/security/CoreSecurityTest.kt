@@ -137,4 +137,29 @@ class CoreSecurityTest {
         assertFalse(redacted.contains("abcdef1234567890"))
         assertFalse(redacted.contains("1234567890ABCDEF"))
     }
+
+    @Test
+    fun `NetworkSafetyGuard blocks SSRF, cloud metadata, cleartext HTTP, credential smuggling, and dangerous URI schemes`() {
+        val blockedUrls = listOf(
+            "http://169.254.169.254/latest/meta-data/",
+            "https://metadata.google.internal/computeMetadata/v1/",
+            "http://127.0.0.1:8080/admin",
+            "https://127.0.0.1/secret",
+            "http://192.168.1.1/router",
+            "https://10.0.0.1/internal",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "https://admin:secret@example.com/api",
+            "http://example.com/downgrade",
+            "https://example.com/\r\nX-Injected: 1",
+        )
+        for (bad in blockedUrls) {
+            assertTrue(
+                NetworkSafetyGuard.validateUrl(bad).isFailure,
+                "Expected NetworkSafetyGuard to block malicious URL: $bad",
+            )
+        }
+        assertTrue(NetworkSafetyGuard.validateUrl("https://huggingface.co/ggml-org/SmolVLM-256M-Instruct-GGUF").isSuccess)
+        assertTrue(NetworkSafetyGuard.validateUrl("http://127.0.0.1:8080/test", allowLoopback = true).isSuccess)
+    }
 }

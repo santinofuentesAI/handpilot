@@ -41,7 +41,7 @@ class AndroidPdfExtractor(context: Context) : PdfPageExtractor {
         if (!file.isFile || file.length() <= 0L) return emptyList()
         return PDDocument.load(file).use { doc ->
             val stripper = PDFTextStripper()
-            val total = doc.numberOfPages
+            val total = doc.numberOfPages.coerceAtMost(MAX_PDF_PAGES)
             val pages = ArrayList<BookPage>(total)
             for (pageNum in 1..total) {
                 stripper.startPage = pageNum
@@ -56,14 +56,36 @@ class AndroidPdfExtractor(context: Context) : PdfPageExtractor {
     }
 
     companion object {
+        private const val MAX_IMPORT_BYTES = 80L * 1024L * 1024L // 80 MB ceiling against DoS
+        private const val MAX_PDF_PAGES = 1200
+
         fun copyPickedDocumentToLibrary(context: Context, uri: Uri, libraryDir: File): File? {
             if (!libraryDir.exists()) libraryDir.mkdirs()
             val displayName = queryDisplayName(context, uri) ?: "libro_${System.currentTimeMillis()}.pdf"
-            val sanitized = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            val dest = File(libraryDir, sanitized)
+            val sanitized = displayName
+                .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                .trimStart('.')
+                .take(120)
+                .ifBlank { "libro_${System.currentTimeMillis()}.pdf" }
+            val libCanon = libraryDir.canonicalFile
+            val dest = File(libCanon, sanitized).canonicalFile
+            require(dest.path.startsWith(libCanon.path + File.separator)) {
+                "Ruta de documento inválida fuera de la biblioteca local."
+            }
+            var copiedBytes = 0L
+            val buf = ByteArray(32 * 1024)
             context.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(dest).use { out ->
-                    input.copyTo(out)
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        copiedBytes += read
+                        if (copiedBytes > MAX_IMPORT_BYTES) {
+                            dest.delete()
+                            error("Documento demasiado grande (máximo seguro: 80 MB).")
+                        }
+                        out.write(buf, 0, read)
+                    }
                 }
             } ?: return null
             return dest

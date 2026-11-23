@@ -87,9 +87,11 @@ class ResilientModelDownloader(
         onProgress: suspend (DownloadProgress) -> Unit,
     ) {
         var existingBytes = if (partialFile.exists()) partialFile.length() else 0L
+        validateDownloadUrl(url)
         val conn = (URI.create(url).toURL().openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 30_000
+            instanceFollowRedirects = true
             if (existingBytes > 0L) {
                 setRequestProperty("Range", "bytes=$existingBytes-")
             }
@@ -178,9 +180,29 @@ class ResilientModelDownloader(
         fun isInstalled(modelsDir: File, spec: LocalModelSpec): Boolean =
             spec.isBundledStarter || resolveInstalledPath(modelsDir, spec) != null
 
-        fun extractArchiveSafely(archiveFile: File, kind: String, destDir: File): Int {
+        fun validateDownloadUrl(rawUrl: String) {
+            val uri = URI.create(rawUrl.trim())
+            val scheme = uri.scheme?.lowercase().orEmpty()
+            val host = uri.host?.lowercase().orEmpty()
+            val isLoopback = host == "localhost" || host == "127.0.0.1" || host == "::1"
+            require(host.isNotBlank() && uri.userInfo == null) { "URL de descarga inválida o con credenciales embebidas." }
+            require(host != "169.254.169.254" && host != "metadata.google.internal") { "URL bloqueada por anti-SSRF." }
+            require(scheme == "https" || (scheme == "http" && isLoopback)) {
+                "Solo se permiten descargas de modelos sobre HTTPS seguro (rechazado: $scheme://$host)."
+            }
+        }
+
+        fun extractArchiveSafely(
+            archiveFile: File,
+            kind: String,
+            destDir: File,
+            maxEntries: Int = 1024,
+            maxTotalUncompressedBytes: Long = 4L * 1024 * 1024 * 1024,
+        ): Int {
             val destCanonical = destDir.canonicalFile
             var count = 0
+            var totalBytes = 0L
+            val buf = ByteArray(64 * 1024)
             archiveFile.inputStream().buffered().use { raw ->
                 val decompressed: InputStream = when (kind) {
                     "tar.bz2" -> BZip2CompressorInputStream(raw)
@@ -195,6 +217,9 @@ class ResilientModelDownloader(
                 stream.use { ais ->
                     while (true) {
                         val entry = ais.nextEntry ?: break
+                        require(count < maxEntries) {
+                            "Archivo comprimido rechazado por seguridad (demasiados archivos > $maxEntries)."
+                        }
                         val outFile = File(destDir, entry.name)
                         val outCanonical = outFile.canonicalFile
                         require(
@@ -208,7 +233,15 @@ class ResilientModelDownloader(
                         } else {
                             outCanonical.parentFile?.mkdirs()
                             outCanonical.outputStream().use { out ->
-                                ais.copyTo(out)
+                                while (true) {
+                                    val read = ais.read(buf)
+                                    if (read <= 0) break
+                                    totalBytes += read
+                                    require(totalBytes <= maxTotalUncompressedBytes) {
+                                        "Archivo rechazado por seguridad (Zip-Bomb: supera límite de extracción)."
+                                    }
+                                    out.write(buf, 0, read)
+                                }
                             }
                             count++
                         }

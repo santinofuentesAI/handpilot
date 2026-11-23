@@ -3,6 +3,7 @@ package com.mobilebot.ecosystem
 import com.mobilebot.agent.AgentTool
 import com.mobilebot.agent.AgentToolSpec
 import com.mobilebot.agent.ToolExecutionResult
+import com.mobilebot.security.NetworkSafetyGuard
 import com.mobilebot.security.TaintOrigin
 import com.mobilebot.security.ToolCategory
 import kotlinx.coroutines.Dispatchers
@@ -112,6 +113,14 @@ class DeepSearchEngine(
     }
 
     private fun fetchReadablePage(url: String): String = runCatching {
+        // Anti-SSRF: block private LAN, loopback, cloud metadata 169.254.169.254, and non-HTTPS links
+        val allowLoopback = searchEndpoint.contains("localhost") || searchEndpoint.contains("127.0.0.1")
+        NetworkSafetyGuard.validateUrl(
+            rawUrl = url,
+            allowHttp = allowLoopback,
+            allowPrivateLan = false,
+            allowLoopback = allowLoopback,
+        ).getOrThrow()
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) MobileBot/1.0")
@@ -120,10 +129,25 @@ class DeepSearchEngine(
             if (!resp.isSuccessful) return@use ""
             val ct = resp.header("Content-Type").orEmpty()
             if ("text/html" !in ct && "text/plain" !in ct && ct.isNotBlank()) return@use ""
-            val body = resp.body?.string().orEmpty().take(180_000)
+            // Bounded read (max 256 KB) to prevent OOM DoS from giant web responses on 4 GB phones
+            val body = readBoundedUtf8(resp.body?.byteStream(), maxBytes = 256 * 1024)
             BookRagEngine.stripHtmlTags(body)
         }
     }.getOrDefault("")
+
+    private fun readBoundedUtf8(stream: java.io.InputStream?, maxBytes: Int): String {
+        if (stream == null) return ""
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (total < maxBytes) {
+            val read = stream.read(buf, 0, minOf(buf.size, maxBytes - total))
+            if (read <= 0) break
+            out.write(buf, 0, read)
+            total += read
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
 }
 
 @Serializable

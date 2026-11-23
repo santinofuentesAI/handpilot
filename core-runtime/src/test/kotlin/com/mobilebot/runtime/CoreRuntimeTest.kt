@@ -194,6 +194,31 @@ class CoreRuntimeTest {
             assertThrows(IllegalArgumentException::class.java) {
                 ResilientModelDownloader.extractArchiveSafely(evilZip, "zip", File(dir, "out").apply { mkdirs() })
             }
+
+            // Zip-Bomb protection: archive expanding beyond maxTotalUncompressedBytes must be rejected
+            val bombZip = File(dir, "bomb.zip")
+            ZipArchiveOutputStream(bombZip).use { zos ->
+                zos.putArchiveEntry(ZipArchiveEntry("huge.bin"))
+                zos.write(ByteArray(4096) { 'A'.code.toByte() })
+                zos.closeArchiveEntry()
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                ResilientModelDownloader.extractArchiveSafely(
+                    bombZip,
+                    "zip",
+                    File(dir, "bomb_out").apply { mkdirs() },
+                    maxTotalUncompressedBytes = 1024L,
+                )
+            }
+
+            // HTTP downgrade & cloud metadata SSRF download URLs must be rejected
+            assertThrows(IllegalArgumentException::class.java) {
+                ResilientModelDownloader.validateDownloadUrl("http://evil.example.com/model.gguf")
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                ResilientModelDownloader.validateDownloadUrl("http://169.254.169.254/latest/meta-data")
+            }
+            ResilientModelDownloader.validateDownloadUrl("https://huggingface.co/ggml-org/SmolVLM-256M-Instruct-GGUF/resolve/main/SmolVLM-256M-Instruct-Q8_0.gguf")
         } finally {
             dir.deleteRecursively()
         }

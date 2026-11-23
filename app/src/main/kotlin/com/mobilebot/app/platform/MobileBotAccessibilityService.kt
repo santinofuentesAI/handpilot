@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.mobilebot.security.PromptGuard
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,11 +36,29 @@ object AccessibilityScreenBridge {
         _lastNodes.value = emptyList()
     }
 
+    private val BLOCKED_SENSITIVE_PACKAGES = setOf(
+        "com.android.systemui",
+        "com.google.android.gms.auth",
+        "com.onepassword.android",
+        "com.agilebits.onepassword",
+        "com.x8bit.bitwarden",
+        "keepass2android.keepass2android",
+        "com.lastpass.lpandroid",
+        "com.dashlane",
+        "com.google.android.apps.authenticator2",
+        "com.authy.authy",
+    )
+
     fun refreshSnapshot(): String {
         val svc = serviceRef?.get()
             ?: return "Servicio de Accesibilidad desactivado. Actívalo manualmente en Sistema > Accesibilidad."
         val root = svc.rootInActiveWindow
             ?: return "No hay ventana activa inspeccionable."
+        val pkg = root.packageName?.toString()?.lowercase().orEmpty()
+        if (pkg in BLOCKED_SENSITIVE_PACKAGES || "keyguard" in pkg || "bank" in pkg || "wallet" in pkg || "authenticator" in pkg) {
+            _lastNodes.value = emptyList()
+            return "Captura bloqueada por privacidad en app sensible ($pkg)."
+        }
         val collected = ArrayList<UiA11yNode>(40)
         val nodeRefs = HashMap<Int, AccessibilityNodeInfo>()
         walkTree(root, collected, nodeRefs, 40)
@@ -65,11 +84,14 @@ object AccessibilityScreenBridge {
         limit: Int,
     ) {
         if (node == null || out.size >= limit) return
-        val label = (node.text ?: node.contentDescription)?.toString()?.trim().orEmpty()
-        if (label.isNotEmpty() || node.isClickable) {
+        // Hard privacy invariant: NEVER capture or expose password fields
+        if (node.isPassword) return
+        val rawLabel = (node.text ?: node.contentDescription)?.toString()?.trim().orEmpty()
+        val safeLabel = PromptGuard.sanitizeForAudit(rawLabel)
+        if (safeLabel.isNotEmpty() || node.isClickable) {
             val id = out.size + 1
             val cls = node.className?.toString()?.substringAfterLast('.') ?: "View"
-            out += UiA11yNode(id, cls, label.take(70), node.isClickable)
+            out += UiA11yNode(id, cls, safeLabel.take(70), node.isClickable)
             map[id] = node
         }
         for (i in 0 until node.childCount) {

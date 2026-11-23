@@ -31,6 +31,7 @@ class AndroidKeystoreOAuthStore(context: Context) : OAuthSecretStore {
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
                 .setKeySize(256)
                 .build()
         )
@@ -56,7 +57,9 @@ class AndroidKeystoreOAuthStore(context: Context) : OAuthSecretStore {
         val rawB64 = prefs.getString(key, null) ?: return null
         return runCatching {
             val combined = Base64.decode(rawB64, Base64.NO_WRAP)
+            if (combined.size < 29) return null
             val ivLen = combined[0].toInt() and 0xFF
+            if (ivLen !in 12..16 || combined.size <= 1 + ivLen + 16) return null
             val iv = combined.copyOfRange(1, 1 + ivLen)
             val cipherText = combined.copyOfRange(1 + ivLen, combined.size)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
