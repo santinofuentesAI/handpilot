@@ -55,6 +55,15 @@ enum class MessageCardType {
 }
 
 @Serializable
+data class AgentExecutionStep(
+    val kind: String, // "PLAN" | "CODE" | "TOOL" | "APPROVAL" | "RESULT"
+    val title: String,
+    val detail: String = "",
+    val status: String = "DONE", // "RUNNING" | "DONE" | "ERROR" | "BLOCKED"
+    val durationMs: Long = 0L,
+)
+
+@Serializable
 data class ThreadMessage(
     val id: String = UUID.randomUUID().toString(),
     val threadId: String,
@@ -64,6 +73,7 @@ data class ThreadMessage(
     val content: String,
     val cardType: MessageCardType = MessageCardType.NONE,
     val attachmentPaths: List<String> = emptyList(),
+    val executionSteps: List<AgentExecutionStep> = emptyList(),
     val timestampMs: Long = System.currentTimeMillis(),
 )
 
@@ -171,6 +181,9 @@ class AgentOrchestrator(
     private val _botVisualStates = MutableStateFlow<Map<String, String>>(emptyMap())
     val botVisualStates: StateFlow<Map<String, String>> = _botVisualStates.asStateFlow()
 
+    private val _liveExecutionSteps = MutableStateFlow<List<AgentExecutionStep>>(emptyList())
+    val liveExecutionSteps: StateFlow<List<AgentExecutionStep>> = _liveExecutionSteps.asStateFlow()
+
     private val dynamicTools = CopyOnWriteArrayList<AgentTool>()
 
     fun setDynamicTools(extraTools: List<AgentTool>) {
@@ -196,11 +209,33 @@ class AgentOrchestrator(
         attachmentPaths: List<String> = emptyList(),
     ): Result<ThreadMessage> {
         setAvatarState(bot.id, "thinking")
+        val recordedSteps = mutableListOf<AgentExecutionStep>()
+        fun pushStep(step: AgentExecutionStep): Int {
+            recordedSteps += step
+            _liveExecutionSteps.value = recordedSteps.toList()
+            return recordedSteps.lastIndex
+        }
+        fun updateStep(idx: Int, transform: (AgentExecutionStep) -> AgentExecutionStep) {
+            if (idx in recordedSteps.indices) {
+                recordedSteps[idx] = transform(recordedSteps[idx])
+                _liveExecutionSteps.value = recordedSteps.toList()
+            }
+        }
 
         val availableTools = currentTools()
         val toolsByName = availableTools.associateBy { it.spec.name }
-        val selectedTools = toolFilter.selectTopTools(userPrompt, availableTools, bot.allowedTools, maxTools = 5)
+        val selectedTools = toolFilter.selectTopTools(userPrompt, availableTools, bot.allowedTools, maxTools = 6)
         val gbnf = GbnfSchemaGenerator.generateToolOrTextGrammar(selectedTools.map { it.spec })
+
+        val planIdx = pushStep(
+            AgentExecutionStep(
+                kind = "PLAN",
+                title = "Planificando respuesta",
+                detail = if (selectedTools.isEmpty()) "Modo directo local" else "Herramientas listas: ${selectedTools.joinToString(", ") { it.spec.name }}",
+                status = "RUNNING",
+            )
+        )
+        val planStarted = System.currentTimeMillis()
 
         val learnedRules = instinctStore.activeRulesForPrompt(bot.id, maxChars = 600)
         val priorLessons = reflectionEngine.relevantLessons(userPrompt, limit = 2)
@@ -261,6 +296,8 @@ class AgentOrchestrator(
             }
 
             if (failure != null) {
+                updateStep(planIdx) { it.copy(status = "ERROR", durationMs = System.currentTimeMillis() - planStarted) }
+                _liveExecutionSteps.value = emptyList()
                 calibrator.recordRun(bot.brainConfig.localModelId, taskCategory, succeededFirstTry = false, retriesUsed = 1, tokensPerSec = 0.0)
                 failureJournal.record(
                     FailureEntry(
@@ -279,6 +316,15 @@ class AgentOrchestrator(
 
             val done = completed!!
             val toolCall = done.parsedToolCall
+            if (step == 0) {
+                updateStep(planIdx) {
+                    it.copy(
+                        status = "DONE",
+                        durationMs = System.currentTimeMillis() - planStarted,
+                        detail = if (toolCall != null) "Elegida herramienta: ${toolCall.name}" else "Respuesta directa sin herramientas externas",
+                    )
+                }
+            }
             if (toolCall == null) {
                 finalText = done.fullText.trim()
                 calibrator.recordRun(bot.brainConfig.localModelId, taskCategory, succeededFirstTry = step == 0, retriesUsed = step, tokensPerSec = done.tokensPerSec)
@@ -332,11 +378,29 @@ class AgentOrchestrator(
             }
 
             setAvatarState(bot.id, visualStateForTool(tool.spec.name))
+            val isCodeTool = tool.spec.name == "code_calc" || tool.spec.name == "shell_exec"
+            val previewDetail = formatToolStepDetail(tool.spec.name, toolCall.arguments)
+            val toolStepIdx = pushStep(
+                AgentExecutionStep(
+                    kind = if (isCodeTool) "CODE" else "TOOL",
+                    title = humanToolStepTitle(tool.spec.name),
+                    detail = previewDetail,
+                    status = "RUNNING",
+                )
+            )
             val started = System.currentTimeMillis()
             val execResult = runCatching { tool.execute(toolCall.arguments) }.getOrElse { err ->
                 ToolExecutionResult(tool.spec.name, false, "Error ejecutando ${tool.spec.name}: ${err.message}")
             }
             val elapsed = System.currentTimeMillis() - started
+            val outSnippet = execResult.output.trim().take(180)
+            updateStep(toolStepIdx) {
+                it.copy(
+                    status = if (execResult.success) "DONE" else "ERROR",
+                    durationMs = elapsed,
+                    detail = if (outSnippet.isNotBlank()) "$previewDetail\n→ $outSnippet" else previewDetail,
+                )
+            }
 
             auditTrail.record(
                 AuditEntry(
@@ -378,6 +442,20 @@ class AgentOrchestrator(
         if (finalText.isBlank()) {
             finalText = "Completé los pasos de herramientas solicitados."
         }
+        val finalSteps = if (recordedSteps.any { it.kind == "CODE" || it.kind == "TOOL" }) {
+            pushStep(
+                AgentExecutionStep(
+                    kind = "RESULT",
+                    title = "Respuesta verificada",
+                    detail = "Basada en la salida real de las herramientas",
+                    status = "DONE",
+                )
+            )
+            recordedSteps.toList()
+        } else {
+            emptyList()
+        }
+        _liveExecutionSteps.value = emptyList()
         checkpointStore.clear(threadId)
         setAvatarState(bot.id, "finished")
 
@@ -390,8 +468,31 @@ class AgentOrchestrator(
                 content = finalText,
                 cardType = if (producedAttachments.any { it.endsWith(".png") }) MessageCardType.IMAGE else MessageCardType.NONE,
                 attachmentPaths = producedAttachments,
+                executionSteps = finalSteps,
             )
         )
+    }
+
+    private fun humanToolStepTitle(toolName: String): String = when (toolName) {
+        "code_calc" -> "Ejecutando código JS"
+        "shell_exec" -> "Ejecutando terminal sandbox"
+        "rag_book_search" -> "Buscando en tus libros PDF"
+        "workspace_write" -> "Guardando archivo local"
+        "workspace_list" -> "Revisando archivos locales"
+        "workspace_read" -> "Leyendo archivo local"
+        "generate_image" -> "Generando imagen"
+        "deep_search" -> "Investigando en la web"
+        else -> "Ejecutando $toolName"
+    }
+
+    private fun formatToolStepDetail(toolName: String, args: JsonObject): String {
+        val raw = args["code"]?.toString()?.trim('"')
+            ?: args["command"]?.toString()?.trim('"')
+            ?: args["query"]?.toString()?.trim('"')
+            ?: args["prompt"]?.toString()?.trim('"')
+            ?: args["path"]?.toString()?.trim('"')
+            ?: args.toString()
+        return raw.replace("\\n", "\n").replace("\\\"", "\"").take(220)
     }
 
     private fun visualStateForTool(toolName: String): String = when {

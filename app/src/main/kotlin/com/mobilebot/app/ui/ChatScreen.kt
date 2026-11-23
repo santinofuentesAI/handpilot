@@ -43,11 +43,16 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
@@ -77,11 +82,13 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mobilebot.agent.AgentExecutionStep
 import com.mobilebot.agent.BrainMode
 import com.mobilebot.app.avatar.ProceduralAvatar
 import com.mobilebot.app.media.BitmapCodec
@@ -107,6 +114,7 @@ fun ChatScreen(
     val selectedId by vm.selectedBotId.collectAsState()
     val messages by vm.messages.collectAsState()
     val visualStates by vm.c.agentOrchestrator.botVisualStates.collectAsState()
+    val liveSteps by vm.c.agentOrchestrator.liveExecutionSteps.collectAsState()
     val pendingApprovals by vm.c.approvalBroker.pendingApprovals.collectAsState()
     val profile by vm.deviceProfile.collectAsState()
     val activeSlot by vm.c.slotOrchestrator.activeSlot.collectAsState()
@@ -465,6 +473,15 @@ fun ChatScreen(
                     }
                     item {
                         MbPillChip(
+                            text = "Calcular 20% de 450",
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Code, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp))
+                            },
+                            onClick = { vm.sendMessage("calcula 20% de 450") },
+                        )
+                    }
+                    item {
+                        MbPillChip(
                             text = "Plantilla de correo",
                             onClick = { vm.sendMessage("plantilla de correo") },
                         )
@@ -555,6 +572,9 @@ fun ChatScreen(
                                         color = MbColors.TextSecondary,
                                     )
                                 }
+                                if (msg.executionSteps.isNotEmpty()) {
+                                    ExecutionStepsDisclosure(steps = msg.executionSteps)
+                                }
                                 Text(
                                     msg.content,
                                     fontSize = 15.5.sp,
@@ -612,27 +632,35 @@ fun ChatScreen(
                     }
                     if (busy) {
                         item(key = "thinking-indicator") {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                             ) {
-                                ProceduralAvatar(
-                                    config = vm.c.avatarConfig,
-                                    state = "thinking",
-                                    theme = selectedTheme,
-                                    seed = selectedBot.avatarSeed,
-                                    size = 24.dp,
-                                    maxFps = 24,
-                                    raySamples = 96,
-                                    includeHalo = false,
-                                    interactive = false,
-                                )
-                                Text(
-                                    "${selectedBot.name} está pensando...",
-                                    fontSize = 13.5.sp,
-                                    color = MbColors.TextSecondary,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    ProceduralAvatar(
+                                        config = vm.c.avatarConfig,
+                                        state = "thinking",
+                                        theme = selectedTheme,
+                                        seed = selectedBot.avatarSeed,
+                                        size = 24.dp,
+                                        maxFps = 24,
+                                        raySamples = 96,
+                                        includeHalo = false,
+                                        interactive = false,
+                                    )
+                                    Text(
+                                        liveSteps.lastOrNull()?.title ?: "${selectedBot.name} está pensando...",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MbColors.TextPrimary,
+                                    )
+                                }
+                                if (liveSteps.isNotEmpty()) {
+                                    ExecutionTimelineCard(steps = liveSteps)
+                                }
                             }
                         }
                     } else if (messages.lastOrNull()?.isUser == false) {
@@ -909,6 +937,120 @@ private fun ComposerCircleIcon(
             .mbClickable(pressedScale = 0.92f, onClick = onClick),
     ) {
         icon()
+    }
+}
+
+@Composable
+private fun ExecutionStepsDisclosure(steps: List<AgentExecutionStep>) {
+    var expanded by remember(steps) { mutableStateOf(false) }
+    val hasCode = steps.any { it.kind == "CODE" }
+    val totalMs = steps.sumOf { it.durationMs }
+    val summaryLabel = buildString {
+        append(if (hasCode) "Código ejecutado" else "Proceso verificado")
+        append(" · ${steps.size} pasos")
+        if (totalMs > 0L) append(" · ${totalMs} ms")
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(MbColors.SurfaceElevated)
+                .border(0.75.dp, MbColors.Border, RoundedCornerShape(999.dp))
+                .mbClickable(pressedScale = 0.97f) { expanded = !expanded }
+                .padding(horizontal = 11.dp, vertical = 6.dp),
+        ) {
+            Icon(
+                if (hasCode) Icons.Rounded.Code else Icons.Rounded.Build,
+                contentDescription = null,
+                tint = MbColors.TextSecondary,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                summaryLabel,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = MbColors.TextSecondary,
+            )
+            Icon(
+                if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = MbColors.TextMuted,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+
+        if (expanded) {
+            ExecutionTimelineCard(steps = steps)
+        }
+    }
+}
+
+@Composable
+private fun ExecutionTimelineCard(steps: List<AgentExecutionStep>) {
+    MbCard(
+        containerColor = MbColors.Surface,
+        borderColor = MbColors.Border,
+        cornerRadius = 16.dp,
+        contentPadding = 12.dp,
+    ) {
+        steps.forEachIndexed { idx, step ->
+            val icon = when (step.kind) {
+                "PLAN" -> Icons.Rounded.Psychology
+                "CODE" -> Icons.Rounded.Code
+                "RESULT" -> Icons.Rounded.Check
+                else -> Icons.Rounded.Build
+            }
+            val statusColor = when (step.status) {
+                "ERROR", "BLOCKED" -> MbColors.Danger
+                "RUNNING" -> MbColors.Warning
+                else -> MbColors.Success
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(icon, contentDescription = null, tint = statusColor, modifier = Modifier.size(15.dp))
+                    Text(
+                        step.title,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MbColors.TextPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (step.durationMs > 0L) {
+                        Text("${step.durationMs} ms", fontSize = 11.sp, color = MbColors.TextMuted)
+                    } else if (step.status == "RUNNING") {
+                        Text("en curso", fontSize = 11.sp, color = MbColors.Warning)
+                    }
+                }
+                if (step.detail.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF070709))
+                            .border(0.5.dp, MbColors.BorderSubtle, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            step.detail,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            fontFamily = if (step.kind == "CODE") FontFamily.Monospace else FontFamily.Default,
+                            color = MbColors.TextSecondary,
+                        )
+                    }
+                }
+            }
+            if (idx < steps.lastIndex) {
+                HorizontalDivider(thickness = 0.5.dp, color = MbColors.BorderSubtle)
+            }
+        }
     }
 }
 

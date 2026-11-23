@@ -414,5 +414,14 @@ class CoreAgentTest {
         assertTrue(ask("revisa privacidad: token sk-1234567890abcdef").contains("Alerta de privacidad"))
         assertTrue(ask("cómo subo un pdf").contains("Libros"))
         assertTrue(ask("qué día es hoy").contains("Fecha:"))
+
+        // When code_calc is available, math/percentages/conversions emit real JS tool calls
+        fun askWithCalc(q: String): String = StarterLocalAssistant.generateReply(
+            "<|im_start|>system\nEres GrokLite.\n- code_calc: Ejecuta JS puro\n<|im_end|>\n<|im_start|>user\n$q\n<|im_end|>"
+        )
+        assertEquals("code_calc", ToolCallParser.extract(askWithCalc("20% de 450"))?.name)
+        assertEquals("code_calc", ToolCallParser.extract(askWithCalc("5 km a millas"))?.name)
+        assertEquals("code_calc", ToolCallParser.extract(askWithCalc("raíz cuadrada de 144"))?.name)
+        assertEquals("code_calc", ToolCallParser.extract(askWithCalc("promedio de 10, 20, 30"))?.name)
     }
 }

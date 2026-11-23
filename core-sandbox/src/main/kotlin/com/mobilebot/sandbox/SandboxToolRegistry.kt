@@ -79,6 +79,31 @@ object SandboxToolRegistry {
             },
             object : AgentTool {
                 override val spec = AgentToolSpec(
+                    name = "code_calc",
+                    description = "Ejecuta código JavaScript puro en sandbox sin acceso a archivos para cálculos exactos, porcentajes, conversiones y estadísticas",
+                    category = ToolCategory.SAFE_READ,
+                    parametersSchema = objSchema("code" to "string", required = listOf("code")),
+                    keywords = listOf(
+                        "calcula", "cuanto", "cuánto", "porcentaje", "descuento", "propina", "convierte",
+                        "km", "millas", "kg", "libras", "celsius", "fahrenheit", "raiz", "raíz",
+                        "promedio", "suma", "codigo", "código", "js", "math", "resuelve",
+                    ),
+                )
+
+                private val pureJs = SandboxedJsRunner(workspace, timeoutMs = 3_000L)
+
+                override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                    val code = args["code"]?.jsonPrimitive?.content.orEmpty().trim()
+                    if (code.isBlank()) {
+                        return ToolExecutionResult(spec.name, false, "No se recibió código para calcular.")
+                    }
+                    val res = pureJs.evalPureComputeJs(code)
+                    val out = listOf(res.stdout, res.stderr).filter { it.isNotBlank() }.joinToString("\n")
+                    return ToolExecutionResult(spec.name, res.exitCode == 0, out.ifBlank { "(sin resultado)" })
+                }
+            },
+            object : AgentTool {
+                override val spec = AgentToolSpec(
                     name = "shell_exec",
                     description = "Ejecuta un comando en el sandbox terminal o QuickJS (js:...)",
                     category = ToolCategory.SHELL_EXEC,

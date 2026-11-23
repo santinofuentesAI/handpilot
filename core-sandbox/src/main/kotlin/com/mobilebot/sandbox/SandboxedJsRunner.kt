@@ -74,6 +74,41 @@ class SandboxedJsRunner(
             Context.exit()
         }
     }
+
+    /**
+     * Pure read-only JavaScript compute sandbox (NO filesystem `fs` binding) for safe
+     * automatic math, percentages, unit conversions, and data calculations without approval friction.
+     */
+    suspend fun evalPureComputeJs(script: String): ShellResult {
+        if (script.length > 16_384) {
+            return ShellResult(1, "", "Código de cálculo demasiado largo (máximo 16 KB).", "code-calc")
+        }
+        val output = StringBuilder()
+        val cx = sandboxFactory.enterContext()
+        return try {
+            val scope = cx.initSafeStandardObjects()
+            val consoleBridge = JsConsoleBridge(output, maxChars = 16_384)
+            ScriptableObject.putProperty(scope, "console", Context.javaToJS(consoleBridge, scope))
+            val result = cx.evaluateString(scope, script, "calc.js", 1, null)
+            val strRes = if (result != null && result !== Context.getUndefinedValue()) {
+                Context.toString(result)
+            } else {
+                ""
+            }
+            val finalOut = buildString {
+                if (output.isNotEmpty()) append(output.toString().trimEnd())
+                if (strRes.isNotBlank() && strRes != "undefined") {
+                    if (isNotEmpty()) appendLine()
+                    append(strRes)
+                }
+            }
+            ShellResult(0, finalOut, "", "code-calc")
+        } catch (t: Throwable) {
+            ShellResult(1, output.toString().trimEnd(), t.message ?: "Error en cálculo JS", "code-calc")
+        } finally {
+            Context.exit()
+        }
+    }
 }
 
 class JsConsoleBridge(

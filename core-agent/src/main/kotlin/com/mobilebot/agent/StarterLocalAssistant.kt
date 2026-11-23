@@ -52,11 +52,16 @@ object StarterLocalAssistant {
             }
         }
 
-        // 2. Percentages, discounts & tips (100% exact local calculation)
-        tryPercentageCalculation(lastUser)?.let { return it }
+        // 2. Percentages, discounts & tips -> run real sandboxed JS via `code_calc` when available
+        tryPercentageToolOrText(lastUser, hasCodeCalc = "code_calc" in availableTools)?.let { return it }
 
-        // 3. Unit conversions (100% exact local calculation)
-        tryUnitConversion(lastUser)?.let { return it }
+        // 3. Unit conversions -> run real sandboxed JS via `code_calc` when available
+        tryUnitConversionToolOrText(lastUser, hasCodeCalc = "code_calc" in availableTools)?.let { return it }
+
+        // 3b. Natural math helpers (square root, average, sum) -> run real sandboxed JS via `code_calc`
+        if ("code_calc" in availableTools) {
+            tryNaturalMathCodeCall(lastUser)?.let { return it }
+        }
 
         // 4. Real device date & time (zero hallucination)
         if (listOf("qué día es", "que dia es", "fecha de hoy", "qué fecha", "que fecha", "qué hora es", "que hora es").any { it in lower }) {
@@ -161,11 +166,23 @@ object StarterLocalAssistant {
             return """<tool_call>{"name":"deep_search","arguments":{"query":${jsonString(cleanQ)}}}</tool_call>"""
         }
 
-        // 13. Exact math calculation / Local terminal / workspace files intent -> shell_exec or workspace_list
+        // 13. Exact math calculation / Local JS compute / terminal / workspace files intent
         val mathMatch = Regex("(?i)^(?:calcula|cu[aá]nto es|resuelve)?\\s*([0-9]+(?:\\.[0-9]+)?\\s*[+\\-*/^()]\\s*[0-9.+\\-*/^()\\s]+)\\??$").find(lastUser)
-        if ("shell_exec" in availableTools && mathMatch != null) {
+        if (mathMatch != null) {
             val expr = mathMatch.groupValues[1].trim().replace("^", "**")
-            return """<tool_call>{"name":"shell_exec","arguments":{"command":${jsonString("js: $expr")}}}</tool_call>"""
+            if ("code_calc" in availableTools) {
+                val jsCode = "const expr = ${jsonString(expr)}; const r = ($expr); `Resultado exacto: \${Number(r.toFixed(6))}`;"
+                return """<tool_call>{"name":"code_calc","arguments":{"code":${jsonString(jsCode)}}}</tool_call>"""
+            }
+            if ("shell_exec" in availableTools) {
+                return """<tool_call>{"name":"shell_exec","arguments":{"command":${jsonString("js: $expr")}}}</tool_call>"""
+            }
+        }
+        if (lower.startsWith("js:") && "code_calc" in availableTools && "fs." !in lower) {
+            val jsBody = lastUser.substringAfter(":").trim()
+            if (jsBody.isNotEmpty()) {
+                return """<tool_call>{"name":"code_calc","arguments":{"code":${jsonString(jsBody)}}}</tool_call>"""
+            }
         }
         if ("shell_exec" in availableTools &&
             (lower.startsWith("ls") || lower.startsWith("pwd") || lower.startsWith("cat ") || lower.startsWith("js:") || "@coder ls" in lower)
@@ -221,13 +238,27 @@ object StarterLocalAssistant {
         }
     }
 
-    private fun tryPercentageCalculation(text: String): String? {
+    private fun tryPercentageToolOrText(text: String, hasCodeCalc: Boolean): String? {
         val clean = text.replace(",", ".")
         val pctRegex = Regex("(?i)(?:cu[aá]nto\\s+es\\s+|calcula\\s+)?(?:(descuento|propina)\\s+(?:de\\s+|del\\s+)?)?([0-9]+(?:\\.[0-9]+)?)\\s*%\\s*(?:de|del|sobre|para)\\s*\\$?([0-9]+(?:\\.[0-9]+)?)")
         val m = pctRegex.find(clean) ?: return null
         val kind = m.groupValues[1].lowercase()
         val pct = m.groupValues[2].toDoubleOrNull() ?: return null
         val base = m.groupValues[3].toDoubleOrNull() ?: return null
+        if (hasCodeCalc) {
+            val jsCode = when (kind) {
+                "descuento" ->
+                    "const base = $base, pct = $pct, desc = +(base * pct / 100).toFixed(2), total = +(base - desc).toFixed(2); " +
+                        "`Precio original: \${base}\\nDescuento (\${pct}%): -\${desc}\\nTotal a pagar: \${total}`;"
+                "propina" ->
+                    "const base = $base, pct = $pct, tip = +(base * pct / 100).toFixed(2), total = +(base + tip).toFixed(2); " +
+                        "`Cuenta: \${base}\\nPropina (\${pct}%): +\${tip}\\nTotal final: \${total}`;"
+                else ->
+                    "const base = $base, pct = $pct, val = +(base * pct / 100).toFixed(2); " +
+                        "`El \${pct}% de \${base} es \${val}\\nCon descuento (-\${pct}%): \${+(base - val).toFixed(2)}\\nCon aumento (+\${pct}%): \${+(base + val).toFixed(2)}`;"
+            }
+            return """<tool_call>{"name":"code_calc","arguments":{"code":${jsonString(jsCode)}}}</tool_call>"""
+        }
         val amount = base * pct / 100.0
         return when (kind) {
             "descuento" -> {
@@ -244,13 +275,36 @@ object StarterLocalAssistant {
         }
     }
 
-    private fun tryUnitConversion(text: String): String? {
+    private fun tryUnitConversionToolOrText(text: String, hasCodeCalc: Boolean): String? {
         val clean = text.lowercase().replace(",", ".")
         val rx = Regex("(?:convierte\\s+|cu[aá]nto\\s+(?:es|son)\\s+)?(-?[0-9]+(?:\\.[0-9]+)?)\\s*(km|kil[oó]metros?|mi|millas?|m|metros?|ft|pies?|cm|cent[ií]metros?|in|pulgadas?|kg|kilos?|kilogramos?|lb|libras?|c|°c|celsius|f|°f|fahrenheit|l|litros?|ml|mililitros?|gb|mb)\\s+(?:a|en)\\s+(km|kil[oó]metros?|mi|millas?|m|metros?|ft|pies?|cm|cent[ií]metros?|in|pulgadas?|kg|kilos?|kilogramos?|lb|libras?|c|°c|celsius|f|°f|fahrenheit|l|litros?|ml|mililitros?|gb|mb)\\b")
         val m = rx.find(clean) ?: return null
         val value = m.groupValues[1].toDoubleOrNull() ?: return null
         val from = normalizeUnit(m.groupValues[2])
         val to = normalizeUnit(m.groupValues[3])
+        val formulaJs: String = when (from to to) {
+            "km" to "mi" -> "v * 0.621371"
+            "mi" to "km" -> "v / 0.621371"
+            "m" to "ft" -> "v * 3.28084"
+            "ft" to "m" -> "v / 3.28084"
+            "cm" to "in" -> "v / 2.54"
+            "in" to "cm" -> "v * 2.54"
+            "cm" to "ft" -> "v / 30.48"
+            "ft" to "cm" -> "v * 30.48"
+            "kg" to "lb" -> "v * 2.20462"
+            "lb" to "kg" -> "v / 2.20462"
+            "c" to "f" -> "v * 9 / 5 + 32"
+            "f" to "c" -> "(v - 32) * 5 / 9"
+            "l" to "ml" -> "v * 1000"
+            "ml" to "l" -> "v / 1000"
+            "gb" to "mb" -> "v * 1024"
+            "mb" to "gb" -> "v / 1024"
+            else -> return null
+        }
+        if (hasCodeCalc) {
+            val jsCode = "const v = $value; const res = +($formulaJs).toFixed(2); `\${v} $from = \${res} $to`;"
+            return """<tool_call>{"name":"code_calc","arguments":{"code":${jsonString(jsCode)}}}</tool_call>"""
+        }
         val result: Double = when (from to to) {
             "km" to "mi" -> value * 0.621371
             "mi" to "km" -> value / 0.621371
@@ -271,6 +325,28 @@ object StarterLocalAssistant {
             else -> return null
         }
         return "**Conversión exacta:**\n• **${fmtNum(value)} $from** = **${fmtNum(result)} $to**"
+    }
+
+    private fun tryNaturalMathCodeCall(text: String): String? {
+        val sqrtMatch = Regex("(?i)ra[ií]z(?:\\s+cuadrada)?\\s+(?:de\\s+)?([0-9]+(?:\\.[0-9]+)?)").find(text)
+        if (sqrtMatch != null) {
+            val n = sqrtMatch.groupValues[1]
+            val jsCode = "const n = $n; const r = +Math.sqrt(n).toFixed(4); `Raíz cuadrada de \${n} = \${r}`;"
+            return """<tool_call>{"name":"code_calc","arguments":{"code":${jsonString(jsCode)}}}</tool_call>"""
+        }
+        val nums = Regex("-?[0-9]+(?:\\.[0-9]+)?").findAll(text).map { it.value }.toList()
+        val lower = text.lowercase()
+        if (nums.size >= 2 && listOf("promedio", "media").any { it in lower }) {
+            val arr = nums.joinToString(", ")
+            val jsCode = "const vals = [$arr]; const sum = vals.reduce((a,b) => a+b, 0); const avg = +(sum / vals.length).toFixed(2); `Cantidad: \${vals.length}\\nSuma: \${sum}\\nPromedio: \${avg}`;"
+            return """<tool_call>{"name":"code_calc","arguments":{"code":${jsonString(jsCode)}}}</tool_call>"""
+        }
+        if (nums.size >= 2 && listOf("suma ", "sumar ", "total de ").any { it in lower }) {
+            val arr = nums.joinToString(", ")
+            val jsCode = "const vals = [$arr]; const sum = +vals.reduce((a,b) => a+b, 0).toFixed(2); `Elementos: \${vals.length}\\nSuma total: \${sum}`;"
+            return """<tool_call>{"name":"code_calc","arguments":{"code":${jsonString(jsCode)}}}</tool_call>"""
+        }
+        return null
     }
 
     private fun normalizeUnit(raw: String): String = when {
