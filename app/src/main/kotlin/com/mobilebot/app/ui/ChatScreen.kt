@@ -119,6 +119,7 @@ fun ChatScreen(
     val profile by vm.deviceProfile.collectAsState()
     val activeSlot by vm.c.slotOrchestrator.activeSlot.collectAsState()
     val busy by vm.isBusy.collectAsState()
+    val busyBotId by vm.busyBotId.collectAsState()
     val pendingImage by vm.pendingChatImage.collectAsState()
     val activeChatDocument by vm.activeChatDocument.collectAsState()
     val interruptedCheckpoints by vm.interruptedCheckpoints.collectAsState()
@@ -160,6 +161,8 @@ fun ChatScreen(
     val selectedBot = bots.firstOrNull { it.id == selectedId } ?: bots.first()
     val selectedTheme = themes[selectedBot.id] ?: BotAvatarTheme()
     val selectedVisualState = visualStates[selectedBot.id] ?: "idle"
+    val isCurrentBotBusy = busy && (busyBotId == null || busyBotId == selectedBot.id)
+    val botCheckpoints = interruptedCheckpoints.filter { it.botId == selectedBot.id }
     val modeBadge = when {
         selectedBot.brainConfig.mode == BrainMode.LOCAL_ONLY -> "Offline"
         selectedBot.brainConfig.apiKey.isNotBlank() -> "Híbrido"
@@ -344,7 +347,7 @@ fun ChatScreen(
                             Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(if (busy) Color(selectedTheme.accentArgb) else MbColors.Success)
+                                .background(if (isCurrentBotBusy) Color(selectedTheme.accentArgb) else MbColors.Success)
                         )
                     }
                 }
@@ -363,8 +366,8 @@ fun ChatScreen(
                 )
             }
 
-            // Interrupted Turn Recovery Banner
-            for (cp in interruptedCheckpoints) {
+            // Interrupted Turn Recovery Banner (scoped to the active bot's own chat)
+            for (cp in botCheckpoints) {
                 MbCard(
                     containerColor = MbColors.SurfaceElevated,
                     cornerRadius = 16.dp,
@@ -438,7 +441,7 @@ fun ChatScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Escribe, sube un PDF o toma una foto",
+                        "${selectedBot.name} · ${selectedBot.role}",
                         fontSize = 13.5.sp,
                         color = MbColors.TextSecondary,
                         textAlign = TextAlign.Center,
@@ -510,8 +513,8 @@ fun ChatScreen(
                 }
             } else {
                 val listState = rememberLazyListState()
-                LaunchedEffect(messages.size, busy) {
-                    val target = (messages.size + if (busy) 1 else 0) - 1
+                LaunchedEffect(selectedBot.id, messages.size, isCurrentBotBusy) {
+                    val target = (messages.size + if (isCurrentBotBusy) 1 else 0) - 1
                     if (target >= 0) {
                         listState.animateScrollToItem(target)
                     }
@@ -549,6 +552,7 @@ fun ChatScreen(
                         } else {
                             // Full-bleed editorial Grok-style bot response directly on #000000
                             val msgBotTheme = themes[msg.senderId] ?: selectedTheme
+                            val msgBotSeed = bots.firstOrNull { it.id == msg.senderId }?.avatarSeed ?: selectedBot.avatarSeed
                             Column(
                                 modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -558,7 +562,7 @@ fun ChatScreen(
                                         config = vm.c.avatarConfig,
                                         state = "idle",
                                         theme = msgBotTheme,
-                                        seed = selectedBot.avatarSeed,
+                                        seed = msgBotSeed,
                                         size = 20.dp,
                                         maxFps = 16,
                                         raySamples = 96,
@@ -630,7 +634,7 @@ fun ChatScreen(
                             }
                         }
                     }
-                    if (busy) {
+                    if (isCurrentBotBusy) {
                         item(key = "thinking-indicator") {
                             Column(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),

@@ -4,6 +4,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.mobilebot.agent.AgentExecutionStep
+import com.mobilebot.agent.ChatMessagePersistence
 import com.mobilebot.agent.MessageCardType
 import com.mobilebot.agent.ThreadMessage
 import com.mobilebot.ecosystem.IndexedBook
@@ -39,7 +41,7 @@ import java.nio.ByteOrder
  * local Book RAG vectors/chunks, routines, and MCP servers.
  */
 class MobileBotSqliteStores(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "mobilebot_core.db", null, 2),
+    SQLiteOpenHelper(context.applicationContext, "mobilebot_core.db", null, 3),
     AuditPersistence,
     FailureJournalPersistence,
     InstinctPersistence,
@@ -47,7 +49,8 @@ class MobileBotSqliteStores(context: Context) :
     SkillHistoryPersistence,
     MemoryPersistence,
     RoutinePersistence,
-    McpServerPersistence {
+    McpServerPersistence,
+    ChatMessagePersistence {
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -122,10 +125,12 @@ class MobileBotSqliteStores(context: Context) :
                 content TEXT NOT NULL,
                 card_type TEXT NOT NULL,
                 attachments_json TEXT NOT NULL,
+                execution_steps_json TEXT NOT NULL DEFAULT '[]',
                 timestamp_ms INTEGER NOT NULL
             )
             """.trimIndent()
         )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_chat_messages_thread ON chat_messages(thread_id, timestamp_ms)")
         db.execSQL(
             """
             CREATE TABLE kv_settings (
@@ -140,6 +145,12 @@ class MobileBotSqliteStores(context: Context) :
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             ensurePhase4Schema(db)
+        }
+        if (oldVersion < 3) {
+            runCatching {
+                db.execSQL("ALTER TABLE chat_messages ADD COLUMN execution_steps_json TEXT NOT NULL DEFAULT '[]'")
+            }
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_chat_messages_thread ON chat_messages(thread_id, timestamp_ms)")
         }
     }
 
@@ -561,14 +572,15 @@ class MobileBotSqliteStores(context: Context) :
 
     // ---- Chat & Companion Settings ----
 
-    fun loadChatMessages(threadId: String = "main"): List<ThreadMessage> {
+    override fun loadChatMessages(threadId: String): List<ThreadMessage> {
         val out = mutableListOf<ThreadMessage>()
         readableDatabase.rawQuery(
-            "SELECT id, thread_id, sender_id, sender_name, is_user, content, card_type, attachments_json, timestamp_ms FROM chat_messages WHERE thread_id = ? ORDER BY timestamp_ms ASC LIMIT 400",
+            "SELECT id, thread_id, sender_id, sender_name, is_user, content, card_type, attachments_json, execution_steps_json, timestamp_ms FROM chat_messages WHERE thread_id = ? ORDER BY timestamp_ms ASC LIMIT 400",
             arrayOf(threadId),
         ).use { c ->
             while (c.moveToNext()) {
                 runCatching {
+                    val stepsJson = c.getString(8).orEmpty().ifBlank { "[]" }
                     out += ThreadMessage(
                         id = c.getString(0),
                         threadId = c.getString(1),
@@ -578,7 +590,10 @@ class MobileBotSqliteStores(context: Context) :
                         content = c.getString(5),
                         cardType = MessageCardType.valueOf(c.getString(6)),
                         attachmentPaths = json.decodeFromString<List<String>>(c.getString(7)),
-                        timestampMs = c.getLong(8),
+                        executionSteps = runCatching {
+                            json.decodeFromString<List<AgentExecutionStep>>(stepsJson)
+                        }.getOrDefault(emptyList()),
+                        timestampMs = c.getLong(9),
                     )
                 }
             }
@@ -586,7 +601,7 @@ class MobileBotSqliteStores(context: Context) :
         return out
     }
 
-    fun saveChatMessage(msg: ThreadMessage) {
+    override fun saveChatMessage(msg: ThreadMessage) {
         val cv = ContentValues().apply {
             put("id", msg.id)
             put("thread_id", msg.threadId)
@@ -596,9 +611,14 @@ class MobileBotSqliteStores(context: Context) :
             put("content", msg.content)
             put("card_type", msg.cardType.name)
             put("attachments_json", json.encodeToString(msg.attachmentPaths))
+            put("execution_steps_json", json.encodeToString(msg.executionSteps))
             put("timestamp_ms", msg.timestampMs)
         }
         writableDatabase.insertWithOnConflict("chat_messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    override fun deleteChatThread(threadId: String) {
+        writableDatabase.delete("chat_messages", "thread_id = ?", arrayOf(threadId))
     }
 
     fun getSetting(key: String, defaultValue: String = ""): String {

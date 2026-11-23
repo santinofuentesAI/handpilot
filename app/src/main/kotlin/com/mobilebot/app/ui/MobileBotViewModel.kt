@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mobilebot.agent.ApiProviderKind
 import com.mobilebot.agent.BotProfile
+import com.mobilebot.agent.BotSessionManager
 import com.mobilebot.agent.BrainMode
 import com.mobilebot.agent.GroupCoordinator
 import com.mobilebot.agent.ImageGenerationEvent
@@ -69,23 +70,23 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     val bots: StateFlow<List<BotProfile>> = c.botsFlow
     val themes: StateFlow<Map<String, BotAvatarTheme>> = c.themesFlow
 
-    private val _selectedBotId = MutableStateFlow("grok_lite")
+    private val sessionManager = BotSessionManager(c.db)
+    private val pendingChatImageByBot = mutableMapOf<String, File>()
+    private val activeChatDocumentByBot = mutableMapOf<String, IndexedBook>()
+
+    private val initialSelectedBot: BotProfile = run {
+        val savedBotId = c.db.getSetting("selected_bot_id", "grok_lite")
+        bots.value.firstOrNull { it.id == savedBotId } ?: bots.value.first()
+    }
+
+    private val _selectedBotId = MutableStateFlow(initialSelectedBot.id)
     val selectedBotId: StateFlow<String> = _selectedBotId.asStateFlow()
 
-    private val _messages = MutableStateFlow(
-        c.db.loadChatMessages("main").ifEmpty {
-            listOf(
-                ThreadMessage(
-                    threadId = "main",
-                    senderId = "grok_lite",
-                    senderName = "GrokLite",
-                    isUser = false,
-                    content = "¡Hola! Estoy listo en modo local + híbrido con persistencia SQLite. Usa terminal 3-niveles, Browser Live View, o @Coder / @Diseñador.",
-                )
-            )
-        }
-    )
+    private val _messages = MutableStateFlow(sessionManager.messagesForBot(initialSelectedBot))
     val messages: StateFlow<List<ThreadMessage>> = _messages.asStateFlow()
+
+    private val _busyBotId = MutableStateFlow<String?>(null)
+    val busyBotId: StateFlow<String?> = _busyBotId.asStateFlow()
 
     private val _interruptedCheckpoints = MutableStateFlow<List<TurnCheckpoint>>(c.checkpointStore.listInterrupted())
     val interruptedCheckpoints: StateFlow<List<TurnCheckpoint>> = _interruptedCheckpoints.asStateFlow()
@@ -237,8 +238,23 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun currentBot(): BotProfile =
+        bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.first()
+
+    fun botConversationMessageCount(botId: String): Int {
+        val bot = bots.value.firstOrNull { it.id == botId } ?: return 0
+        return sessionManager.conversationMessageCount(bot)
+    }
+
     fun selectBot(botId: String) {
-        _selectedBotId.value = botId
+        val targetBot = bots.value.firstOrNull { it.id == botId } ?: return
+        _selectedBotId.value = targetBot.id
+        _messages.value = sessionManager.messagesForBot(targetBot)
+        _pendingChatImage.value = pendingChatImageByBot[targetBot.id]
+        _activeChatDocument.value = activeChatDocumentByBot[targetBot.id]
+        viewModelScope.launch(Dispatchers.IO) {
+            c.db.setSetting("selected_bot_id", targetBot.id)
+        }
     }
 
     fun refreshProfile() {
@@ -251,6 +267,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun attachChatGalleryImage(uri: Uri) {
+        val botId = _selectedBotId.value
         viewModelScope.launch(Dispatchers.IO) {
             val imported = BitmapCodec.importUriToWorkspaceImage(
                 context = getApplication(),
@@ -259,36 +276,53 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                 maxSidePx = 768,
             )
             if (imported != null) {
-                _pendingChatImage.value = imported.pngFile
+                pendingChatImageByBot[botId] = imported.pngFile
+                if (_selectedBotId.value == botId) {
+                    _pendingChatImage.value = imported.pngFile
+                }
                 refreshWorkspace()
             }
         }
     }
 
-    fun clearPendingChatImage() { _pendingChatImage.value = null }
-    fun setPendingChatImageFile(file: File) { _pendingChatImage.value = file }
+    fun clearPendingChatImage() {
+        val botId = _selectedBotId.value
+        pendingChatImageByBot.remove(botId)
+        _pendingChatImage.value = null
+    }
+
+    fun setPendingChatImageFile(file: File) {
+        val botId = _selectedBotId.value
+        pendingChatImageByBot[botId] = file
+        _pendingChatImage.value = file
+    }
 
     fun analyzePendingImage(mode: String = "describe") {
-        val imgFile = _pendingChatImage.value ?: return
-        val activeBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.first()
-        _pendingChatImage.value = null
+        val activeBot = currentBot()
+        val imgFile = pendingChatImageByBot.remove(activeBot.id) ?: _pendingChatImage.value ?: return
+        val threadId = BotSessionManager.threadIdForBot(activeBot.id)
+        if (_selectedBotId.value == activeBot.id) {
+            _pendingChatImage.value = null
+        }
         val userText = if (mode == "ocr") {
             "Extrae el texto (OCR) de esta imagen"
         } else {
             "¿Qué hay en esta imagen? Analízala localmente"
         }
         appendPersistedMessage(
+            activeBot,
             ThreadMessage(
-                threadId = "main",
+                threadId = threadId,
                 senderId = "user",
                 senderName = "Tú",
                 isUser = true,
                 content = userText,
                 attachmentPaths = listOf(imgFile.absolutePath),
-            )
+            ),
         )
         viewModelScope.launch(Dispatchers.Default) {
             _isBusy.value = true
+            _busyBotId.value = activeBot.id
             try {
                 val replyText = if (mode == "ocr") {
                     val extracted = c.visionOcr.extractText(imgFile).getOrNull().orEmpty().trim()
@@ -301,27 +335,30 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                     c.visionOcr.inspectImage(imgFile)
                 }
                 appendPersistedMessage(
+                    activeBot,
                     ThreadMessage(
-                        threadId = "main",
+                        threadId = threadId,
                         senderId = activeBot.id,
                         senderName = activeBot.name,
                         isUser = false,
                         content = replyText,
-                    )
+                    ),
                 )
                 if (_ttsAutoRead.value) voiceController.speakReply(replyText)
             } catch (err: Throwable) {
                 appendPersistedMessage(
+                    activeBot,
                     ThreadMessage(
-                        threadId = "main",
+                        threadId = threadId,
                         senderId = activeBot.id,
                         senderName = activeBot.name,
                         isUser = false,
                         content = "No pude analizar la imagen: ${err.message}",
-                    )
+                    ),
                 )
             } finally {
                 _isBusy.value = false
+                _busyBotId.value = null
             }
         }
     }
@@ -352,14 +389,18 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
 
     fun sendMessage(text: String) {
         val clean = text.trim()
-        val attached = _pendingChatImage.value
+        val sessionBot = currentBot()
+        val attached = pendingChatImageByBot.remove(sessionBot.id) ?: _pendingChatImage.value
         if ((clean.isEmpty() && attached == null) || _isBusy.value) return
         val promptToSend = clean.ifEmpty { "Describe esta imagen y extrae cualquier texto visible (OCR)." }
         val attachments = if (attached != null) listOf(attached.absolutePath) else emptyList()
-        _pendingChatImage.value = null
+        if (_selectedBotId.value == sessionBot.id) {
+            _pendingChatImage.value = null
+        }
+        val threadId = BotSessionManager.threadIdForBot(sessionBot.id)
 
         val userMsg = ThreadMessage(
-            threadId = "main",
+            threadId = threadId,
             senderId = "user",
             senderName = "Tú",
             isUser = true,
@@ -367,14 +408,24 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
             cardType = if (attachments.isNotEmpty()) MessageCardType.IMAGE else MessageCardType.NONE,
             attachmentPaths = attachments,
         )
-        appendPersistedMessage(userMsg)
-        executePromptForTargets(promptToSend, attachments)
+        appendPersistedMessage(sessionBot, userMsg)
+        executePromptForTargets(
+            promptToSend = promptToSend,
+            attachments = attachments,
+            sessionBot = sessionBot,
+        )
     }
 
     fun resumeCheckpoint(cp: TurnCheckpoint) {
         c.checkpointStore.clear(cp.threadId)
         _interruptedCheckpoints.value = c.checkpointStore.listInterrupted()
-        executePromptForTargets(cp.pendingUserPrompt, emptyList(), preferredBotId = cp.botId)
+        val targetBot = bots.value.firstOrNull { it.id == cp.botId } ?: currentBot()
+        selectBot(targetBot.id)
+        executePromptForTargets(
+            promptToSend = cp.pendingUserPrompt,
+            attachments = emptyList(),
+            sessionBot = targetBot,
+        )
     }
 
     fun dismissCheckpoint(threadId: String) {
@@ -385,20 +436,23 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     private fun executePromptForTargets(
         promptToSend: String,
         attachments: List<String>,
-        preferredBotId: String = _selectedBotId.value,
+        sessionBot: BotProfile = currentBot(),
     ) {
+        val threadId = BotSessionManager.threadIdForBot(sessionBot.id)
         viewModelScope.launch {
             _isBusy.value = true
+            _busyBotId.value = sessionBot.id
             AgentForegroundService.start(getApplication(), "Procesando turno...")
             try {
                 val botMap = bots.value.associateBy { it.id }
-                val targets = GroupCoordinator(botMap).resolveTargetBots(promptToSend, preferredBotId)
+                val targets = GroupCoordinator(botMap).resolveTargetBots(promptToSend, sessionBot.id)
                 for (bot in targets) {
+                    val sessionHistory = sessionManager.messagesForBot(sessionBot)
                     val res = c.agentOrchestrator.runTurn(
-                        threadId = "main",
+                        threadId = threadId,
                         bot = bot,
                         userPrompt = promptToSend,
-                        history = _messages.value,
+                        history = sessionHistory,
                         attachmentPaths = attachments,
                     )
                     res.fold(
@@ -412,19 +466,24 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                             } else {
                                 reply.cardType
                             }
-                            val updatedReply = reply.copy(attachmentPaths = fixedPaths, cardType = cardType)
-                            appendPersistedMessage(updatedReply)
+                            val updatedReply = reply.copy(
+                                threadId = threadId,
+                                attachmentPaths = fixedPaths,
+                                cardType = cardType,
+                            )
+                            appendPersistedMessage(sessionBot, updatedReply)
                             if (_ttsAutoRead.value) voiceController.speakReply(updatedReply.content)
                         },
                         onFailure = { err ->
                             appendPersistedMessage(
+                                sessionBot,
                                 ThreadMessage(
-                                    threadId = "main",
+                                    threadId = threadId,
                                     senderId = bot.id,
                                     senderName = bot.name,
                                     isUser = false,
                                     content = "Error: ${err.message}",
-                                )
+                                ),
                             )
                         },
                     )
@@ -433,29 +492,34 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                 refreshWorkspace()
             } finally {
                 _isBusy.value = false
+                _busyBotId.value = null
                 AgentForegroundService.stop(getApplication())
             }
         }
     }
 
-    private fun appendPersistedMessage(msg: ThreadMessage) {
-        _messages.update { it + msg }
-        viewModelScope.launch(Dispatchers.IO) { c.db.saveChatMessage(msg) }
+    private fun appendPersistedMessage(sessionBot: BotProfile, msg: ThreadMessage) {
+        val (normalized, updatedThread) = sessionManager.appendMessage(sessionBot, msg, persistNow = false)
+        if (_selectedBotId.value == sessionBot.id) {
+            _messages.value = updatedThread
+        }
+        viewModelScope.launch(Dispatchers.IO) { c.db.saveChatMessage(normalized) }
     }
 
     fun clearChatThread() {
-        val activeBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.firstOrNull()
+        val activeBot = currentBot()
+        val threadId = BotSessionManager.threadIdForBot(activeBot.id)
+        activeChatDocumentByBot.remove(activeBot.id)
+        pendingChatImageByBot.remove(activeBot.id)
         _activeChatDocument.value = null
         _pendingChatImage.value = null
-        _messages.value = listOf(
-            ThreadMessage(
-                threadId = "main",
-                senderId = activeBot?.id ?: "grok-lite",
-                senderName = activeBot?.name ?: "GrokLite",
-                isUser = false,
-                content = "Conversación nueva lista. Pregúntame algo o sube un documento PDF/TXT para analizarlo offline.",
-            )
-        )
+        val fresh = sessionManager.clearSession(activeBot, persistNow = false)
+        _messages.value = fresh
+        c.checkpointStore.clear(threadId)
+        _interruptedCheckpoints.value = c.checkpointStore.listInterrupted()
+        viewModelScope.launch(Dispatchers.IO) {
+            c.db.deleteChatThread(threadId)
+        }
     }
 
     fun saveReplyAsNote(content: String, indexInRag: Boolean = false): String {
@@ -550,8 +614,8 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         val nextBots = bots.value + copyBot
         val nextThemes = themes.value + (newId to srcTheme)
         c.updateAndPersistBotState(nextBots, nextThemes)
-        _selectedBotId.value = newId
-        _botConfigFeedback.value = "Agente duplicado como @$newName."
+        selectBot(newId)
+        _botConfigFeedback.value = "Agente duplicado como @$newName (con su propio chat)."
     }
 
     fun deleteBot(botId: String) {
@@ -562,10 +626,19 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         val nextBots = bots.value.filterNot { it.id == botId }
         val nextThemes = themes.value - botId
         c.updateAndPersistBotState(nextBots, nextThemes)
-        if (_selectedBotId.value == botId) {
-            _selectedBotId.value = nextBots.first().id
+        val deletedThreadId = BotSessionManager.threadIdForBot(botId)
+        sessionManager.deleteSession(botId, persistNow = false)
+        pendingChatImageByBot.remove(botId)
+        activeChatDocumentByBot.remove(botId)
+        c.checkpointStore.clear(deletedThreadId)
+        _interruptedCheckpoints.value = c.checkpointStore.listInterrupted()
+        viewModelScope.launch(Dispatchers.IO) {
+            c.db.deleteChatThread(deletedThreadId)
         }
-        _botConfigFeedback.value = "Agente eliminado."
+        if (_selectedBotId.value == botId) {
+            selectBot(nextBots.first().id)
+        }
+        _botConfigFeedback.value = "Agente y su chat eliminados."
     }
 
     fun createCustomBot(
@@ -595,17 +668,8 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         val nextBots = bots.value + newBot
         val nextThemes = themes.value + (uniqueId to BotAvatarTheme(shapeName = shapeName, glow = glowConfig, accentArgb = accentArgb))
         c.updateAndPersistBotState(nextBots, nextThemes)
-        _selectedBotId.value = uniqueId
-        _botConfigFeedback.value = "Nuevo agente creado: @$cleanName."
-        appendPersistedMessage(
-            ThreadMessage(
-                threadId = "main",
-                senderId = uniqueId,
-                senderName = cleanName,
-                isUser = false,
-                content = "¡Hola! Soy @$cleanName ($cleanRole). Ya estoy listo para ayudarte con tu propio estilo.",
-            )
-        )
+        selectBot(uniqueId)
+        _botConfigFeedback.value = "Nuevo agente creado: @$cleanName (con chat independiente)."
     }
 
     fun updateBotApiConfig(
@@ -1147,13 +1211,16 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearActiveChatDocument() {
+        activeChatDocumentByBot.remove(_selectedBotId.value)
         _activeChatDocument.value = null
     }
 
     fun importDocumentIntoChat(uri: Uri) {
+        val activeBot = currentBot()
+        val threadId = BotSessionManager.threadIdForBot(activeBot.id)
         viewModelScope.launch(Dispatchers.IO) {
-            val activeBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.first()
             _isBusy.value = true
+            _busyBotId.value = activeBot.id
             _bookIngestStatus.value = "Analizando documento para el chat..."
             try {
                 val copied = AndroidPdfExtractor.copyPickedDocumentToLibrary(getApplication(), uri, c.booksLibraryDir)
@@ -1164,21 +1231,26 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                 ) { cur, total ->
                     _bookIngestStatus.value = "Indexando ${copied.name}: $cur/$total..."
                 }
-                _activeChatDocument.value = indexed
+                activeChatDocumentByBot[activeBot.id] = indexed
+                if (_selectedBotId.value == activeBot.id) {
+                    _activeChatDocument.value = indexed
+                }
                 _selectedBookIds.value = setOf(indexed.id)
                 _bookIngestStatus.value = "Documento listo en chat: '${indexed.title}' (${indexed.totalPages} págs · ${indexed.chunkCount} fragmentos)"
                 appendPersistedMessage(
+                    activeBot,
                     ThreadMessage(
-                        threadId = "main",
+                        threadId = threadId,
                         senderId = "user",
                         senderName = "Tú",
                         isUser = true,
                         content = "Adjunté el documento: ${indexed.title} (${indexed.format})",
-                    )
+                    ),
                 )
                 appendPersistedMessage(
+                    activeBot,
                     ThreadMessage(
-                        threadId = "main",
+                        threadId = threadId,
                         senderId = activeBot.id,
                         senderName = activeBot.name,
                         isUser = false,
@@ -1186,28 +1258,31 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                             "• Título: ${indexed.title}\n" +
                             "• Formato: ${indexed.format} · ${indexed.totalPages} págs/secciones · ${indexed.chunkCount} fragmentos vectorizados\n\n" +
                             "Usa los botones rápidos de abajo (Resumir, Puntos clave, Tarjetas, Quiz) o hazme cualquier pregunta con citas exactas de página.",
-                    )
+                    ),
                 )
             } catch (err: Throwable) {
                 _bookIngestStatus.value = "Error abriendo documento: ${err.message}"
                 appendPersistedMessage(
+                    activeBot,
                     ThreadMessage(
-                        threadId = "main",
+                        threadId = threadId,
                         senderId = activeBot.id,
                         senderName = activeBot.name,
                         isUser = false,
                         content = "No pude leer ese documento: ${err.message}. Formatos soportados: PDF, EPUB, TXT y Markdown.",
-                    )
+                    ),
                 )
             } finally {
                 _isBusy.value = false
+                _busyBotId.value = null
             }
         }
     }
 
     fun runChatDocumentAction(action: String) {
-        val doc = _activeChatDocument.value ?: resolveTargetStudyBook() ?: return
-        val activeBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.first()
+        val activeBot = currentBot()
+        val doc = activeChatDocumentByBot[activeBot.id] ?: _activeChatDocument.value ?: resolveTargetStudyBook() ?: return
+        val threadId = BotSessionManager.threadIdForBot(activeBot.id)
         val userLabel = when (action) {
             "summary" -> "Resume el documento '${doc.title}' con citas de página"
             "keypoints" -> "Extrae los puntos clave de '${doc.title}' con citas"
@@ -1216,16 +1291,18 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
             else -> "Analiza '${doc.title}'"
         }
         appendPersistedMessage(
+            activeBot,
             ThreadMessage(
-                threadId = "main",
+                threadId = threadId,
                 senderId = "user",
                 senderName = "Tú",
                 isUser = true,
                 content = userLabel,
-            )
+            ),
         )
         viewModelScope.launch(Dispatchers.Default) {
             _isBusy.value = true
+            _busyBotId.value = activeBot.id
             try {
                 val replyText = when (action) {
                     "summary" -> {
@@ -1296,27 +1373,30 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                     else -> "Acción no reconocida."
                 }
                 appendPersistedMessage(
+                    activeBot,
                     ThreadMessage(
-                        threadId = "main",
+                        threadId = threadId,
                         senderId = activeBot.id,
                         senderName = activeBot.name,
                         isUser = false,
                         content = replyText,
-                    )
+                    ),
                 )
                 if (_ttsAutoRead.value) voiceController.speakReply(replyText)
             } catch (err: Throwable) {
                 appendPersistedMessage(
+                    activeBot,
                     ThreadMessage(
-                        threadId = "main",
+                        threadId = threadId,
                         senderId = activeBot.id,
                         senderName = activeBot.name,
                         isUser = false,
                         content = "Error procesando documento: ${err.message}",
-                    )
+                    ),
                 )
             } finally {
                 _isBusy.value = false
+                _busyBotId.value = null
             }
         }
     }

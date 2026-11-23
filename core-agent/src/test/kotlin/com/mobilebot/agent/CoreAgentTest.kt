@@ -424,4 +424,66 @@ class CoreAgentTest {
         assertEquals("code_calc", ToolCallParser.extract(askWithCalc("raíz cuadrada de 144"))?.name)
         assertEquals("code_calc", ToolCallParser.extract(askWithCalc("promedio de 10, 20, 30"))?.name)
     }
+
+    @Test
+    fun `BotSessionManager keeps every bot chat session strictly isolated across messages, resets, reloads and deletes`() {
+        val persistence = InMemoryChatMessagePersistence()
+        val manager = BotSessionManager(persistence)
+
+        val grok = BotProfile("grok_lite", "GrokLite", "Asistente general", "sys")
+        val coder = BotProfile("coder", "Coder", "Ingeniero de software", "sys")
+        val custom = BotProfile("tutor_fisica", "Tutor Física", "Profesor", "sys")
+
+        // Each bot starts with its own welcome message and unique threadId
+        val grokInit = manager.messagesForBot(grok)
+        val coderInit = manager.messagesForBot(coder)
+        assertEquals("bot_grok_lite", grokInit.first().threadId)
+        assertEquals("bot_coder", coderInit.first().threadId)
+        assertTrue(grokInit.first().content.contains("GrokLite"))
+        assertTrue(coderInit.first().content.contains("Coder"))
+
+        // Appending messages to GrokLite never leaks into Coder or Tutor
+        manager.appendMessage(
+            grok,
+            ThreadMessage(threadId = "wrong_id_gets_normalized", senderId = "user", senderName = "Tú", isUser = true, content = "Hola GrokLite"),
+        )
+        manager.appendMessage(
+            grok,
+            ThreadMessage(threadId = "ignored", senderId = grok.id, senderName = grok.name, isUser = false, content = "Respuesta solo de GrokLite"),
+        )
+        manager.appendMessage(
+            coder,
+            ThreadMessage(threadId = "ignored", senderId = "user", senderName = "Tú", isUser = true, content = "Revisa este Kotlin"),
+        )
+
+        val grokMsgs = manager.messagesForBot(grok)
+        val coderMsgs = manager.messagesForBot(coder)
+        val customMsgs = manager.messagesForBot(custom)
+
+        assertTrue(grokMsgs.all { it.threadId == "bot_grok_lite" })
+        assertTrue(coderMsgs.all { it.threadId == "bot_coder" })
+        assertTrue(grokMsgs.any { it.content == "Hola GrokLite" })
+        assertTrue(grokMsgs.none { it.content.contains("Kotlin") })
+        assertTrue(coderMsgs.any { it.content == "Revisa este Kotlin" })
+        assertTrue(coderMsgs.none { it.content.contains("GrokLite") })
+        assertEquals(1, customMsgs.size)
+
+        // Reloading from persistence preserves separate threads per bot
+        val reloaded = BotSessionManager(persistence)
+        assertEquals(2, reloaded.messagesForBot(grok).size)
+        assertEquals(1, reloaded.messagesForBot(coder).size)
+        assertEquals("Hola GrokLite", reloaded.messagesForBot(grok).first().content)
+        assertEquals("Revisa este Kotlin", reloaded.messagesForBot(coder).first().content)
+
+        // Clearing GrokLite's session only wipes GrokLite, keeping Coder intact
+        val grokAfterClear = reloaded.clearSession(grok)
+        assertEquals(1, grokAfterClear.size)
+        assertEquals(0, persistence.loadChatMessages("bot_grok_lite").size)
+        assertEquals(1, reloaded.messagesForBot(coder).size)
+        assertEquals(1, persistence.loadChatMessages("bot_coder").size)
+
+        // Deleting Coder removes its persisted thread completely
+        reloaded.deleteSession(coder.id)
+        assertEquals(0, persistence.loadChatMessages("bot_coder").size)
+    }
 }
