@@ -25,7 +25,7 @@ class IdleReflectionWorker(
         if (count > 0) {
             app.container.workspace.writeText(
                 ".memory/CUSTOM_RULES.md",
-                app.container.instinctStore.exportCustomRulesMarkdown("grok_lite"),
+                app.container.instinctStore.exportCustomRulesMarkdown("mobile_bot"),
             )
         }
         return Result.success()

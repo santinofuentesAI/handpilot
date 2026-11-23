@@ -5,7 +5,7 @@
 # MobileBot
 
 **Agente de IA autónomo 100% local-first para teléfonos Android de 4 a 8 GB de RAM.**  
-Chat estilo Grok-Bot · Estudio de PDFs/EPUBs offline con citas por página · Difusión real de imágenes on-device (`stable-diffusion.cpp`) · Avatares procedurales interactivos.
+Chat OLED minimalista · Estudio de PDFs/EPUBs offline con citas por página · Difusión real de imágenes on-device (`stable-diffusion.cpp`) · Avatares procedurales interactivos.
 
 [![Platform](https://img.shields.io/badge/Android-API%2028--35-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org)
@@ -36,7 +36,7 @@ La mayoría de asistentes de IA dependen de suscripciones mensuales en la nube, 
 ## Características Principales
 
 ### 1. Chat Inteligente + Documentos en 1 Toque
-- **Diseño limpio estilo Grok-Bot:** menú lateral (`☰`) con todos tus bots personalizados, avatar animado centrado al iniciar y compositor flotante minimalista.
+- **Diseño limpio OLED minimalista:** menú lateral (`☰`) con todos tus bots personalizados (cada uno con su propio chat independiente), avatar animado centrado al iniciar y compositor flotante minimalista.
 - **Sube PDFs, EPUBs, TXT o Markdown directo en el chat:** al adjuntar un documento desde el botón 📄, se indexa 100% offline y habilita una barra de acciones rápidas:
   - **`Resumir`** · **`Puntos clave`** · **`Tarjetas`** · **`Quiz`** · **`Exportar guía PDF`**
 - **Acciones en cada respuesta:** copiar al portapapeles, guardar como nota local (`notas/*.md`), compartir a WhatsApp/Telegram/correo y lectura por voz (TTS).

@@ -96,7 +96,7 @@ class CoreAgentTest {
     }
 
     @Test
-    fun `HttpApiLlmBackend parses OpenAI-compatible xAI response and tool calls`() = runTest {
+    fun `HttpApiLlmBackend parses OpenAI-compatible response and tool calls`() = runTest {
         val server = MockWebServer()
         server.enqueue(
             MockResponse().setBody(
@@ -117,7 +117,7 @@ class CoreAgentTest {
             val apiBackend = HttpApiLlmBackend()
             val cfg = BotBrainConfig(
                 mode = BrainMode.API_ONLY,
-                apiProvider = ApiProviderKind.XAI_GROK,
+                apiProvider = ApiProviderKind.OPENAI_COMPATIBLE,
                 apiBaseUrl = server.url("/v1").toString(),
                 apiKey = "xai-test-key",
             )
@@ -380,7 +380,7 @@ class CoreAgentTest {
     fun `StarterLocalAssistant routes offline image and book RAG tool calls cleanly`() {
         val promptImg = """
             <|im_start|>system
-            Eres GrokLite.
+            Eres MobileBot.
             - generate_image: Genera una imagen offline
             - rag_book_search: Busca en libros PDF
             <|im_end|>
@@ -400,7 +400,7 @@ class CoreAgentTest {
     @Test
     fun `StarterLocalAssistant handles everyday offline use cases deterministically without hallucinating`() {
         fun ask(q: String): String = StarterLocalAssistant.generateReply(
-            "<|im_start|>system\nEres GrokLite.\n<|im_end|>\n<|im_start|>user\n$q\n<|im_end|>"
+            "<|im_start|>system\nEres MobileBot.\n<|im_end|>\n<|im_start|>user\n$q\n<|im_end|>"
         )
 
         assertTrue(ask("20% de 450").contains("90"))
@@ -417,7 +417,7 @@ class CoreAgentTest {
 
         // When code_calc is available, math/percentages/conversions emit real JS tool calls
         fun askWithCalc(q: String): String = StarterLocalAssistant.generateReply(
-            "<|im_start|>system\nEres GrokLite.\n- code_calc: Ejecuta JS puro\n<|im_end|>\n<|im_start|>user\n$q\n<|im_end|>"
+            "<|im_start|>system\nEres MobileBot.\n- code_calc: Ejecuta JS puro\n<|im_end|>\n<|im_start|>user\n$q\n<|im_end|>"
         )
         assertEquals("code_calc", ToolCallParser.extract(askWithCalc("20% de 450"))?.name)
         assertEquals("code_calc", ToolCallParser.extract(askWithCalc("5 km a millas"))?.name)
@@ -430,55 +430,55 @@ class CoreAgentTest {
         val persistence = InMemoryChatMessagePersistence()
         val manager = BotSessionManager(persistence)
 
-        val grok = BotProfile("grok_lite", "GrokLite", "Asistente general", "sys")
+        val mainBot = BotProfile("mobile_bot", "MobileBot", "Asistente general", "sys")
         val coder = BotProfile("coder", "Coder", "Ingeniero de software", "sys")
         val custom = BotProfile("tutor_fisica", "Tutor Física", "Profesor", "sys")
 
         // Each bot starts with its own welcome message and unique threadId
-        val grokInit = manager.messagesForBot(grok)
+        val mainInit = manager.messagesForBot(mainBot)
         val coderInit = manager.messagesForBot(coder)
-        assertEquals("bot_grok_lite", grokInit.first().threadId)
+        assertEquals("bot_mobile_bot", mainInit.first().threadId)
         assertEquals("bot_coder", coderInit.first().threadId)
-        assertTrue(grokInit.first().content.contains("GrokLite"))
+        assertTrue(mainInit.first().content.contains("MobileBot"))
         assertTrue(coderInit.first().content.contains("Coder"))
 
-        // Appending messages to GrokLite never leaks into Coder or Tutor
+        // Appending messages to MobileBot never leaks into Coder or Tutor
         manager.appendMessage(
-            grok,
-            ThreadMessage(threadId = "wrong_id_gets_normalized", senderId = "user", senderName = "Tú", isUser = true, content = "Hola GrokLite"),
+            mainBot,
+            ThreadMessage(threadId = "wrong_id_gets_normalized", senderId = "user", senderName = "Tú", isUser = true, content = "Hola MobileBot"),
         )
         manager.appendMessage(
-            grok,
-            ThreadMessage(threadId = "ignored", senderId = grok.id, senderName = grok.name, isUser = false, content = "Respuesta solo de GrokLite"),
+            mainBot,
+            ThreadMessage(threadId = "ignored", senderId = mainBot.id, senderName = mainBot.name, isUser = false, content = "Respuesta solo de MobileBot"),
         )
         manager.appendMessage(
             coder,
             ThreadMessage(threadId = "ignored", senderId = "user", senderName = "Tú", isUser = true, content = "Revisa este Kotlin"),
         )
 
-        val grokMsgs = manager.messagesForBot(grok)
+        val mainMsgs = manager.messagesForBot(mainBot)
         val coderMsgs = manager.messagesForBot(coder)
         val customMsgs = manager.messagesForBot(custom)
 
-        assertTrue(grokMsgs.all { it.threadId == "bot_grok_lite" })
+        assertTrue(mainMsgs.all { it.threadId == "bot_mobile_bot" })
         assertTrue(coderMsgs.all { it.threadId == "bot_coder" })
-        assertTrue(grokMsgs.any { it.content == "Hola GrokLite" })
-        assertTrue(grokMsgs.none { it.content.contains("Kotlin") })
+        assertTrue(mainMsgs.any { it.content == "Hola MobileBot" })
+        assertTrue(mainMsgs.none { it.content.contains("Kotlin") })
         assertTrue(coderMsgs.any { it.content == "Revisa este Kotlin" })
-        assertTrue(coderMsgs.none { it.content.contains("GrokLite") })
+        assertTrue(coderMsgs.none { it.content.contains("MobileBot") })
         assertEquals(1, customMsgs.size)
 
         // Reloading from persistence preserves separate threads per bot
         val reloaded = BotSessionManager(persistence)
-        assertEquals(2, reloaded.messagesForBot(grok).size)
+        assertEquals(2, reloaded.messagesForBot(mainBot).size)
         assertEquals(1, reloaded.messagesForBot(coder).size)
-        assertEquals("Hola GrokLite", reloaded.messagesForBot(grok).first().content)
+        assertEquals("Hola MobileBot", reloaded.messagesForBot(mainBot).first().content)
         assertEquals("Revisa este Kotlin", reloaded.messagesForBot(coder).first().content)
 
-        // Clearing GrokLite's session only wipes GrokLite, keeping Coder intact
-        val grokAfterClear = reloaded.clearSession(grok)
-        assertEquals(1, grokAfterClear.size)
-        assertEquals(0, persistence.loadChatMessages("bot_grok_lite").size)
+        // Clearing MobileBot's session only wipes MobileBot, keeping Coder intact
+        val mainAfterClear = reloaded.clearSession(mainBot)
+        assertEquals(1, mainAfterClear.size)
+        assertEquals(0, persistence.loadChatMessages("bot_mobile_bot").size)
         assertEquals(1, reloaded.messagesForBot(coder).size)
         assertEquals(1, persistence.loadChatMessages("bot_coder").size)
 

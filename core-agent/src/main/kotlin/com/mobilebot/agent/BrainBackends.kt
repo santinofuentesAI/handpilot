@@ -38,7 +38,6 @@ enum class BrainMode {
 
 @Serializable
 enum class ApiProviderKind {
-    XAI_GROK,
     OPENAI_COMPATIBLE,
     ANTHROPIC,
     GOOGLE_GEMINI,
@@ -49,9 +48,9 @@ enum class ApiProviderKind {
 data class BotBrainConfig(
     val mode: BrainMode = BrainMode.HYBRID_SMART,
     val localModelId: String = "qwen3-0.6b-q4km",
-    val apiProvider: ApiProviderKind = ApiProviderKind.XAI_GROK,
-    val apiBaseUrl: String = "https://api.x.ai/v1",
-    val apiModel: String = "grok-3-mini",
+    val apiProvider: ApiProviderKind = ApiProviderKind.OPENAI_COMPATIBLE,
+    val apiBaseUrl: String = "https://api.openai.com/v1",
+    val apiModel: String = "gpt-4o-mini",
     val apiKey: String = "",
     val temperature: Double = 0.35,
     val maxTokens: Int = 1024,
@@ -239,7 +238,7 @@ class LocalSlotLlmBackend(
 }
 
 /**
- * Unified HTTP API client supporting xAI Grok, OpenAI-compatible (OpenRouter/Ollama LAN),
+ * Unified HTTP API client supporting OpenAI-compatible (OpenRouter/Ollama LAN),
  * Anthropic Messages, and Google Gemini endpoints.
  */
 class HttpApiLlmBackend(
@@ -261,7 +260,6 @@ class HttpApiLlmBackend(
         val started = System.nanoTime()
         val reply = runCatching {
             when (config.apiProvider) {
-                ApiProviderKind.XAI_GROK,
                 ApiProviderKind.OPENAI_COMPATIBLE,
                 ApiProviderKind.OLLAMA_LAN -> callOpenAiCompatible(request, config)
                 ApiProviderKind.ANTHROPIC -> callAnthropic(request, config)

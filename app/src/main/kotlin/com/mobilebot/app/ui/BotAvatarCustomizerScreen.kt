@@ -73,7 +73,7 @@ fun BotAvatarCustomizerScreen(
 
     val selectedBot = bots.firstOrNull { it.id == selectedId } ?: bots.first()
     val theme = themes[selectedBot.id] ?: BotAvatarTheme()
-    val activeGlow = theme.glow ?: GlowPresets.GROK_BLUE
+    val activeGlow = theme.glow ?: GlowPresets.BOT_BLUE
 
     var previewState by remember { mutableStateOf("idle") }
     var selectedGroupIdx by remember { mutableIntStateOf(0) }
@@ -90,7 +90,7 @@ fun BotAvatarCustomizerScreen(
     val expressions = remember(vm.c.avatarConfig) { vm.c.avatarConfig.expressionNames.toList().sorted() }
 
     val glowPresetsList = listOf(
-        "Grok Azul" to (GlowPresets.GROK_BLUE to 0xFF4F7CFF.toInt()),
+        "Bot Azul" to (GlowPresets.BOT_BLUE to 0xFF4F7CFF.toInt()),
         "Esmeralda" to (GlowPresets.CODER_EMERALD to 0xFF00B894.toInt()),
         "Amatista" to (GlowPresets.DESIGN_AMETHYST to 0xFF9B59B6.toInt()),
         "Ámbar" to (GlowPresets.SUNSET_AMBER to 0xFFF39C12.toInt()),

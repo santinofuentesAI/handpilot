@@ -62,7 +62,7 @@ fun CreateBotDialog(
         Triple("Idiomas", "Profesor de Idiomas", "Practica conversación conmigo, corrige gramática y explica con ejemplos."),
     )
     val paletteOptions = listOf(
-        0xFF4F7CFF.toInt() to GlowPresets.GROK_BLUE,
+        0xFF4F7CFF.toInt() to GlowPresets.BOT_BLUE,
         0xFF00D09C.toInt() to GlowPresets.CODER_EMERALD,
         0xFFB565FF.toInt() to GlowPresets.DESIGN_AMETHYST,
         0xFFFF9F43.toInt() to GlowPresets.SUNSET_AMBER,

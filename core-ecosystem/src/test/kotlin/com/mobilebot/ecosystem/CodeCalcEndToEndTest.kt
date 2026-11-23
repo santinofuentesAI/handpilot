@@ -97,10 +97,10 @@ class CodeCalcEndToEndTest {
     fun `executes real JS code via code_calc and records PLAN - CODE - RESULT steps for everyday tasks`() = runTest {
         val (orch, cleanup) = buildRealOrchestrator()
         val bot = BotProfile(
-            id = "grok_lite",
-            name = "GrokLite",
+            id = "mobile_bot",
+            name = "MobileBot",
             role = "Asistente",
-            systemPrompt = "Eres GrokLite.",
+            systemPrompt = "Eres MobileBot.",
             brainConfig = BotBrainConfig(mode = BrainMode.LOCAL_ONLY),
         )
         try {

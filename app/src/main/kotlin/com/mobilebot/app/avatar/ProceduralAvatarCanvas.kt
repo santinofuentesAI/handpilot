@@ -45,7 +45,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Zero-dependency Compose procedural vector renderer for GrokBot-style personal avatars.
+ * Zero-dependency Compose procedural vector renderer for MobileBot personal avatars.
  * Supports all 53 states, 25 shapes, spherical pseudo-3D eyes, 49-stop glow, touch gaze/poke,
  * audio-reactive voice wave modulation, and adaptive FPS/ray scaling for 4 GB phones.
  */

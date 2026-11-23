@@ -195,10 +195,10 @@ class AppContainer(val app: Application) {
 
     private val defaultBots: List<BotProfile> = listOf(
         BotProfile(
-            id = "grok_lite",
-            name = "GrokLite",
+            id = "mobile_bot",
+            name = "MobileBot",
             role = "Asistente general & DeepSearch",
-            systemPrompt = "Eres GrokLite, asistente autónomo local-first conciso en español.",
+            systemPrompt = "Eres MobileBot, asistente autónomo local-first conciso en español.",
             brainConfig = BotBrainConfig(mode = BrainMode.HYBRID_SMART, localModelId = ModelCatalog.starterTextModel().id),
             avatarShape = "sphere",
             avatarSeed = 1,
@@ -227,9 +227,9 @@ class AppContainer(val app: Application) {
     )
 
     private val defaultThemes: Map<String, BotAvatarTheme> = mapOf(
-        "grok_lite" to BotAvatarTheme(
+        "mobile_bot" to BotAvatarTheme(
             shapeName = "sphere",
-            glow = GlowPresets.GROK_BLUE,
+            glow = GlowPresets.BOT_BLUE,
             accentArgb = 0xFF4F7CFF.toInt(),
         ),
         "coder" to BotAvatarTheme(
@@ -291,7 +291,7 @@ class AppContainer(val app: Application) {
 
             override suspend fun execute(args: JsonObject): ToolExecutionResult {
                 val q = args["query"]?.jsonPrimitive?.content.orEmpty()
-                val report = deepSearch.searchSequential(q, "grok_lite")
+                val report = deepSearch.searchSequential(q, "mobile_bot")
                 return ToolExecutionResult(spec.name, true, report.synthesizedMarkdown, taint = TaintOrigin.UNTRUSTED_WEB)
             }
         },

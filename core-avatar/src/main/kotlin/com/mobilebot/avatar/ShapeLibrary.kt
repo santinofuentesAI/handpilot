@@ -42,7 +42,7 @@ data class AvatarShapeSpec(
 )
 
 /**
- * Holds all 25 GrokBot body silhouettes from `shape-data.json` plus procedural geometry builders
+ * Holds all 25 MobileBot body silhouettes from `shape-data.json` plus procedural geometry builders
  * (`Catmull-Rom`, rounded polygons, superellipses, circle unions) so bots can customize or import shapes.
  */
 class ShapeLibrary(

@@ -25,7 +25,7 @@ enum class RoutineTriggerType {
 data class RoutineSpec(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
-    val botId: String = "grok_lite",
+    val botId: String = "mobile_bot",
     val prompt: String,
     val intervalMinutes: Long = 360L,
     val triggerType: RoutineTriggerType = RoutineTriggerType.PERIODIC_WORKMANAGER,

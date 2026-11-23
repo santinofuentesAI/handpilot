@@ -44,7 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * MobileBot "Noir Craft" Design System — inspired by xAI Grok, Linear, and Apple OLED craft.
+ * MobileBot "Noir Craft" Design System — minimalist OLED dark craft with crisp typography.
  *
  * Principles:
  * - True pitch-black OLED canvas (#000000), zero muddy navy-blue card soup.
@@ -195,7 +195,7 @@ fun MbBadge(
 }
 
 /**
- * Stark white-on-black Grok/xAI primary pill button with tactile press feedback.
+ * Stark white-on-black primary pill button with tactile press feedback.
  */
 @Composable
 fun MbPrimaryButton(
@@ -354,7 +354,7 @@ fun MbTextField(
 }
 
 /**
- * Crisp Grok / iOS monochrome segmented bar (stark white active thumb on pitch-dark track).
+ * Crisp monochrome segmented bar (stark white active thumb on pitch-dark track).
  */
 @Composable
 fun MbSegmentedToggle(

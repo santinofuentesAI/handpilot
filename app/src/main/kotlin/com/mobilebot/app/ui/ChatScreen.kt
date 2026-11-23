@@ -98,10 +98,10 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * Grok-inspired pure-black OLED Chat workspace:
+ * Pure-black OLED Chat workspace:
  * - Pitch-black #000000 canvas with the live Procedural Bot Avatar as the sole luminous focal point.
  * - Editorial full-bleed bot replies (no boxy SMS borders) + clean graphite user pills.
- * - Authentic 2-row floating Grok composer with stark white send arrow, photo/PDF triggers, and mic.
+ * - Authentic 2-row floating composer with stark white send arrow, photo/PDF triggers, and mic.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -306,7 +306,7 @@ fun ChatScreen(
                 .background(MbColors.Bg)
                 .padding(horizontal = 14.dp, vertical = 6.dp),
         ) {
-            // Minimalist Grok Top Bar
+            // Minimalist Top Bar
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().height(46.dp),
@@ -550,7 +550,7 @@ fun ChatScreen(
                                 }
                             }
                         } else {
-                            // Full-bleed editorial Grok-style bot response directly on #000000
+                            // Full-bleed editorial bot response directly on #000000
                             val msgBotTheme = themes[msg.senderId] ?: selectedTheme
                             val msgBotSeed = bots.firstOrNull { it.id == msg.senderId }?.avatarSeed ?: selectedBot.avatarSeed
                             Column(
@@ -813,7 +813,7 @@ fun ChatScreen(
 
             Spacer(Modifier.height(8.dp))
 
-            // Authentic Grok 2-Row Floating Graphite Composer
+            // 2-Row Floating Graphite Composer
             Surface(
                 shape = RoundedCornerShape(26.dp),
                 color = MbColors.SurfaceElevated,

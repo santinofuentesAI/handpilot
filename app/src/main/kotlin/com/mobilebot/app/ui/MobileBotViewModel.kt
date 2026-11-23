@@ -75,7 +75,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     private val activeChatDocumentByBot = mutableMapOf<String, IndexedBook>()
 
     private val initialSelectedBot: BotProfile = run {
-        val savedBotId = c.db.getSetting("selected_bot_id", "grok_lite")
+        val savedBotId = c.db.getSetting("selected_bot_id", "mobile_bot")
         bots.value.firstOrNull { it.id == savedBotId } ?: bots.value.first()
     }
 
@@ -619,8 +619,8 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteBot(botId: String) {
-        if (botId == "grok_lite" || bots.value.size <= 1) {
-            _botConfigFeedback.value = "El agente principal GrokLite no puede eliminarse."
+        if (botId == "mobile_bot" || bots.value.size <= 1) {
+            _botConfigFeedback.value = "El agente principal MobileBot no puede eliminarse."
             return
         }
         val nextBots = bots.value.filterNot { it.id == botId }

@@ -201,7 +201,7 @@ data class AliasesConfig(
 )
 
 @Serializable
-data class GrokRecipesBundle(
+data class AvatarRecipesBundle(
     val clips: List<RawClip>,
     val states: Map<String, StateDefinition>,
     val lifecycleGroups: List<LifecycleGroup>,
@@ -261,7 +261,7 @@ data class NormalizedClip(
 )
 
 data class AvatarConfig(
-    val bundle: GrokRecipesBundle,
+    val bundle: AvatarRecipesBundle,
     val shapes: ShapeLibrary,
     val clipsByName: Map<String, NormalizedClip>,
     val expressions: Map<String, List<EyeDescriptor>>,
@@ -320,8 +320,8 @@ object AvatarRecipeLoader {
 
     fun loadFromResources(
         recipesStream: InputStream = AvatarRecipeLoader::class.java
-            .getResourceAsStream("/avatar/grok-recipes.json")
-            ?: error("Missing /avatar/grok-recipes.json"),
+            .getResourceAsStream("/avatar/avatar-recipes.json")
+            ?: error("Missing /avatar/avatar-recipes.json"),
         shapesStream: InputStream = AvatarRecipeLoader::class.java
             .getResourceAsStream("/avatar/shape-data.json")
             ?: error("Missing /avatar/shape-data.json"),
@@ -332,7 +332,7 @@ object AvatarRecipeLoader {
     }
 
     fun fromJsonStrings(recipesJson: String, shapesJson: String): AvatarConfig {
-        val bundle = json.decodeFromString<GrokRecipesBundle>(recipesJson)
+        val bundle = json.decodeFromString<AvatarRecipesBundle>(recipesJson)
         val shapeData = json.decodeFromString<ShapeDataBundle>(shapesJson)
         val shapeLib = ShapeLibrary.fromBundle(shapeData, bundle.shapes)
 

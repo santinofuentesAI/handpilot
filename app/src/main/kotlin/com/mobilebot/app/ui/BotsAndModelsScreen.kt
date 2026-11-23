@@ -195,7 +195,7 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
                         leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
                         onClick = { vm.duplicateBot(selectedBot.id) },
                     )
-                    if (selectedBot.id != "grok_lite" && bots.size > 1) {
+                    if (selectedBot.id != "mobile_bot" && bots.size > 1) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -303,8 +303,7 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(
                                 ApiProviderKind.GOOGLE_GEMINI to "Gemini",
-                                ApiProviderKind.XAI_GROK to "Grok",
-                                ApiProviderKind.OPENAI_COMPATIBLE to "OpenAI",
+                                ApiProviderKind.OPENAI_COMPATIBLE to "OpenAI / Compatible",
                                 ApiProviderKind.ANTHROPIC to "Claude",
                                 ApiProviderKind.OLLAMA_LAN to "Ollama WiFi",
                             ).forEach { (p, label) ->
@@ -314,7 +313,6 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
                                     onClick = {
                                         apiProvider = p
                                         when (p) {
-                                            ApiProviderKind.XAI_GROK -> { baseUrl = "https://api.x.ai/v1"; apiModel = "grok-3-mini" }
                                             ApiProviderKind.OPENAI_COMPATIBLE -> { baseUrl = "https://api.openai.com/v1"; apiModel = "gpt-4o-mini" }
                                             ApiProviderKind.ANTHROPIC -> { baseUrl = "https://api.anthropic.com/v1"; apiModel = "claude-3-5-haiku-latest" }
                                             ApiProviderKind.GOOGLE_GEMINI -> { baseUrl = "https://generativelanguage.googleapis.com/v1beta"; apiModel = "gemini-2.5-flash" }

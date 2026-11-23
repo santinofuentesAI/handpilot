@@ -15,7 +15,7 @@ data class BotAvatarTheme(
     val inkArgb: Int = 0xFF111318.toInt(),
     val spotArgb: Int = 0xFFFFFFFF.toInt(),
     val cutout: Boolean = true,
-    val glow: GlowConfig? = GlowPresets.GROK_BLUE,
+    val glow: GlowConfig? = GlowPresets.BOT_BLUE,
     val accentArgb: Int = 0xFF4F7CFF.toInt(),
     val baseExpression: String = "neutral",
     val customShape: CustomShapeRecipe? = null,

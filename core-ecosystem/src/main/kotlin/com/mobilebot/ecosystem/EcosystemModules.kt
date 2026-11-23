@@ -254,7 +254,7 @@ data class SlidePage(
 )
 
 /**
- * Zero-dependency OpenXML `.pptx` Slide Deck builder (Grok Bot 0.68 parity on low-RAM Android).
+ * Zero-dependency OpenXML `.pptx` Slide Deck builder optimized for low-RAM Android.
  */
 object SlideDeckExporter {
 

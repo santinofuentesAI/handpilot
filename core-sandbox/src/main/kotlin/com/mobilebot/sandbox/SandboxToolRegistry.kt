@@ -14,7 +14,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
 /**
- * Factory producing built-in GrokBot-style sandbox tools (`workspace_*`, `shell_exec`, `browser_*`).
+ * Factory producing built-in MobileBot sandbox tools (`workspace_*`, `shell_exec`, `browser_*`).
  */
 object SandboxToolRegistry {
 

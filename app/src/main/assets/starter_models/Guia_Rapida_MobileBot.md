@@ -1,7 +1,7 @@
 # Guía Rápida de MobileBot
 
 ## 1. Chat y Bots con Personalidad
-MobileBot incluye agentes configurables como GrokLite, Coder y Diseñador. Cada bot tiene un avatar procedural ligero de ~202 KB que reacciona a su estado real (`thinking`, `searching`, `coding`, `alerting`) y recuerda lecciones aprendidas de tus sesiones.
+MobileBot incluye agentes configurables como MobileBot, Coder y Diseñador. Cada bot tiene un avatar procedural ligero de ~202 KB que reacciona a su estado real (`thinking`, `searching`, `coding`, `alerting`) y recuerda lecciones aprendidas de tus sesiones.
 
 ## 2. RAG Local de Libros (PDF, EPUB, Markdown)
 Puedes subir tus propios libros PDF, apuntes Markdown o libros EPUB desde la pestaña Libros. Todo se divide página por página en fragmentos indexados con búsqueda híbrida BM25 más vectores de 384 dimensiones guardados en SQLite v2, devolviendo respuestas con citas exactas `[Libro · p.X]`, tarjetas de estudio al toque y cuestionarios Quiz.

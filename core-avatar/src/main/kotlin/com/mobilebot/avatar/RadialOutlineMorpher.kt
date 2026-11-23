@@ -50,7 +50,7 @@ data class GlowConfig(
 }
 
 object GlowPresets {
-    val GROK_BLUE = GlowConfig(
+    val BOT_BLUE = GlowConfig(
         inner = doubleArrayOf(0.94, 0.95, 1.0),
         mid = doubleArrayOf(0.45, 0.58, 0.92),
         rim = doubleArrayOf(0.10, 0.14, 0.28),

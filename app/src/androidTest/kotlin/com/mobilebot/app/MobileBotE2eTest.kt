@@ -254,8 +254,8 @@ class MobileBotE2eTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             composeRule.mainClock.advanceTimeBy(400)
 
-            // 1. Chat Tab (Grok Bot Landing + Drawer + Crear Bot Guiado)
-            composeRule.onAllNodesWithText("GrokLite", substring = true)[0].assertIsDisplayed()
+            // 1. Chat Tab (Bot Landing + Drawer + Crear Bot Guiado)
+            composeRule.onAllNodesWithText("MobileBot", substring = true)[0].assertIsDisplayed()
             composeRule.onNodeWithText("Pregunta lo que quieras...").assertIsDisplayed()
             composeRule.onNodeWithContentDescription("Crear Bot").performClick()
             composeRule.mainClock.advanceTimeBy(250)

@@ -199,7 +199,7 @@ sealed interface ImageGenerationEvent {
 
 /**
  * Unified local + remote API image generator (`txt2img` and `img2img`) enforcing Single-Heavy-Slot
- * mutual exclusion on low-RAM phones while supporting optional OpenAI/xAI `/images/generations`.
+ * mutual exclusion on low-RAM phones while supporting optional OpenAI-compatible `/images/generations`.
  */
 class HybridImageGenerator(
     private val localDiffusion: LocalDiffusionBridge,
@@ -297,7 +297,7 @@ class HybridImageGenerator(
     private fun generateViaApi(request: ImageGenerationRequest): File {
         val baseUrl = request.brainConfig.apiBaseUrl.trimEnd('/')
         val bodyObj = buildJsonObject {
-            put("model", if (request.brainConfig.apiProvider == ApiProviderKind.XAI_GROK) "grok-2-image" else "gpt-image-1")
+            put("model", "gpt-image-1")
             put("prompt", request.prompt)
             put("n", 1)
             put("response_format", "b64_json")

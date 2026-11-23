@@ -386,7 +386,7 @@ fun ImagineAndVoiceScreen(vm: MobileBotViewModel) {
                 }
             }
         } else {
-            // Minimalist Grok-style Voice Companion Stage
+            // Minimalist Voice Companion Stage
             val isVoiceRunning = voiceTelemetry.phase != VoicePipelinePhase.IDLE &&
                 voiceTelemetry.phase != VoicePipelinePhase.PERMISSION_REQUIRED
             val avatarState = when (voiceTelemetry.phase) {

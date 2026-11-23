@@ -98,7 +98,7 @@ object AvatarMath {
     }
 
     /**
-     * Mulberry32 seeded PRNG matching `tc()` in `grok-player.js`.
+     * Mulberry32 seeded PRNG matching `tc()` in the procedural avatar engine.
      */
     fun seededPrng(seed: Int): () -> Double {
         var s = seed

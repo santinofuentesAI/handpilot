@@ -143,7 +143,7 @@ class CoreAvatarTest {
     }
 
     @Test
-    fun `matches grok-player JS numerical reference across states at 60Hz`() {
+    fun `matches avatar engine numerical reference across states at 60Hz`() {
         val runtime = AvatarRuntime(cfg)
         val sm = AvatarStateMachine(cfg, runtime, initialState = "idle", seed = 1, firstPhase = 0.0)
         val compositor = MorphOverlayCompositor(cfg)
