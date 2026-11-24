@@ -106,6 +106,17 @@ private fun WorkspaceFilesTab(vm: MobileBotViewModel) {
     var showDiff by remember { mutableStateOf(false) }
     var editableDraft by remember(selectedPath, content) { mutableStateOf(content.orEmpty()) }
     var newFileName by remember { mutableStateOf("notas/apuntes.md") }
+    var pendingDeletePath by remember { mutableStateOf<String?>(null) }
+
+    pendingDeletePath?.let { pathToDelete ->
+        MbConfirmDialog(
+            title = "Borrar archivo local",
+            message = "¿Eliminar '$pathToDelete' de tus archivos locales? Esta acción no se puede deshacer.",
+            confirmText = "Borrar",
+            onConfirm = { vm.deleteWorkspaceFile(pathToDelete) },
+            onDismiss = { pendingDeletePath = null },
+        )
+    }
 
     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MbCard(containerColor = MbColors.SurfaceElevated) {
@@ -198,7 +209,7 @@ private fun WorkspaceFilesTab(vm: MobileBotViewModel) {
                                 Text("Compartir")
                             }
                         }
-                        OutlinedButton(onClick = { vm.deleteWorkspaceFile(path) }) { Text("Borrar") }
+                        OutlinedButton(onClick = { pendingDeletePath = path }) { Text("Borrar") }
                     }
                     if (snapshots.isNotEmpty()) {
                         TextButton(onClick = { showHistory = !showHistory }) {

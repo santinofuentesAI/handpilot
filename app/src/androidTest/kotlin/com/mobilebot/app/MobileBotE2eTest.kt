@@ -280,12 +280,15 @@ class MobileBotE2eTest {
             composeRule.onNodeWithText("Título personalizado y filtros").performClick()
             composeRule.mainClock.advanceTimeBy(200)
 
-            // 3. Crear Tab (Real GGUF Diffusion Models + Voz)
+            // 3. Crear Tab (Real GGUF Diffusion Models + Voz: Transcribir & Modo llamada)
             composeRule.onNodeWithText("Crear").performClick()
             composeRule.mainClock.advanceTimeBy(300)
             composeRule.onAllNodesWithText("Crear imagen", substring = true)[0].assertIsDisplayed()
             composeRule.onNodeWithText("Hablar por voz").performClick()
             composeRule.mainClock.advanceTimeBy(250)
+            composeRule.onNodeWithText("Modo llamada").performClick()
+            composeRule.mainClock.advanceTimeBy(250)
+            composeRule.onAllNodesWithText("Llamar a", substring = true)[0].assertIsDisplayed()
 
             // 4. Ajustes Tab -> Mis Bots -> Modelos -> Más
             composeRule.onNodeWithText("Ajustes").performClick()

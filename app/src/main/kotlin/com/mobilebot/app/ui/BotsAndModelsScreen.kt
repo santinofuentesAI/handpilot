@@ -70,6 +70,7 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
     val themes by vm.themes.collectAsState()
     val selectedId by vm.selectedBotId.collectAsState()
     val configFeedback by vm.botConfigFeedback.collectAsState()
+    val installedIds by vm.installedModelIds.collectAsState()
 
     val selectedBot = bots.firstOrNull { it.id == selectedId } ?: bots.first()
     val selectedTheme = themes[selectedBot.id] ?: BotAvatarTheme()
@@ -298,11 +299,13 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
                         )
                     }
 
-                    Text("Modelo de texto local", fontSize = 12.sp, color = MbColors.TextSecondary)
+                    Text("Modelo de texto local (✓ = ya instalado)", fontSize = 12.sp, color = MbColors.TextSecondary)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         localTextModels.forEach { m ->
+                            val ready = m.isBundledStarter || m.id in installedIds
+                            val shortName = m.displayName.substringBefore(" (").replace(" ✓", "")
                             MbPillChip(
-                                text = m.displayName.substringBefore(" ("),
+                                text = if (ready) "$shortName ✓" else shortName,
                                 selected = localModelId == m.id,
                                 onClick = { localModelId = m.id },
                             )

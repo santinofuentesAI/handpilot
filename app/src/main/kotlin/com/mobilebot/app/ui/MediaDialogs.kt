@@ -17,10 +17,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -242,7 +242,7 @@ fun MbImagePreviewDialog(
                 if (onSendToChat != null) {
                     MbSecondaryButton(
                         text = "Al chat",
-                        leadingIcon = { Icon(Icons.Rounded.Send, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
                         onClick = {
                             onSendToChat()
                             onDismiss()

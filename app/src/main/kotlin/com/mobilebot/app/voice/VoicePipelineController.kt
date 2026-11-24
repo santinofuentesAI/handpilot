@@ -20,6 +20,7 @@ import com.mobilebot.app.nativebridge.NativeEngineBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,7 +42,7 @@ enum class VoicePipelinePhase {
 data class VoiceUiTelemetry(
     val phase: VoicePipelinePhase = VoicePipelinePhase.IDLE,
     val waveLevel: Double = 0.0,
-    val statusText: String = "Listo para transcribir en vivo (Motor Android + VAD C++20)",
+    val statusText: String = "Listo para transcribir o llamar en español (100% local)",
     val lastTranscript: String = "",
     val partialTranscript: String = "",
     val ttsReady: Boolean = false,
@@ -50,11 +51,11 @@ data class VoiceUiTelemetry(
 )
 
 /**
- * Full-duplex hands-free voice controller featuring:
+ * Full-duplex local voice controller featuring:
  * - Real 16 kHz PCM16 [AudioRecord] loop scored frame-by-frame by native C++20 RMS+ZCR VAD
- * - Live wave modulation (`waveLevel`) feeding `ProceduralAvatar`
- * - Automatic speech-segment capture -> WAV export + Sherpa-ONNX / Android STT transcription
- * - On-device [TextToSpeech] spoken playback with automatic voice barge-in interruption
+ * - Live real-time Spanish speech-to-text ([SpeechRecognizer]) for both Dictado and Modo Llamada
+ * - Live wave modulation (`waveLevel`) feeding `ProceduralAvatar` while listening AND while speaking
+ * - On-device Spanish [TextToSpeech] spoken playback with completion callbacks and instant barge-in
  */
 class VoicePipelineController(
     private val context: Context,
@@ -68,34 +69,62 @@ class VoicePipelineController(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var captureJob: Job? = null
+    private var speakingWaveJob: Job? = null
     private var tts: TextToSpeech? = null
     private var ttsInitialized = false
     private var speechRecognizer: SpeechRecognizer? = null
+
+    /** Optional callback invoked when a spoken reply finishes playing (used by Call Mode). */
+    @Volatile
+    var onTtsPlaybackCompleted: (() -> Unit)? = null
 
     init {
         initTts()
     }
 
+    private fun resolveSpanishLocale(): Locale {
+        val current = Locale.getDefault()
+        return if (current.language.equals("es", ignoreCase = true)) {
+            current
+        } else {
+            Locale.forLanguageTag("es-MX")
+        }
+    }
+
+    private fun resolveSpanishLanguageTag(): String = resolveSpanishLocale().toLanguageTag()
+
     private fun initTts() {
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                val prefEsMx = Locale("es", "MX")
-                val res = tts?.setLanguage(prefEsMx)
-                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts?.setLanguage(Locale("es", "ES"))
+                val preferred = listOf(
+                    resolveSpanishLocale(),
+                    Locale.forLanguageTag("es-MX"),
+                    Locale.forLanguageTag("es-ES"),
+                    Locale.forLanguageTag("es-US"),
+                    Locale("es"),
+                )
+                for (loc in preferred) {
+                    val res = tts?.setLanguage(loc)
+                    if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                        break
+                    }
                 }
+                tts?.setSpeechRate(1.02f)
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
+                        startSpeakingWaveAnimation()
                         _telemetry.value = _telemetry.value.copy(phase = VoicePipelinePhase.SPEAKING)
                     }
 
                     override fun onDone(utteranceId: String?) {
+                        stopSpeakingWaveAnimation()
                         val nextPhase = if (captureJob?.isActive == true) VoicePipelinePhase.LISTENING else VoicePipelinePhase.IDLE
                         _telemetry.value = _telemetry.value.copy(
                             phase = nextPhase,
                             waveLevel = 0.0,
                             statusText = if (nextPhase == VoicePipelinePhase.LISTENING) "Escuchando VAD activo..." else "Voz en espera",
                         )
+                        onTtsPlaybackCompleted?.invoke()
                     }
 
                     @Deprecated("Deprecated in Java")
@@ -107,6 +136,24 @@ class VoicePipelineController(
                 _telemetry.value = _telemetry.value.copy(ttsReady = true)
             }
         }
+    }
+
+    private fun startSpeakingWaveAnimation() {
+        speakingWaveJob?.cancel()
+        speakingWaveJob = scope.launch(Dispatchers.Default) {
+            var tick = 0
+            while (isActive && _telemetry.value.phase == VoicePipelinePhase.SPEAKING) {
+                val wave = 0.42 + 0.34 * kotlin.math.abs(sin(tick * 0.45)) + 0.14 * kotlin.math.abs(sin(tick * 1.15))
+                _telemetry.value = _telemetry.value.copy(waveLevel = wave.coerceIn(0.25, 0.92))
+                tick++
+                delay(70)
+            }
+        }
+    }
+
+    private fun stopSpeakingWaveAnimation() {
+        speakingWaveJob?.cancel()
+        speakingWaveJob = null
     }
 
     fun hasMicPermission(): Boolean =
@@ -147,7 +194,7 @@ class VoicePipelineController(
                 record?.release()
                 _telemetry.value = _telemetry.value.copy(
                     phase = VoicePipelinePhase.IDLE,
-                    statusText = "Micrófono hardware no disponible en este dispositivo; usa 'Probar Tono VAD'.",
+                    statusText = "Micrófono hardware no disponible en este dispositivo.",
                 )
                 return@launch
             }
@@ -237,6 +284,18 @@ class VoicePipelineController(
         }
     }
 
+    fun stopAllVoiceOutput() {
+        stopListening()
+        stopSpeakingWaveAnimation()
+        runCatching { tts?.stop() }
+        _telemetry.value = _telemetry.value.copy(
+            phase = VoicePipelinePhase.IDLE,
+            waveLevel = 0.0,
+            partialTranscript = "",
+            statusText = "Voz en espera.",
+        )
+    }
+
     fun updateTranscriptText(text: String) {
         _telemetry.value = _telemetry.value.copy(
             lastTranscript = text,
@@ -252,30 +311,168 @@ class VoicePipelineController(
         )
     }
 
-    fun speakReply(text: String) {
-        val clean = text.trim().take(1200)
-        if (clean.isEmpty()) return
-        // Prefer Sherpa-ONNX Piper output check first; fallback directly to Android TTS engine
+    fun speakReply(text: String, onFinishedFallbackMs: Long = 1600L) {
+        val clean = sanitizeForSpanishSpeech(text).take(1200)
+        if (clean.isEmpty()) {
+            onTtsPlaybackCompleted?.invoke()
+            return
+        }
+        // Prefer Sherpa-ONNX Piper output check first; fallback directly to Android Spanish TTS engine
         val ttsWav = File(voiceDir, "tts_${System.currentTimeMillis()}.wav")
         nativeBridge.synthesizeTtsWav(clean, ttsWav)
-        if (ttsInitialized) {
+        if (ttsInitialized && tts != null) {
             val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f) }
-            tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, params, "mb_tts_${System.currentTimeMillis()}")
-            _telemetry.value = _telemetry.value.copy(
-                phase = VoicePipelinePhase.SPEAKING,
-                waveLevel = 0.65,
-                statusText = "Hablando respuesta...",
-            )
+            val result = tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, params, "mb_tts_${System.currentTimeMillis()}")
+            if (result == TextToSpeech.SUCCESS) {
+                _telemetry.value = _telemetry.value.copy(
+                    phase = VoicePipelinePhase.SPEAKING,
+                    waveLevel = 0.65,
+                    statusText = "Hablando respuesta en español...",
+                )
+                startSpeakingWaveAnimation()
+                return
+            }
+        }
+        // Graceful fallback if TTS engine is unavailable (e.g. headless emulator without TTS data)
+        _telemetry.value = _telemetry.value.copy(
+            phase = VoicePipelinePhase.SPEAKING,
+            waveLevel = 0.5,
+            statusText = "Respuesta lista (sin motor TTS del sistema).",
+        )
+        scope.launch {
+            delay(onFinishedFallbackMs)
+            _telemetry.value = _telemetry.value.copy(phase = VoicePipelinePhase.IDLE, waveLevel = 0.0)
+            onTtsPlaybackCompleted?.invoke()
         }
     }
 
     fun interruptTtsForBargeIn() {
+        stopSpeakingWaveAnimation()
         tts?.stop()
         _telemetry.value = _telemetry.value.copy(
             phase = VoicePipelinePhase.LISTENING,
+            waveLevel = 0.0,
             bargeInCount = _telemetry.value.bargeInCount + 1,
-            statusText = "Barge-in detectado: bot interrumpido, escuchando...",
+            statusText = "Interrumpido: escuchando tu voz...",
         )
+    }
+
+    /**
+     * Dedicated live Spanish speech turn listener for Local Voice Call Mode.
+     * Captures partial speech in real time and invokes [onFinalSpeech] as soon as the user finishes a phrase.
+     */
+    fun startCallListening(
+        onPartialSpeech: (String) -> Unit,
+        onFinalSpeech: (String) -> Unit,
+        onError: (errorCode: Int, humanMessage: String) -> Unit,
+    ) {
+        if (!hasMicPermission()) {
+            _telemetry.value = _telemetry.value.copy(
+                phase = VoicePipelinePhase.PERMISSION_REQUIRED,
+                statusText = "Concede permiso de micrófono para usar el modo llamada.",
+            )
+            onError(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS, "Permiso de micrófono requerido.")
+            return
+        }
+        mainHandler.post {
+            if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+                val msg = "Reconocimiento de voz Android no disponible en este dispositivo."
+                _telemetry.value = _telemetry.value.copy(
+                    phase = VoicePipelinePhase.IDLE,
+                    statusText = msg,
+                )
+                onError(-1, msg)
+                return@post
+            }
+            captureJob?.cancel()
+            captureJob = null
+            stopSpeakingWaveAnimation()
+            runCatching { tts?.stop() }
+            runCatching { speechRecognizer?.destroy() }
+
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
+                setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        _telemetry.value = _telemetry.value.copy(
+                            phase = VoicePipelinePhase.LISTENING,
+                            partialTranscript = "",
+                            statusText = "En llamada · te escucho en español...",
+                        )
+                    }
+
+                    override fun onBeginningOfSpeech() {
+                        _telemetry.value = _telemetry.value.copy(
+                            phase = VoicePipelinePhase.SPEECH_ACTIVE,
+                            waveLevel = 0.72,
+                            statusText = "Escuchando tu voz...",
+                        )
+                    }
+
+                    override fun onRmsChanged(rmsdB: Float) {
+                        val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f).toDouble()
+                        _telemetry.value = _telemetry.value.copy(waveLevel = norm)
+                    }
+
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+
+                    override fun onEndOfSpeech() {
+                        _telemetry.value = _telemetry.value.copy(
+                            phase = VoicePipelinePhase.TRANSCRIBING,
+                            waveLevel = 0.15,
+                            statusText = "Captando tu mensaje...",
+                        )
+                    }
+
+                    override fun onError(error: Int) {
+                        val msg = when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH -> "No alcancé a escuchar bien."
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Sin voz detectada."
+                            SpeechRecognizer.ERROR_AUDIO -> "El micrófono está ocupado o no disponible."
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                                "Activa el paquete offline de español en Android o verifica tu conexión."
+                            else -> "Pausa en el micrófono (código $error)."
+                        }
+                        _telemetry.value = _telemetry.value.copy(
+                            phase = VoicePipelinePhase.IDLE,
+                            waveLevel = 0.0,
+                            partialTranscript = "",
+                            statusText = msg,
+                        )
+                        onError(error, msg)
+                    }
+
+                    override fun onResults(results: Bundle?) {
+                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                        _telemetry.value = _telemetry.value.copy(
+                            phase = VoicePipelinePhase.IDLE,
+                            waveLevel = 0.0,
+                            partialTranscript = "",
+                            statusText = if (spoken.isNotBlank()) "Mensaje captado · pensando respuesta..." else "Sin voz detectada.",
+                        )
+                        if (spoken.isNotBlank()) {
+                            onFinalSpeech(spoken)
+                        } else {
+                            onError(SpeechRecognizer.ERROR_NO_MATCH, "No alcancé a escuchar palabras.")
+                        }
+                    }
+
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val part = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                        if (part.isNotBlank()) {
+                            _telemetry.value = _telemetry.value.copy(
+                                phase = VoicePipelinePhase.SPEECH_ACTIVE,
+                                partialTranscript = part,
+                                statusText = "Escuchando en vivo...",
+                            )
+                            onPartialSpeech(part)
+                        }
+                    }
+
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+                startListening(buildSpanishRecognizerIntent())
+            }
+        }
     }
 
     /**
@@ -377,14 +574,21 @@ class VoicePipelineController(
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
-                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                }
-                startListening(intent)
+                startListening(buildSpanishRecognizerIntent())
             }
+        }
+    }
+
+    private fun buildSpanishRecognizerIntent(): Intent {
+        val esTag = resolveSpanishLanguageTag()
+        return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, esTag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, esTag)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
         }
     }
 
@@ -431,19 +635,43 @@ class VoicePipelineController(
             _telemetry.value = _telemetry.value.copy(
                 phase = if (captureJob?.isActive == true) VoicePipelinePhase.LISTENING else VoicePipelinePhase.IDLE,
                 lastWavPath = wavFile.name,
-                statusText = "WAV guardado (${wavFile.name}). Instala Moonshine/SenseVoice ONNX en Modelos o usa 'Dictado STT Android'.",
+                statusText = "WAV guardado (${wavFile.name}). Instala Moonshine/SenseVoice ONNX en Modelos o usa 'Transcribir'.",
             )
         }
     }
 
     fun release() {
-        stopListening()
+        onTtsPlaybackCompleted = null
+        stopAllVoiceOutput()
         mainHandler.post {
             speechRecognizer?.destroy()
             speechRecognizer = null
             tts?.stop()
             tts?.shutdown()
             tts = null
+        }
+    }
+
+    companion object {
+        /**
+         * Cleans markdown formatting and code symbols so Spanish TTS reads bot replies naturally
+         * instead of spelling out asterisks, backticks, bullets, or URLs.
+         */
+        fun sanitizeForSpanishSpeech(raw: String): String {
+            return raw
+                .replace(Regex("```[\\s\\S]*?```"), " Resultado calculado. ")
+                .replace(Regex("https?://\\S+"), " enlace ")
+                .replace(Regex("(?m)^#{1,6}\\s+"), "")
+                .replace(Regex("(?m)^\\s*[-*•]\\s*(\\[[ xX]\\]\\s*)?"), "")
+                .replace("**", "")
+                .replace("__", "")
+                .replace("`", "")
+                .replace("→", ", ")
+                .replace("·", ", ")
+                .replace(Regex("\\s*\\n+\\s*"), ". ")
+                .replace(Regex("\\.{2,}"), ".")
+                .replace(Regex("\\s{2,}"), " ")
+                .trim()
         }
     }
 }

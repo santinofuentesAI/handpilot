@@ -27,15 +27,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -44,10 +47,12 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -70,12 +75,15 @@ import com.mobilebot.avatar.BotAvatarTheme
 import com.mobilebot.runtime.LocalModelSpec
 import com.mobilebot.runtime.ModelCatalog
 import com.mobilebot.runtime.ModelModality
+import kotlinx.coroutines.delay
 import java.io.File
 
 /**
  * Beginner-friendly Noir Craft creative studio:
- * - Tab 0: Create AI images offline with 1-tap starter ideas and 1-tap model install if needed.
- * - Tab 1: Simple Voice companion stage with one central mic button and live glowing avatar.
+ * - Tab 0: Create AI images offline with 1-tap starter ideas, 1-tap model install, preview, and cancel.
+ * - Tab 1: Voice hub with two clean modes:
+ *     0) Transcribir: live real-time speech-to-text with copy/edit/clear/send + downloadable voice models.
+ *     1) Modo llamada: full local Spanish voice call (STT -> Local AI -> Spanish TTS loop).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -91,6 +99,7 @@ fun ImagineAndVoiceScreen(
     val gallery by vm.galleryImages.collectAsState()
     val initImageFile by vm.imagineInitImage.collectAsState()
     val voiceTelemetry by vm.voiceTelemetry.collectAsState()
+    val callState by vm.voiceCallState.collectAsState()
     val ttsAutoRead by vm.ttsAutoRead.collectAsState()
     val busy by vm.isBusy.collectAsState()
     val bots by vm.bots.collectAsState()
@@ -117,6 +126,7 @@ fun ImagineAndVoiceScreen(
     var showAdvancedImage by remember { mutableStateOf(false) }
     var showAdvancedVoice by remember { mutableStateOf(false) }
     var studioMode by remember { mutableIntStateOf(0) }
+    var voiceSubMode by remember { mutableIntStateOf(0) } // 0 = Transcribir, 1 = Modo llamada
     var previewImageFile by remember { mutableStateOf<File?>(null) }
     var imagePendingDelete by remember { mutableStateOf<File?>(null) }
     var modelPendingDelete by remember { mutableStateOf<LocalModelSpec?>(null) }
@@ -159,6 +169,19 @@ fun ImagineAndVoiceScreen(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) vm.startLiveVoiceTranscription()
+    }
+
+    val callMicPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) vm.startVoiceCall()
+    }
+
+    // Automatically switch to Modo Llamada view if a call is active
+    LaunchedEffect(callState.isActive) {
+        if (callState.isActive) {
+            voiceSubMode = 1
+        }
     }
 
     previewImageFile?.let { file ->
@@ -273,6 +296,7 @@ fun ImagineAndVoiceScreen(
                         )
                         MbSecondaryButton(
                             text = "Cancelar descarga",
+                            leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp)) },
                             onClick = { vm.cancelModelDownload(activeDiffSpec.id) },
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -292,26 +316,37 @@ fun ImagineAndVoiceScreen(
                         )
                     }
                 } else {
-                    MbPrimaryButton(
-                        text = if (busy) "Creando imagen..." else "Crear imagen",
-                        enabled = !busy && prompt.isNotBlank(),
-                        leadingIcon = {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(17.dp))
-                        },
-                        onClick = {
-                            vm.runImagineGeneration(
-                                prompt = prompt,
-                                negativePrompt = negativePrompt,
-                                resolution = res,
-                                steps = steps,
-                                strength = strength,
-                                seed = seedText.toLongOrNull() ?: 42L,
-                                modelId = modelId,
-                                preferRemoteApi = preferApi,
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    if (busy) {
+                        MbSecondaryButton(
+                            text = "Cancelar generación",
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Close, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
+                            },
+                            onClick = { vm.cancelImagineGeneration() },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        MbPrimaryButton(
+                            text = "Crear imagen",
+                            enabled = prompt.isNotBlank(),
+                            leadingIcon = {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(17.dp))
+                            },
+                            onClick = {
+                                vm.runImagineGeneration(
+                                    prompt = prompt,
+                                    negativePrompt = negativePrompt,
+                                    resolution = res,
+                                    steps = steps,
+                                    strength = strength,
+                                    seed = seedText.toLongOrNull() ?: 42L,
+                                    modelId = modelId,
+                                    preferRemoteApi = preferApi,
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
 
                 if (imagineProgText != null && imagineProgFrac < 1f) {
@@ -503,281 +538,618 @@ fun ImagineAndVoiceScreen(
                 }
             }
         } else {
-            // Live Real-Time Voice Transcription + Predefined & Downloadable Voice Models
-            val isVoiceRunning = voiceTelemetry.phase == VoicePipelinePhase.LISTENING ||
-                voiceTelemetry.phase == VoicePipelinePhase.SPEECH_ACTIVE ||
-                voiceTelemetry.phase == VoicePipelinePhase.TRANSCRIBING
-            val avatarState = when (voiceTelemetry.phase) {
-                VoicePipelinePhase.SPEAKING -> "speaking"
-                VoicePipelinePhase.SPEECH_ACTIVE, VoicePipelinePhase.LISTENING -> "dictating"
-                VoicePipelinePhase.TRANSCRIBING -> "thinking"
-                else -> "listening"
-            }
+            // Voice Sub-mode Switcher: Transcribir (Dictado) vs Modo llamada (Local Spanish Voice Call)
+            MbSegmentedToggle(
+                options = listOf("Transcribir", "Modo llamada"),
+                selectedIndex = voiceSubMode,
+                onSelect = { next ->
+                    if (next == 0 && callState.isActive) {
+                        vm.endVoiceCall()
+                    }
+                    voiceSubMode = next
+                },
+            )
 
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                ProceduralAvatar(
-                    config = vm.c.avatarConfig,
-                    state = avatarState,
-                    theme = selectedTheme,
-                    seed = selectedBot.avatarSeed,
-                    size = 118.dp,
-                    maxFps = profile.constraints.avatarMaxFps,
-                    raySamples = profile.constraints.avatarRaySamples,
-                    voiceAudioLevel = voiceTelemetry.waveLevel,
-                )
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        if (isVoiceRunning) "Escuchando en vivo..." else "Dictado y voz con ${selectedBot.name}",
-                        fontSize = 20.sp,
-                        letterSpacing = (-0.4).sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MbColors.TextPrimary,
-                    )
-                    Text(
-                        voiceTelemetry.statusText,
-                        fontSize = 12.5.sp,
-                        color = MbColors.TextSecondary,
-                        textAlign = TextAlign.Center,
-                    )
+            if (voiceSubMode == 1) {
+                // =========================================================================
+                // MODO LLAMADA LOCAL EN ESPAÑOL (STT -> IA local -> TTS español en bucle)
+                // =========================================================================
+                var elapsedSec by remember(callState.isActive, callState.startedAtMs) { mutableLongStateOf(0L) }
+                LaunchedEffect(callState.isActive, callState.startedAtMs) {
+                    if (callState.isActive && callState.startedAtMs > 0L) {
+                        while (true) {
+                            elapsedSec = ((System.currentTimeMillis() - callState.startedAtMs) / 1000L).coerceAtLeast(0L)
+                            delay(1000)
+                        }
+                    } else {
+                        elapsedSec = 0L
+                    }
+                }
+                val timerText = remember(elapsedSec) {
+                    val m = elapsedSec / 60
+                    val s = elapsedSec % 60
+                    "%02d:%02d".format(m, s)
                 }
 
-                // Huge central tactile mic circle -> live real-time transcription!
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(if (isVoiceRunning) MbColors.Danger else MbColors.PureWhite)
-                        .border(0.75.dp, MbColors.Border, CircleShape)
-                        .mbClickable(pressedScale = 0.92f) {
-                            if (isVoiceRunning) vm.stopVoiceMic()
-                            else if (vm.voiceController.hasMicPermission()) vm.startLiveVoiceTranscription()
-                            else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        },
+                val callAvatarState = when (callState.phase) {
+                    VoiceCallPhase.SPEAKING -> "speaking"
+                    VoiceCallPhase.THINKING -> "thinking"
+                    VoiceCallPhase.LISTENING -> if (callState.liveUserPartial.isNotBlank()) "dictating" else "listening"
+                    VoiceCallPhase.MUTED -> "idle"
+                    VoiceCallPhase.PAUSED_SILENCE -> "listening"
+                    VoiceCallPhase.IDLE -> "happy"
+                }
+
+                val phaseLabel = when (callState.phase) {
+                    VoiceCallPhase.LISTENING -> "Te escucho..."
+                    VoiceCallPhase.THINKING -> "Pensando respuesta..."
+                    VoiceCallPhase.SPEAKING -> "${selectedBot.name} hablando"
+                    VoiceCallPhase.MUTED -> "Micrófono silenciado"
+                    VoiceCallPhase.PAUSED_SILENCE -> "En pausa · toca para hablar"
+                    VoiceCallPhase.IDLE -> "Llamada local con ${selectedBot.name}"
+                }
+
+                val phaseBadgeColor = when (callState.phase) {
+                    VoiceCallPhase.LISTENING, VoiceCallPhase.SPEAKING -> MbColors.Success
+                    VoiceCallPhase.THINKING -> MbColors.Warning
+                    VoiceCallPhase.MUTED, VoiceCallPhase.PAUSED_SILENCE -> MbColors.TextSecondary
+                    VoiceCallPhase.IDLE -> MbColors.TextSecondary
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Icon(
-                        if (isVoiceRunning) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                        contentDescription = if (isVoiceRunning) "Detener transcripción" else "Iniciar transcripción",
-                        tint = if (isVoiceRunning) MbColors.PureWhite else MbColors.PureBlack,
-                        modifier = Modifier.size(29.dp),
-                    )
-                }
-                Text(
-                    if (isVoiceRunning) "Toca para detener" else "Toca el micrófono para transcribir en tiempo real",
-                    fontSize = 12.sp,
-                    color = MbColors.TextSecondary,
-                )
-
-                // Live editable/copyable/clearable transcription workspace
-                MbCard(containerColor = MbColors.SurfaceElevated) {
+                    // Call Header Status Row
                     Row(
-                        Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (callState.isActive) MbColors.Success else MbColors.TextMuted),
+                            )
+                            Text(
+                                if (callState.isActive) "En llamada · $timerText" else "Llamada en español",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MbColors.TextPrimary,
+                            )
+                        }
+                        MbBadge(
+                            text = if (callState.isActive) "100% local · ES" else "Sin internet",
+                            color = phaseBadgeColor,
+                        )
+                    }
+
+                    // Large Live Luminous Avatar
+                    ProceduralAvatar(
+                        config = vm.c.avatarConfig,
+                        state = callAvatarState,
+                        theme = selectedTheme,
+                        seed = selectedBot.avatarSeed,
+                        size = 148.dp,
+                        maxFps = profile.constraints.avatarMaxFps,
+                        raySamples = profile.constraints.avatarRaySamples,
+                        voiceAudioLevel = if (callState.isActive) voiceTelemetry.waveLevel else 0.0,
+                    )
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         Text(
-                            "Transcripción en pantalla",
-                            fontSize = 13.5.sp,
+                            phaseLabel,
+                            fontSize = 21.sp,
+                            letterSpacing = (-0.5).sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MbColors.TextPrimary,
+                            textAlign = TextAlign.Center,
                         )
-                        if (voiceTelemetry.partialTranscript.isNotBlank()) {
-                            MbBadge("En vivo", MbColors.Success)
-                        }
+                        Text(
+                            callState.statusText,
+                            fontSize = 12.5.sp,
+                            color = MbColors.TextSecondary,
+                            textAlign = TextAlign.Center,
+                        )
                     }
 
-                    if (voiceTelemetry.partialTranscript.isNotBlank()) {
-                        Text(
-                            "… ${voiceTelemetry.partialTranscript}",
-                            fontSize = 14.sp,
-                            color = MbColors.Success,
+                    // Tactile Phone Call Controls
+                    if (!callState.isActive) {
+                        MbPrimaryButton(
+                            text = "Llamar a ${selectedBot.name}",
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Call, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(18.dp))
+                            },
+                            onClick = {
+                                if (vm.voiceController.hasMicPermission()) vm.startVoiceCall()
+                                else callMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
                             modifier = Modifier.fillMaxWidth(),
                         )
-                    }
-
-                    MbTextField(
-                        value = voiceTelemetry.lastTranscript,
-                        onValueChange = { vm.updateVoiceTranscript(it) },
-                        placeholder = "Lo que digas aparecerá aquí al instante. También puedes pegar o editar texto...",
-                        singleLine = false,
-                        minLines = 3,
-                        maxLines = 6,
-                    )
-
-                    val fullLiveText = listOf(voiceTelemetry.lastTranscript, voiceTelemetry.partialTranscript)
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() }
-                        .joinToString(" ")
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        MbSecondaryButton(
-                            text = "Copiar",
-                            enabled = fullLiveText.isNotBlank(),
-                            leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
-                            onClick = {
-                                clipboard.setText(AnnotatedString(fullLiveText))
-                                voiceFeedback = "Transcripción copiada al portapapeles"
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        MbSecondaryButton(
-                            text = "Borrar",
-                            enabled = fullLiveText.isNotBlank(),
-                            leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
-                            onClick = {
-                                vm.clearVoiceTranscript()
-                                voiceFeedback = null
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    MbPrimaryButton(
-                        text = "Enviar al chat",
-                        enabled = fullLiveText.isNotBlank(),
-                        leadingIcon = { Icon(Icons.Rounded.Send, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(15.dp)) },
-                        onClick = {
-                            vm.sendMessage(fullLiveText)
-                            vm.clearVoiceTranscript()
-                            onNavigateTab(0)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    voiceFeedback?.let {
-                        Text(it, fontSize = 12.sp, color = MbColors.Success)
-                    }
-                }
-
-                MbCard(containerColor = MbColors.Surface) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Leer respuestas en voz alta", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MbColors.TextPrimary)
-                            Text("El bot responde hablando automáticamente", fontSize = 12.sp, color = MbColors.TextSecondary)
-                        }
-                        Switch(checked = ttsAutoRead, onCheckedChange = { vm.setTtsAutoRead(it) })
-                    }
-                }
-
-                // Predefined Voice Engine + Downloadable Offline Voice Models underneath
-                MbCard(containerColor = MbColors.Surface) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Motor de voz predefinido", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
-                            Text("Android STT/TTS + VAD C++20 · listo sin descargas", fontSize = 12.sp, color = MbColors.TextSecondary)
-                        }
-                        MbBadge("Activo ✓", MbColors.Success)
-                    }
-
-                    if (downloadableVoiceModels.isNotEmpty()) {
                         Text(
-                            "Otros modelos de voz offline disponibles",
+                            "Simula una llamada real: tu celular transcribe tu voz al instante, la IA local entiende tu pregunta y te responde hablando en español.",
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp,
+                            color = MbColors.TextMuted,
+                            textAlign = TextAlign.Center,
+                        )
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        ) {
+                            // Left: Mute / Unmute Microphone
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(CircleShape)
+                                        .background(if (callState.isMuted) MbColors.PureWhite else MbColors.SurfaceElevated)
+                                        .border(0.75.dp, MbColors.Border, CircleShape)
+                                        .mbClickable(pressedScale = 0.92f) { vm.toggleVoiceCallMute() },
+                                ) {
+                                    Icon(
+                                        if (callState.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                                        contentDescription = if (callState.isMuted) "Activar micrófono" else "Silenciar micrófono",
+                                        tint = if (callState.isMuted) MbColors.PureBlack else MbColors.TextPrimary,
+                                        modifier = Modifier.size(23.dp),
+                                    )
+                                }
+                                Text(
+                                    if (callState.isMuted) "Silenciado" else "Micro",
+                                    fontSize = 11.5.sp,
+                                    color = MbColors.TextSecondary,
+                                )
+                            }
+
+                            // Center: Talk / Interrupt Bot Speech (Barge-In)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(72.dp)
+                                        .clip(CircleShape)
+                                        .background(MbColors.PureWhite)
+                                        .mbClickable(pressedScale = 0.92f) { vm.interruptAndListenInCall() },
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Mic,
+                                        contentDescription = "Hablar ahora",
+                                        tint = MbColors.PureBlack,
+                                        modifier = Modifier.size(30.dp),
+                                    )
+                                }
+                                Text(
+                                    if (callState.phase == VoiceCallPhase.SPEAKING) "Interrumpir" else "Hablar",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MbColors.TextPrimary,
+                                )
+                            }
+
+                            // Right: Hang Up
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(CircleShape)
+                                        .background(MbColors.Danger)
+                                        .mbClickable(pressedScale = 0.92f) { vm.endVoiceCall() },
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.CallEnd,
+                                        contentDescription = "Colgar llamada",
+                                        tint = MbColors.PureWhite,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
+                                Text(
+                                    "Colgar",
+                                    fontSize = 11.5.sp,
+                                    color = MbColors.Danger,
+                                )
+                            }
+                        }
+                    }
+
+                    // Live Subtitles & Recent Turns Card
+                    if (callState.liveUserPartial.isNotBlank() || callState.turns.isNotEmpty()) {
+                        MbCard(containerColor = MbColors.SurfaceElevated) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "Conversación en vivo",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MbColors.TextPrimary,
+                                )
+                                Text(
+                                    "Ver en el chat →",
+                                    fontSize = 12.sp,
+                                    color = MbColors.TextSecondary,
+                                    modifier = Modifier.mbClickable { onNavigateTab(0) },
+                                )
+                            }
+
+                            if (callState.liveUserPartial.isNotBlank()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MbColors.SurfaceSoft)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                ) {
+                                    Text("Tú (en vivo)", fontSize = 11.sp, color = MbColors.Success, fontWeight = FontWeight.SemiBold)
+                                    Text("… ${callState.liveUserPartial}", fontSize = 14.sp, color = MbColors.TextPrimary)
+                                }
+                            }
+
+                            callState.turns.takeLast(5).forEach { turn ->
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (turn.isUser) MbColors.SurfaceSoft else MbColors.Surface)
+                                        .border(0.5.dp, MbColors.BorderSubtle, RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                ) {
+                                    Text(
+                                        if (turn.isUser) "Tú" else selectedBot.name,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (turn.isUser) MbColors.TextSecondary else MbColors.Success,
+                                    )
+                                    Text(
+                                        turn.text,
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 19.sp,
+                                        color = MbColors.TextPrimary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Quick 1-tap spoken prompts (great for testing or noisy environments)
+                    MbCard(containerColor = MbColors.Surface) {
+                        Text(
+                            "Pruebas rápidas por voz (o háblale directo)",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = MbColors.TextSecondary,
                         )
-                        downloadableVoiceModels.forEach { vSpec ->
-                            val vProg = downloadProgress[vSpec.id]
-                            val vStatus = downloadStatus[vSpec.id]
-                            val vInstalled = vSpec.id in installedIds
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(MbColors.SurfaceElevated)
-                                    .border(0.5.dp, MbColors.BorderSubtle, RoundedCornerShape(14.dp))
-                                    .padding(12.dp),
-                            ) {
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf(
+                                "Hola, ¿cómo estás?",
+                                "¿Qué hora es?",
+                                "Calcula 20% de 450",
+                                "Cuéntame un chiste",
+                                "¿Qué puedes hacer?",
+                            ).forEach { sample ->
+                                MbPillChip(
+                                    text = sample,
+                                    enabled = callState.phase != VoiceCallPhase.THINKING,
+                                    onClick = { vm.sendCallPromptManually(sample) },
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // =========================================================================
+                // MODO TRANSCRIBIR (Live Real-Time Dictation + Downloadable Voice Models)
+                // =========================================================================
+                val isVoiceRunning = voiceTelemetry.phase == VoicePipelinePhase.LISTENING ||
+                    voiceTelemetry.phase == VoicePipelinePhase.SPEECH_ACTIVE ||
+                    voiceTelemetry.phase == VoicePipelinePhase.TRANSCRIBING
+                val avatarState = when (voiceTelemetry.phase) {
+                    VoicePipelinePhase.SPEAKING -> "speaking"
+                    VoicePipelinePhase.SPEECH_ACTIVE, VoicePipelinePhase.LISTENING -> "dictating"
+                    VoicePipelinePhase.TRANSCRIBING -> "thinking"
+                    else -> "listening"
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    ProceduralAvatar(
+                        config = vm.c.avatarConfig,
+                        state = avatarState,
+                        theme = selectedTheme,
+                        seed = selectedBot.avatarSeed,
+                        size = 114.dp,
+                        maxFps = profile.constraints.avatarMaxFps,
+                        raySamples = profile.constraints.avatarRaySamples,
+                        voiceAudioLevel = voiceTelemetry.waveLevel,
+                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            if (isVoiceRunning) "Escuchando en vivo..." else "Transcribir con ${selectedBot.name}",
+                            fontSize = 20.sp,
+                            letterSpacing = (-0.4).sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MbColors.TextPrimary,
+                        )
+                        Text(
+                            voiceTelemetry.statusText,
+                            fontSize = 12.5.sp,
+                            color = MbColors.TextSecondary,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+
+                    // Huge central tactile mic circle -> live real-time transcription!
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(CircleShape)
+                                .background(if (isVoiceRunning) MbColors.Danger else MbColors.PureWhite)
+                                .border(0.75.dp, MbColors.Border, CircleShape)
+                                .mbClickable(pressedScale = 0.92f) {
+                                    if (isVoiceRunning) vm.stopVoiceMic()
+                                    else if (vm.voiceController.hasMicPermission()) vm.startLiveVoiceTranscription()
+                                    else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                },
+                        ) {
+                            Icon(
+                                if (isVoiceRunning) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                contentDescription = if (isVoiceRunning) "Detener transcripción" else "Iniciar transcripción",
+                                tint = if (isVoiceRunning) MbColors.PureWhite else MbColors.PureBlack,
+                                modifier = Modifier.size(29.dp),
+                            )
+                        }
+                        // Quick shortcut straight into Call Mode
+                        MbSecondaryButton(
+                            text = "Llamar al bot",
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Call, contentDescription = null, tint = MbColors.Success, modifier = Modifier.size(16.dp))
+                            },
+                            onClick = {
+                                voiceSubMode = 1
+                                if (vm.voiceController.hasMicPermission()) vm.startVoiceCall()
+                                else callMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                        )
+                    }
+                    Text(
+                        if (isVoiceRunning) "Toca para detener" else "Toca el micrófono para transcribir en vivo o llama al bot",
+                        fontSize = 12.sp,
+                        color = MbColors.TextSecondary,
+                    )
+
+                    // Live editable/copyable/clearable transcription workspace
+                    MbCard(containerColor = MbColors.SurfaceElevated) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Transcripción en pantalla",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MbColors.TextPrimary,
+                            )
+                            if (voiceTelemetry.partialTranscript.isNotBlank()) {
+                                MbBadge("En vivo", MbColors.Success)
+                            }
+                        }
+
+                        if (voiceTelemetry.partialTranscript.isNotBlank()) {
+                            Text(
+                                "… ${voiceTelemetry.partialTranscript}",
+                                fontSize = 14.sp,
+                                color = MbColors.Success,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+
+                        MbTextField(
+                            value = voiceTelemetry.lastTranscript,
+                            onValueChange = { vm.updateVoiceTranscript(it) },
+                            placeholder = "Lo que digas aparecerá aquí al instante. También puedes pegar o editar texto...",
+                            singleLine = false,
+                            minLines = 3,
+                            maxLines = 6,
+                        )
+
+                        val fullLiveText = listOf(voiceTelemetry.lastTranscript, voiceTelemetry.partialTranscript)
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .joinToString(" ")
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            MbSecondaryButton(
+                                text = "Copiar",
+                                enabled = fullLiveText.isNotBlank(),
+                                leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(fullLiveText))
+                                    voiceFeedback = "Transcripción copiada al portapapeles"
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            MbSecondaryButton(
+                                text = "Borrar",
+                                enabled = fullLiveText.isNotBlank(),
+                                leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
+                                onClick = {
+                                    vm.clearVoiceTranscript()
+                                    voiceFeedback = null
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        MbPrimaryButton(
+                            text = "Enviar al chat",
+                            enabled = fullLiveText.isNotBlank(),
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(15.dp)) },
+                            onClick = {
+                                vm.sendMessage(fullLiveText)
+                                vm.clearVoiceTranscript()
+                                onNavigateTab(0)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        voiceFeedback?.let {
+                            Text(it, fontSize = 12.sp, color = MbColors.Success)
+                        }
+                    }
+
+                    MbCard(containerColor = MbColors.Surface) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Leer respuestas en voz alta", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MbColors.TextPrimary)
+                                Text("El bot responde hablando en el chat", fontSize = 12.sp, color = MbColors.TextSecondary)
+                            }
+                            Switch(checked = ttsAutoRead, onCheckedChange = { vm.setTtsAutoRead(it) })
+                        }
+                    }
+
+                    // Predefined Voice Engine + Downloadable Offline Voice Models underneath
+                    MbCard(containerColor = MbColors.Surface) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Motor de voz predefinido", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                                Text("Voz Android en español + VAD C++20 · listo sin descargas", fontSize = 12.sp, color = MbColors.TextSecondary)
+                            }
+                            MbBadge("Activo ✓", MbColors.Success)
+                        }
+
+                        if (downloadableVoiceModels.isNotEmpty()) {
+                            Text(
+                                "Otros modelos de voz offline disponibles",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MbColors.TextSecondary,
+                            )
+                            downloadableVoiceModels.forEach { vSpec ->
+                                val vProg = downloadProgress[vSpec.id]
+                                val vStatus = downloadStatus[vSpec.id]
+                                val vInstalled = vSpec.id in installedIds
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(MbColors.SurfaceElevated)
+                                        .border(0.5.dp, MbColors.BorderSubtle, RoundedCornerShape(14.dp))
+                                        .padding(12.dp),
                                 ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(vSpec.displayName, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
-                                        Text("${vSpec.diskSizeMb} MB · ${vSpec.quantization}", fontSize = 11.5.sp, color = MbColors.TextMuted)
-                                    }
-                                    when {
-                                        vProg != null -> MbSecondaryButton(
-                                            text = "Cancelar",
-                                            onClick = { vm.cancelModelDownload(vSpec.id) },
-                                        )
-                                        vInstalled -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            MbBadge("Instalado", MbColors.Success)
-                                            Box(
-                                                contentAlignment = Alignment.Center,
-                                                modifier = Modifier
-                                                    .size(34.dp)
-                                                    .clip(CircleShape)
-                                                    .background(MbColors.SurfaceSoft)
-                                                    .mbClickable { modelPendingDelete = vSpec },
-                                            ) {
-                                                Icon(Icons.Outlined.Delete, contentDescription = "Eliminar modelo voz", tint = MbColors.TextSecondary, modifier = Modifier.size(16.dp))
-                                            }
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(vSpec.displayName, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                                            Text("${vSpec.diskSizeMb} MB · ${vSpec.quantization}", fontSize = 11.5.sp, color = MbColors.TextMuted)
                                         }
-                                        else -> MbPrimaryButton(
-                                            text = "Descargar",
-                                            onClick = { vm.downloadModel(vSpec) },
-                                        )
+                                        when {
+                                            vProg != null -> MbSecondaryButton(
+                                                text = "Cancelar",
+                                                onClick = { vm.cancelModelDownload(vSpec.id) },
+                                            )
+                                            vInstalled -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                MbBadge("Instalado", MbColors.Success)
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MbColors.SurfaceSoft)
+                                                        .mbClickable { modelPendingDelete = vSpec },
+                                                ) {
+                                                    Icon(Icons.Outlined.Delete, contentDescription = "Eliminar modelo voz", tint = MbColors.TextSecondary, modifier = Modifier.size(16.dp))
+                                                }
+                                            }
+                                            else -> MbPrimaryButton(
+                                                text = "Descargar",
+                                                onClick = { vm.downloadModel(vSpec) },
+                                            )
+                                        }
                                     }
-                                }
-                                if (vProg != null) {
-                                    LinearProgressIndicator(
-                                        progress = { vProg },
-                                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
-                                        color = MbColors.PureWhite,
-                                        trackColor = MbColors.SurfaceSoft,
-                                    )
-                                    if (!vStatus.isNullOrBlank()) {
-                                        Text(vStatus, fontSize = 11.5.sp, color = MbColors.TextSecondary)
+                                    if (vProg != null) {
+                                        LinearProgressIndicator(
+                                            progress = { vProg },
+                                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                                            color = MbColors.PureWhite,
+                                            trackColor = MbColors.SurfaceSoft,
+                                        )
+                                        if (!vStatus.isNullOrBlank()) {
+                                            Text(vStatus, fontSize = 11.5.sp, color = MbColors.TextSecondary)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.mbClickable { showAdvancedVoice = !showAdvancedVoice },
-                ) {
-                    Text(
-                        if (showAdvancedVoice) "Ocultar opciones avanzadas" else "Modo manos libres VAD C++20",
-                        fontSize = 12.5.sp,
-                        color = MbColors.TextMuted,
-                    )
-                    Icon(
-                        if (showAdvancedVoice) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = null,
-                        tint = MbColors.TextMuted,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-                if (showAdvancedVoice) {
-                    MbCard {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.mbClickable { showAdvancedVoice = !showAdvancedVoice },
+                    ) {
                         Text(
-                            "Estado: ${voiceTelemetry.phase.name} · Voz lista: ${if (voiceTelemetry.ttsReady) "Sí" else "Cargando"}",
-                            fontSize = 12.sp,
-                            color = MbColors.TextSecondary,
+                            if (showAdvancedVoice) "Ocultar opciones avanzadas" else "Modo manos libres VAD C++20",
+                            fontSize = 12.5.sp,
+                            color = MbColors.TextMuted,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MbSecondaryButton(text = "Escucha continua VAD", onClick = {
-                                if (vm.voiceController.hasMicPermission()) vm.startVoiceMic()
-                                else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            })
-                            if (voiceTelemetry.phase == VoicePipelinePhase.SPEAKING) {
-                                MbSecondaryButton(text = "Silenciar", onClick = { vm.interruptVoice() })
+                        Icon(
+                            if (showAdvancedVoice) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = MbColors.TextMuted,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    if (showAdvancedVoice) {
+                        MbCard {
+                            Text(
+                                "Estado: ${voiceTelemetry.phase.name} · Voz española lista: ${if (voiceTelemetry.ttsReady) "Sí" else "Cargando"}",
+                                fontSize = 12.sp,
+                                color = MbColors.TextSecondary,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                MbSecondaryButton(text = "Escucha continua VAD", onClick = {
+                                    if (vm.voiceController.hasMicPermission()) vm.startVoiceMic()
+                                    else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                })
+                                if (voiceTelemetry.phase == VoicePipelinePhase.SPEAKING) {
+                                    MbSecondaryButton(text = "Silenciar", onClick = { vm.interruptVoice() })
+                                }
                             }
                         }
                     }

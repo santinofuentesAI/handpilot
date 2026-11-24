@@ -55,12 +55,41 @@ import com.mobilebot.security.TaintOrigin
 import com.mobilebot.selfimprove.FailureEntry
 import com.mobilebot.selfimprove.FailureKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+
+enum class VoiceCallPhase {
+    IDLE,
+    LISTENING,
+    THINKING,
+    SPEAKING,
+    MUTED,
+    PAUSED_SILENCE,
+}
+
+data class VoiceCallTurn(
+    val isUser: Boolean,
+    val text: String,
+    val timestampMs: Long = System.currentTimeMillis(),
+)
+
+data class VoiceCallUiState(
+    val isActive: Boolean = false,
+    val phase: VoiceCallPhase = VoiceCallPhase.IDLE,
+    val botId: String = "mobile_bot",
+    val botName: String = "MobileBot",
+    val liveUserPartial: String = "",
+    val lastBotReply: String = "",
+    val turns: List<VoiceCallTurn> = emptyList(),
+    val statusText: String = "Pulsa Llamar para hablar con tu bot en español (100% local)",
+    val isMuted: Boolean = false,
+    val startedAtMs: Long = 0L,
+)
 
 class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     val c = (app as MobileBotApplication).container
@@ -189,6 +218,12 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
 
     private val activeDownloadJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
     private var activeTurnJob: kotlinx.coroutines.Job? = null
+    private var activeImagineJob: kotlinx.coroutines.Job? = null
+    private var activeCallJob: kotlinx.coroutines.Job? = null
+    private var callSilenceStreak = 0
+
+    private val _voiceCallState = MutableStateFlow(VoiceCallUiState())
+    val voiceCallState: StateFlow<VoiceCallUiState> = _voiceCallState.asStateFlow()
 
     // Local Book Study RAG (PDF / EPUB / TXT / MD offline)
     val ragBooks: StateFlow<List<IndexedBook>> = c.memoryEngine.books
@@ -244,6 +279,25 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     val voiceTelemetry: StateFlow<VoiceUiTelemetry> = voiceController.telemetry
 
     init {
+        voiceController.onTtsPlaybackCompleted = {
+            val st = _voiceCallState.value
+            if (st.isActive && st.phase == VoiceCallPhase.SPEAKING) {
+                if (st.isMuted) {
+                    _voiceCallState.update {
+                        it.copy(phase = VoiceCallPhase.MUTED, statusText = "Micrófono silenciado")
+                    }
+                } else {
+                    viewModelScope.launch {
+                        // Brief acoustic settle delay so the mic never picks up residual speaker audio
+                        delay(380)
+                        val latest = _voiceCallState.value
+                        if (latest.isActive && !latest.isMuted && latest.phase == VoiceCallPhase.SPEAKING) {
+                            beginNextCallListenTurn()
+                        }
+                    }
+                }
+            }
+        }
         refreshWorkspace()
         refreshOAuthStates()
         refreshInstalledModels()
@@ -763,49 +817,62 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         modelId: String,
         preferRemoteApi: Boolean,
     ) {
-        viewModelScope.launch(Dispatchers.Default) {
+        activeImagineJob?.cancel()
+        activeImagineJob = viewModelScope.launch(Dispatchers.Default) {
             _isBusy.value = true
             _imagineProgressFraction.value = 0f
             _imagineProgressText.value = "Iniciando pipeline..."
-            val selectedBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.first()
-            val diffSpec = ModelCatalog.defaultModels.firstOrNull { it.id == modelId }
-                ?: ModelCatalog.recommendedDiffusionModel(_deviceProfile.value.constraints.tier)
-            val req = ImageGenerationRequest(
-                prompt = prompt,
-                negativePrompt = negativePrompt,
-                width = resolution,
-                height = resolution,
-                steps = steps,
-                cfgScale = diffSpec.recommendedCfgScale,
-                strength = strength,
-                seed = seed,
-                initImagePath = _imagineInitImage.value?.absolutePath,
-                preferredModelId = modelId,
-                preferRemoteApi = preferRemoteApi,
-                brainConfig = selectedBot.brainConfig,
-            )
-            c.imageGenerator.generate(req).collect { ev ->
-                when (ev) {
-                    is ImageGenerationEvent.Progress -> {
-                        _imagineProgressText.value = ev.status
-                        _imagineProgressFraction.value = if (ev.totalSteps > 0) ev.step.toFloat() / ev.totalSteps.toFloat() else 0.1f
-                    }
-                    is ImageGenerationEvent.Completed -> {
-                        _imagineProgressFraction.value = 1f
-                        _imagineProgressText.value = "Completado (${ev.backendUsed})"
-                        _imagineResultFile.value = ev.outputFile
-                        _imagineOutput.value = "Imagen lista: ${ev.outputFile.name} (${ev.width}x${ev.height} · ${ev.backendUsed})"
-                    }
-                    is ImageGenerationEvent.Failed -> {
-                        _imagineProgressText.value = null
-                        _imagineOutput.value = "Error: ${ev.error.message}"
+            try {
+                val selectedBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.first()
+                val diffSpec = ModelCatalog.defaultModels.firstOrNull { it.id == modelId }
+                    ?: ModelCatalog.recommendedDiffusionModel(_deviceProfile.value.constraints.tier)
+                val req = ImageGenerationRequest(
+                    prompt = prompt,
+                    negativePrompt = negativePrompt,
+                    width = resolution,
+                    height = resolution,
+                    steps = steps,
+                    cfgScale = diffSpec.recommendedCfgScale,
+                    strength = strength,
+                    seed = seed,
+                    initImagePath = _imagineInitImage.value?.absolutePath,
+                    preferredModelId = modelId,
+                    preferRemoteApi = preferRemoteApi,
+                    brainConfig = selectedBot.brainConfig,
+                )
+                c.imageGenerator.generate(req).collect { ev ->
+                    when (ev) {
+                        is ImageGenerationEvent.Progress -> {
+                            _imagineProgressText.value = ev.status
+                            _imagineProgressFraction.value = if (ev.totalSteps > 0) ev.step.toFloat() / ev.totalSteps.toFloat() else 0.1f
+                        }
+                        is ImageGenerationEvent.Completed -> {
+                            _imagineProgressFraction.value = 1f
+                            _imagineProgressText.value = "Completado (${ev.backendUsed})"
+                            _imagineResultFile.value = ev.outputFile
+                            _imagineOutput.value = "Imagen lista: ${ev.outputFile.name} (${ev.width}x${ev.height} · ${ev.backendUsed})"
+                        }
+                        is ImageGenerationEvent.Failed -> {
+                            _imagineProgressText.value = null
+                            _imagineOutput.value = "Error: ${ev.error.message}"
+                        }
                     }
                 }
+            } finally {
+                refreshWorkspace()
+                refreshProfile()
+                _isBusy.value = false
             }
-            refreshWorkspace()
-            refreshProfile()
-            _isBusy.value = false
         }
+    }
+
+    fun cancelImagineGeneration() {
+        activeImagineJob?.cancel()
+        activeImagineJob = null
+        _isBusy.value = false
+        _imagineProgressText.value = null
+        _imagineProgressFraction.value = 0f
+        _imagineOutput.value = "Generación de imagen cancelada."
     }
 
     fun startVoiceMic(): Boolean = voiceController.startListening()
@@ -816,6 +883,256 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     fun clearVoiceTranscript() = voiceController.clearTranscript()
     fun runDiagnosticVadPulse() = voiceController.runDiagnosticVadPulse()
     fun interruptVoice() = voiceController.interruptTtsForBargeIn()
+
+    // ---- Local Spanish Voice Call Mode (STT -> Local AI -> Spanish TTS loop) ----
+
+    fun startVoiceCall() {
+        val bot = currentBot()
+        activeCallJob?.cancel()
+        callSilenceStreak = 0
+        voiceController.stopAllVoiceOutput()
+
+        val greeting = "Hola, soy ${bot.name}. Te escucho en español, ¿en qué te ayudo?"
+        _voiceCallState.value = VoiceCallUiState(
+            isActive = true,
+            phase = VoiceCallPhase.SPEAKING,
+            botId = bot.id,
+            botName = bot.name,
+            liveUserPartial = "",
+            lastBotReply = greeting,
+            turns = listOf(VoiceCallTurn(isUser = false, text = greeting)),
+            statusText = "${bot.name} te saluda...",
+            isMuted = false,
+            startedAtMs = System.currentTimeMillis(),
+        )
+        voiceController.speakReply(greeting, onFinishedFallbackMs = 1100L)
+    }
+
+    fun endVoiceCall() {
+        activeCallJob?.cancel()
+        activeCallJob = null
+        callSilenceStreak = 0
+        c.nativeBridge.cancelLlmGeneration()
+        voiceController.stopAllVoiceOutput()
+        _isBusy.value = false
+        _busyBotId.value = null
+        val prevTurns = _voiceCallState.value.turns
+        _voiceCallState.value = VoiceCallUiState(
+            isActive = false,
+            phase = VoiceCallPhase.IDLE,
+            botId = currentBot().id,
+            botName = currentBot().name,
+            turns = prevTurns.takeLast(6),
+            statusText = "Llamada finalizada. Tu conversación quedó guardada en el chat.",
+        )
+    }
+
+    fun toggleVoiceCallMute() {
+        val cur = _voiceCallState.value
+        if (!cur.isActive) return
+        val nextMuted = !cur.isMuted
+        if (nextMuted) {
+            voiceController.stopListening()
+            _voiceCallState.update {
+                it.copy(
+                    isMuted = true,
+                    liveUserPartial = "",
+                    phase = if (it.phase == VoiceCallPhase.SPEAKING || it.phase == VoiceCallPhase.THINKING) it.phase else VoiceCallPhase.MUTED,
+                    statusText = "Micrófono silenciado",
+                )
+            }
+        } else {
+            _voiceCallState.update { it.copy(isMuted = false) }
+            if (cur.phase != VoiceCallPhase.SPEAKING && cur.phase != VoiceCallPhase.THINKING) {
+                beginNextCallListenTurn()
+            }
+        }
+    }
+
+    /** Barge-in / resume talking right now during an active call. */
+    fun interruptAndListenInCall() {
+        val cur = _voiceCallState.value
+        if (!cur.isActive) {
+            startVoiceCall()
+            return
+        }
+        activeCallJob?.cancel()
+        c.nativeBridge.cancelLlmGeneration()
+        voiceController.stopAllVoiceOutput()
+        callSilenceStreak = 0
+        _voiceCallState.update { it.copy(isMuted = false, liveUserPartial = "") }
+        beginNextCallListenTurn()
+    }
+
+    /** Allows sending a spoken-style phrase or quick test prompt during a call (even in noisy places). */
+    fun sendCallPromptManually(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        if (!_voiceCallState.value.isActive) {
+            val bot = currentBot()
+            _voiceCallState.value = VoiceCallUiState(
+                isActive = true,
+                phase = VoiceCallPhase.THINKING,
+                botId = bot.id,
+                botName = bot.name,
+                statusText = "${bot.name} está pensando...",
+                startedAtMs = System.currentTimeMillis(),
+            )
+        }
+        voiceController.stopAllVoiceOutput()
+        handleCallUserPrompt(clean)
+    }
+
+    private fun beginNextCallListenTurn() {
+        val cur = _voiceCallState.value
+        if (!cur.isActive || cur.isMuted) return
+        _voiceCallState.update {
+            it.copy(
+                phase = VoiceCallPhase.LISTENING,
+                liveUserPartial = "",
+                statusText = "Te escucho... habla en español",
+            )
+        }
+        voiceController.startCallListening(
+            onPartialSpeech = { partial ->
+                if (_voiceCallState.value.isActive) {
+                    _voiceCallState.update {
+                        it.copy(
+                            phase = VoiceCallPhase.LISTENING,
+                            liveUserPartial = partial,
+                            statusText = "Escuchando en vivo...",
+                        )
+                    }
+                }
+            },
+            onFinalSpeech = { spoken ->
+                callSilenceStreak = 0
+                if (_voiceCallState.value.isActive) {
+                    handleCallUserPrompt(spoken)
+                }
+            },
+            onError = { errorCode, humanMsg ->
+                val state = _voiceCallState.value
+                if (!state.isActive || state.isMuted) return@startCallListening
+                val isSilenceErr = errorCode == android.speech.SpeechRecognizer.ERROR_NO_MATCH ||
+                    errorCode == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                if (isSilenceErr && callSilenceStreak < 2) {
+                    callSilenceStreak++
+                    _voiceCallState.update {
+                        it.copy(
+                            phase = VoiceCallPhase.LISTENING,
+                            liveUserPartial = "",
+                            statusText = "Sigo aquí... háblame cuando quieras",
+                        )
+                    }
+                    viewModelScope.launch {
+                        delay(650)
+                        val latest = _voiceCallState.value
+                        if (latest.isActive && !latest.isMuted && latest.phase == VoiceCallPhase.LISTENING) {
+                            beginNextCallListenTurn()
+                        }
+                    }
+                } else {
+                    _voiceCallState.update {
+                        it.copy(
+                            phase = VoiceCallPhase.PAUSED_SILENCE,
+                            liveUserPartial = "",
+                            statusText = if (isSilenceErr) {
+                                "Pausado por silencio · toca el micrófono para seguir hablando"
+                            } else {
+                                "$humanMsg · toca el micrófono para reintentar"
+                            },
+                        )
+                    }
+                }
+            },
+        )
+    }
+
+    private fun handleCallUserPrompt(spoken: String) {
+        val bot = bots.value.firstOrNull { it.id == _voiceCallState.value.botId } ?: currentBot()
+        val threadId = BotSessionManager.threadIdForBot(bot.id)
+
+        _voiceCallState.update { st ->
+            st.copy(
+                phase = VoiceCallPhase.THINKING,
+                liveUserPartial = "",
+                turns = (st.turns + VoiceCallTurn(isUser = true, text = spoken)).takeLast(16),
+                statusText = "${bot.name} está pensando localmente...",
+            )
+        }
+
+        // Persist user spoken prompt in the bot's chat history
+        appendPersistedMessage(
+            bot,
+            ThreadMessage(
+                threadId = threadId,
+                senderId = "user",
+                senderName = "Tú",
+                isUser = true,
+                content = spoken,
+            ),
+        )
+
+        activeCallJob?.cancel()
+        activeCallJob = viewModelScope.launch(Dispatchers.Default) {
+            _isBusy.value = true
+            _busyBotId.value = bot.id
+            try {
+                // Ensure the bot responds clearly in natural spoken Spanish during call mode
+                val voiceAwareBot = bot.copy(
+                    systemPrompt = buildString {
+                        append(bot.systemPrompt.trim())
+                        append("\n[Modo Llamada por Voz] Responde siempre en español natural, directo, cálido y breve (2 a 4 frases claras sin markdown ni listas largas), listo para leerse en voz alta.")
+                    },
+                )
+                val history = sessionManager.messagesForBot(bot)
+                val res = c.agentOrchestrator.runTurn(
+                    threadId = threadId,
+                    bot = voiceAwareBot,
+                    userPrompt = spoken,
+                    history = history,
+                    attachmentPaths = emptyList(),
+                )
+                val replyMsg = res.fold(
+                    onSuccess = { reply ->
+                        val fixedPaths = reply.attachmentPaths.map { rel ->
+                            val f = File(rel)
+                            if (f.isAbsolute) rel else File(c.workspaceDir, rel).absolutePath
+                        }
+                        reply.copy(attachmentPaths = fixedPaths)
+                    },
+                    onFailure = { err ->
+                        ThreadMessage(
+                            threadId = threadId,
+                            senderId = bot.id,
+                            senderName = bot.name,
+                            isUser = false,
+                            content = "Hubo un detalle al procesar tu mensaje: ${err.message}",
+                        )
+                    },
+                )
+                appendPersistedMessage(bot, replyMsg)
+
+                if (!_voiceCallState.value.isActive) return@launch
+
+                val spokenReply = VoicePipelineController.sanitizeForSpanishSpeech(replyMsg.content)
+                    .ifBlank { "Listo, completé tu solicitud." }
+                _voiceCallState.update { st ->
+                    st.copy(
+                        phase = VoiceCallPhase.SPEAKING,
+                        lastBotReply = spokenReply,
+                        turns = (st.turns + VoiceCallTurn(isUser = false, text = spokenReply)).takeLast(16),
+                        statusText = "${bot.name} está hablando...",
+                    )
+                }
+                voiceController.speakReply(spokenReply)
+            } finally {
+                _isBusy.value = false
+                _busyBotId.value = null
+            }
+        }
+    }
 
     // ---- Computer & Sandbox Explorer / Terminal / Browser ----
 

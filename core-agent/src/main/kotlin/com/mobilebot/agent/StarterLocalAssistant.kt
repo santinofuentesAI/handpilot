@@ -233,6 +233,9 @@ object StarterLocalAssistant {
             }
         }
 
+        // 17.5 Everyday conversational Spanish (especially natural during local Voice Call mode)
+        tryConversationalSpanish(lower)?.let { return it }
+
         // 18. Anti-hallucination grounded response (warm, helpful, local-first)
         val isGreetingOrHelp = listOf("hola", "buenas", "hey", "hi", "que tal", "qué tal", "ayuda", "que puedes hacer", "qué puedes hacer", "en que eres bueno", "en qué eres bueno")
             .any { it in lower }
@@ -253,6 +256,30 @@ object StarterLocalAssistant {
 
     private fun emitCodeCalc(jsCode: String): String =
         """<tool_call>{"name":"code_calc","arguments":{"code":${jsonString(jsCode)}}}</tool_call>"""
+
+    private fun tryConversationalSpanish(lower: String): String? {
+        return when {
+            listOf("cómo estás", "como estas", "qué tal estás", "que tal estas", "todo bien").any { it in lower } ->
+                "¡Todo muy bien por aquí, corriendo al cien por ciento en tu teléfono sin internet! ¿En qué te ayudo hoy?"
+            listOf("quién eres", "quien eres", "cómo te llamas", "como te llamas", "cuál es tu nombre", "cual es tu nombre").any { it in lower } ->
+                "Soy MobileBot, tu asistente local privado. Vivo directamente en tu celular para ayudarte con cálculos, notas, documentos PDF, imágenes y conversaciones por voz sin depender de la nube."
+            listOf("me escuchas", "me oyes", "probando", "prueba de voz", "hola probando").any { it in lower } ->
+                "¡Sí, te escucho claro y fuerte! Pregúntame lo que necesites, por ejemplo la hora, un cálculo rápido o algo de tus documentos."
+            listOf("buenos días", "buenos dias").any { it in lower } ->
+                "¡Buenos días! Estoy listo para ayudarte hoy. ¿Qué vamos a hacer primero?"
+            listOf("buenas tardes").any { it in lower } ->
+                "¡Buenas tardes! Cuéntame en qué te puedo ayudar."
+            listOf("buenas noches").any { it in lower } ->
+                "¡Buenas noches! ¿En qué te ayudo antes de terminar el día?"
+            listOf("gracias", "muchas gracias", "te agradezco").any { it in lower } ->
+                "¡Con mucho gusto! Si necesitas otra cosa, aquí sigo escuchando."
+            listOf("adiós", "adios", "hasta luego", "nos vemos", "chao", "bye").any { it in lower } ->
+                "¡Hasta luego! Cuando quieras volver a hablar, aquí estaré listo en tu celular."
+            listOf("chiste", "cuéntame algo divertido", "cuentame algo divertido", "hazme reír", "hazme reir").any { it in lower } ->
+                "¿Por qué la computadora fue al médico? Porque tenía un virus… pero tranquilo, yo corro 100% local y aislado en tu teléfono."
+            else -> null
+        }
+    }
 
     // ---- Everyday Real-Code Compute & Verification Generators ----
 

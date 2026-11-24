@@ -486,4 +486,24 @@ class CoreAgentTest {
         reloaded.deleteSession(coder.id)
         assertEquals(0, persistence.loadChatMessages("bot_coder").size)
     }
+
+    @Test
+    fun `starter assistant handles conversational Spanish voice call prompts naturally`() {
+        val prompts = listOf(
+            "Hola, ¿cómo estás?" to "teléfono",
+            "¿Quién eres?" to "MobileBot",
+            "¿Me escuchas?" to "escucho",
+            "Cuéntame un chiste" to "virus",
+            "Muchas gracias" to "gusto",
+            "Hasta luego" to "Hasta luego",
+        )
+        for ((input, expectedSubstring) in prompts) {
+            val chatMl = "<|im_start|>user\n$input<|im_end|>\n<|im_start|>assistant\n"
+            val reply = StarterLocalAssistant.generateReply(chatMl)
+            assertTrue(
+                reply.contains(expectedSubstring, ignoreCase = true),
+                "Respuesta para '$input' debe contener '$expectedSubstring', fue: $reply",
+            )
+        }
+    }
 }
