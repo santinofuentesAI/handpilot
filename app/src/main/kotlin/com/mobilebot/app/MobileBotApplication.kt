@@ -487,6 +487,12 @@ class AppContainer(val app: Application) {
         return text?.takeIf { !it.startsWith("El modelo local") && it.isNotBlank() }
     }
 
+    val customSkillsStore = com.mobilebot.app.data.CustomSkillsAndGuidelinesStore(
+        db = db,
+        workspace = workspace,
+        skillPatcher = skillPatcher,
+    )
+
     val agentOrchestrator = AgentOrchestrator(
         router = brainRouter,
         toolFilter = ToolFilter(),
@@ -508,6 +514,9 @@ class AppContainer(val app: Application) {
                 }
             }
             updateAndPersistBotState(updatedBots, _themesFlow.value)
+        },
+        customContextProvider = { botId, prompt ->
+            customSkillsStore.buildActivePromptContext(botId, prompt)
         },
     )
 

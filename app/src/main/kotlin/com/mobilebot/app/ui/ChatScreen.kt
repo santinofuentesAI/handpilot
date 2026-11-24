@@ -132,6 +132,7 @@ import java.io.File
 fun ChatScreen(
     vm: MobileBotViewModel,
     onNavigateTab: (Int) -> Unit = {},
+    onOpenSkills: () -> Unit = { onNavigateTab(3) },
 ) {
     val bots by vm.bots.collectAsState()
     val themes by vm.themes.collectAsState()
@@ -378,6 +379,17 @@ fun ChatScreen(
                         },
                         leadingIcon = {
                             Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    MbSecondaryButton(
+                        text = "Mis Skills y Guidelines",
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            onOpenSkills()
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )

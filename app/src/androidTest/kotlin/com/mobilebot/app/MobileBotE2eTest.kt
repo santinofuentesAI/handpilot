@@ -309,6 +309,9 @@ class MobileBotE2eTest {
             composeRule.onNodeWithText("Más").performClick()
             composeRule.mainClock.advanceTimeBy(300)
             composeRule.onNodeWithText("Privacidad").assertIsDisplayed()
+            composeRule.onNodeWithText("Skills y Reglas").performClick()
+            composeRule.mainClock.advanceTimeBy(250)
+            composeRule.onAllNodesWithText("Skills y Guidelines", substring = true)[0].assertIsDisplayed()
             composeRule.onNodeWithText("Rutinas y Conexiones").performClick()
             composeRule.mainClock.advanceTimeBy(250)
         }

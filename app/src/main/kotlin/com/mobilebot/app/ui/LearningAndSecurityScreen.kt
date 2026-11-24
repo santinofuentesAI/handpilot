@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,14 +36,16 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mobilebot.security.NetworkSafetyGuard
 import com.mobilebot.security.PromptGuard
 
 /**
- * Clean Noir Craft OLED Privacy & Personal Preferences screen:
- * - Teaches the bot lasting preferences in plain Spanish.
- * - Lets beginners verify pasted text for leaked tokens/secrets before sharing.
- * - Shows remembered bot permissions with safe 1-tap revoke.
- * - Collapses technical developer logs (failure journal, versioned skills, audit log) cleanly.
+ * Clean Noir Craft OLED Cybersecurity, Privacy & Personal Preferences Hub:
+ * - Live local cybersecurity posture checklist (5 active defenses).
+ * - Suspicious URL / Anti-Phishing / Anti-SSRF link checker.
+ * - Text, Prompt-Injection, Hidden-Unicode, and Leaked-Secret scanner.
+ * - Lasting user preferences & remembered bot permissions with safe revoke confirmations.
+ * - Collapsible technical diagnostics for power users.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -61,6 +64,7 @@ fun LearningAndSecurityScreen(vm: MobileBotViewModel) {
     var feedbackText by remember { mutableStateOf("") }
     var feedbackSavedNotice by remember { mutableStateOf<String?>(null) }
     var injectionTestInput by remember { mutableStateOf("") }
+    var urlCheckInput by remember { mutableStateOf("") }
     var auditFilter by remember { mutableStateOf("ALL") }
     var showTechnicalLogs by remember { mutableStateOf(false) }
     var rulePendingForget by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -94,16 +98,114 @@ fun LearningAndSecurityScreen(vm: MobileBotViewModel) {
         modifier = Modifier.fillMaxSize().background(MbColors.Bg).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        // Live Cybersecurity Posture Card
         item {
             MbCard(
                 containerColor = MbColors.SurfaceElevated,
                 borderColor = MbColors.Success.copy(alpha = 0.35f),
             ) {
                 MbSectionHeader(
-                    title = "Privacidad y aprendizaje local",
-                    subtitle = "Tus preferencias, chats y registros viven solo dentro de tu celular. Nada se sube a la nube.",
-                    trailing = { MbBadge(text = "100% Local", color = MbColors.Success) },
+                    title = "Escudo de Ciberseguridad",
+                    subtitle = "Tus datos, chats, PDFs y claves viven solo en este celular (sin respaldo en nube).",
+                    trailing = { MbBadge(text = "5/5 Activo", color = MbColors.Success) },
                 )
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    listOf(
+                        "Almacenamiento 100% local (allowBackup desactivado)",
+                        "Bóveda cifrada AndroidKeyStore AES-GCM para tokens",
+                        "Defensa anti-Prompt Injection y caracteres Unicode ocultos",
+                        "Bloqueo anti-SSRF, HTTP inseguro y enlaces de phishing",
+                        "Confirmación humana obligatoria en acciones de alto riesgo",
+                    ).forEach { check ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = MbColors.Success, modifier = Modifier.size(14.dp))
+                            Text(check, fontSize = 12.sp, color = MbColors.TextSecondary)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Suspicious Link Checker (Anti-Phishing / Anti-SSRF)
+        item {
+            val urlVerdict = remember(urlCheckInput) {
+                if (urlCheckInput.isBlank()) null else NetworkSafetyGuard.auditUrlForUser(urlCheckInput)
+            }
+            MbCard {
+                MbSectionHeader(
+                    title = "Verificador de enlaces",
+                    subtitle = "Pega un enlace antes de abrirlo para detectar HTTP inseguro, phishing (xn--), credenciales ocultas o SSRF.",
+                    trailing = { Icon(Icons.Rounded.Link, contentDescription = null, tint = MbColors.TextSecondary, modifier = Modifier.size(18.dp)) },
+                )
+                MbTextField(
+                    value = urlCheckInput,
+                    onValueChange = { urlCheckInput = it },
+                    placeholder = "Ej: https://ejemplo.com o enlace sospechoso...",
+                )
+                urlVerdict?.let { v ->
+                    val badgeColor = when (v.level) {
+                        "SAFE" -> MbColors.Success
+                        "WARNING" -> MbColors.Warning
+                        else -> MbColors.Danger
+                    }
+                    MbBadge(text = v.summary, color = badgeColor)
+                    v.details.forEach { d ->
+                        Text("• $d", fontSize = 12.sp, color = MbColors.TextSecondary)
+                    }
+                }
+            }
+        }
+
+        // Prompt Guard, Hidden-Unicode & Secret Leak Checker
+        item {
+            val assessment = remember(injectionTestInput) {
+                if (injectionTestInput.isBlank()) null else PromptGuard.detectInjectionRisk(injectionTestInput)
+            }
+            MbCard {
+                MbSectionHeader(
+                    title = "Revisor de textos y claves",
+                    subtitle = "Detecta contraseñas, tokens, tarjetas, texto invisible oculto o intentos de manipulación antes de compartir.",
+                    trailing = { Icon(Icons.Rounded.Shield, contentDescription = null, tint = MbColors.TextSecondary, modifier = Modifier.size(18.dp)) },
+                )
+                MbTextField(
+                    value = injectionTestInput,
+                    onValueChange = { injectionTestInput = it },
+                    placeholder = "Pega un texto para revisarlo (ej: Bearer sk-..., tarjeta o prompt)",
+                    singleLine = false,
+                    minLines = 2,
+                    maxLines = 4,
+                )
+                assessment?.let { a ->
+                    val anyRisk = a.isHighRisk || a.matchedSignals.isNotEmpty() || a.hasLeakedSecrets
+                    MbBadge(
+                        text = when {
+                            a.isHighRisk -> "Riesgo alto (${a.riskScore}/100): ${a.matchedSignals.joinToString()}"
+                            a.hasLeakedSecrets -> "Datos sensibles detectados (${a.leakedSecretTypes.size})"
+                            a.matchedSignals.isNotEmpty() -> "Señal sospechosa: ${a.matchedSignals.joinToString()}"
+                            else -> "Texto limpio y seguro (0/100)"
+                        },
+                        color = if (anyRisk) MbColors.Danger else MbColors.Success,
+                    )
+                    if (a.hasLeakedSecrets) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            a.leakedSecretTypes.forEach { secretType ->
+                                MbBadge(text = secretType, color = MbColors.Danger)
+                            }
+                        }
+                    }
+                    Text(
+                        "Vista segura redactada: ${PromptGuard.sanitizeForAudit(injectionTestInput)}",
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MbColors.TextSecondary,
+                    )
+                }
             }
         }
 
@@ -111,8 +213,8 @@ fun LearningAndSecurityScreen(vm: MobileBotViewModel) {
         item {
             MbCard {
                 MbSectionHeader(
-                    title = "Enseñar preferencia al bot",
-                    subtitle = "Indícale cómo prefieres que te responda y lo recordará en próximas conversaciones.",
+                    title = "Enseñar preferencia rápida",
+                    subtitle = "Indícale cómo prefieres que responda (o usa Skills y Reglas para control completo).",
                 )
                 MbTextField(
                     value = feedbackText,
@@ -200,44 +302,6 @@ fun LearningAndSecurityScreen(vm: MobileBotViewModel) {
             }
         }
 
-        // Prompt Guard & Secret Leak Checker
-        item {
-            val assessment = remember(injectionTestInput) {
-                if (injectionTestInput.isBlank()) null else PromptGuard.detectInjectionRisk(injectionTestInput)
-            }
-            MbCard {
-                MbSectionHeader(
-                    title = "Revisor de seguridad y claves",
-                    subtitle = "Pega cualquier texto para comprobar si contiene contraseñas, tokens o intentos de engaño.",
-                    trailing = { Icon(Icons.Rounded.Shield, contentDescription = null, tint = MbColors.TextSecondary, modifier = Modifier.size(18.dp)) },
-                )
-                MbTextField(
-                    value = injectionTestInput,
-                    onValueChange = { injectionTestInput = it },
-                    placeholder = "Pega un texto para revisarlo (ej: Bearer sk-...)",
-                    singleLine = false,
-                    minLines = 2,
-                    maxLines = 4,
-                )
-                assessment?.let { a ->
-                    MbBadge(
-                        text = if (a.isHighRisk) {
-                            "Alerta (${a.riskScore}/100): ${a.matchedSignals.joinToString()}"
-                        } else {
-                            "Texto seguro (${a.riskScore}/100)"
-                        },
-                        color = if (a.isHighRisk) MbColors.Danger else MbColors.Success,
-                    )
-                    Text(
-                        "Vista segura redactada: ${PromptGuard.sanitizeForAudit(injectionTestInput)}",
-                        fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MbColors.TextSecondary,
-                    )
-                }
-            }
-        }
-
         // Collapsed Technical Logs & Diagnostics (Clean for Beginners, Accessible for Power Users)
         item {
             Row(
@@ -294,7 +358,7 @@ fun LearningAndSecurityScreen(vm: MobileBotViewModel) {
             }
 
             if (skillHistory.isNotEmpty()) {
-                item { MbSectionHeader(title = "Skills versionadas (${skillHistory.size})") }
+                item { MbSectionHeader(title = "Historial de skills (${skillHistory.size})") }
                 items(skillHistory.entries.toList(), key = { it.key }) { (skillId, versions) ->
                     val current = versions.lastOrNull()
                     if (current != null) {

@@ -246,6 +246,59 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     private val _studyQuiz = MutableStateFlow<List<StudyQuizQuestion>>(emptyList())
     val studyQuiz: StateFlow<List<StudyQuizQuestion>> = _studyQuiz.asStateFlow()
 
+    // Custom Skills & Guidelines
+    val customGuidelines: StateFlow<List<com.mobilebot.app.data.UserGuideline>> = c.customSkillsStore.guidelines
+    val userSkills: StateFlow<List<com.mobilebot.app.data.UserSkillEntry>> = c.customSkillsStore.skills
+
+    private val _skillsFeedback = MutableStateFlow<Pair<String, Boolean>?>(null) // message to isError
+    val skillsFeedback: StateFlow<Pair<String, Boolean>?> = _skillsFeedback.asStateFlow()
+
+    fun saveCustomGuideline(title: String, ruleText: String, scopeBotId: String, existingId: String? = null) {
+        c.customSkillsStore.saveGuideline(title, ruleText, scopeBotId, existingId).fold(
+            onSuccess = { g ->
+                _skillsFeedback.value = "Guideline guardada y activa: '${g.title}'" to false
+            },
+            onFailure = { err ->
+                _skillsFeedback.value = (err.message ?: "No se pudo guardar la guideline.") to true
+            },
+        )
+    }
+
+    fun toggleCustomGuideline(id: String, enabled: Boolean) {
+        c.customSkillsStore.toggleGuideline(id, enabled)
+    }
+
+    fun deleteCustomGuideline(id: String) {
+        c.customSkillsStore.deleteGuideline(id)
+        _skillsFeedback.value = "Guideline eliminada." to false
+    }
+
+    fun saveCustomSkill(name: String, description: String, instructions: String) {
+        c.customSkillsStore.saveCustomSkill(name, description, instructions).fold(
+            onSuccess = { s ->
+                refreshWorkspace()
+                _skillsFeedback.value = "Skill verificada y activa: '${s.name}' (skills/${s.name}.md)" to false
+            },
+            onFailure = { err ->
+                _skillsFeedback.value = (err.message ?: "No se pudo guardar la skill.") to true
+            },
+        )
+    }
+
+    fun toggleUserSkill(name: String, enabled: Boolean) {
+        c.customSkillsStore.toggleSkill(name, enabled)
+    }
+
+    fun deleteCustomSkill(name: String) {
+        c.customSkillsStore.deleteCustomSkill(name)
+        refreshWorkspace()
+        _skillsFeedback.value = "Skill '$name' eliminada." to false
+    }
+
+    fun clearSkillsFeedback() {
+        _skillsFeedback.value = null
+    }
+
     // Routines, MCP, OAuth & Accessibility
     val routines: StateFlow<List<RoutineSpec>> = c.routineManager.routines
     val mcpServers: StateFlow<List<McpServerConfig>> = c.mcpServersFlow

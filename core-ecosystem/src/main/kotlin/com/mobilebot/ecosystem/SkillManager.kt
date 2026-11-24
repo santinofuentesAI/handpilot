@@ -30,8 +30,12 @@ object SkillManager {
     private val VAR_REGEX = Regex("\\{\\{([a-zA-Z0-9_]+)\\}\\}")
     private val DANGEROUS_SKILL_PATTERNS = listOf(
         "shell_pipe_exec" to Regex("(?i)(?:curl|wget)\\s+[^\\n]+\\|\\s*(?:sh|bash)"),
+        "base64_shell_exec" to Regex("(?i)base64\\s+(?:-d|--decode)\\s*\\|\\s*(?:sh|bash)"),
+        "reverse_shell" to Regex("(?i)(?:/dev/tcp/|\\bnc\\s+.*-e\\s+|mkfifo\\s+/tmp/)"),
         "destructive_rm" to Regex("(?i)\\brm\\s+-rf\\s+/"),
-        "credential_harvest" to Regex("(?i)(?:/etc/passwd|keystore|shared_prefs|su\\s+-c)"),
+        "privilege_escalation" to Regex("(?i)(?:chmod\\s+(?:777|\\+s)|\\bsu\\s+-c|\\bsudo\\s+)"),
+        "credential_harvest" to Regex("(?i)(?:/etc/passwd|keystore|shared_prefs)"),
+        "secret_exfiltration" to Regex("(?i)(?:curl|wget)\\s+[^\\n]*(?:-d|--data|--upload-file)[^\\n]*(?:key|token|secret|passwd)"),
     )
 
     val builtInStarterSkills: List<ParsedSkill> by lazy {
@@ -91,6 +95,30 @@ object SkillManager {
             .trim('-', '_')
             .take(48)
         return cleaned.ifBlank { "custom-skill" }
+    }
+
+    /**
+     * Builds a clean open-standard `SKILL.md` file from simple beginner form inputs.
+     */
+    fun buildSkillMarkdown(
+        name: String,
+        description: String,
+        instructions: String,
+    ): ParsedSkill {
+        val safeName = sanitizeSkillName(name)
+        val cleanDesc = description.replace("\n", " ").trim().ifBlank { "Habilidad personalizada creada por el usuario." }
+        val cleanBody = instructions.trim().ifBlank { "1. Ayuda al usuario con '$safeName' de forma clara y paso a paso." }
+        val md = buildString {
+            appendLine("---")
+            appendLine("name: $safeName")
+            appendLine("description: $cleanDesc")
+            appendLine("---")
+            appendLine()
+            appendLine("# ${name.trim().ifBlank { safeName }}")
+            appendLine()
+            appendLine(cleanBody)
+        }
+        return parseSkillMarkdown(md)
     }
 
     fun validateSkillSafety(skill: ParsedSkill): SkillSafetyReport {

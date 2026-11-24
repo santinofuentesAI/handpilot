@@ -70,6 +70,7 @@ import com.mobilebot.app.ui.MobileBotViewModel
 import com.mobilebot.app.ui.ModelHubScreen
 import com.mobilebot.app.ui.OnboardingScreen
 import com.mobilebot.app.ui.RoutinesAndConnectorsScreen
+import com.mobilebot.app.ui.SkillsAndGuidelinesScreen
 import com.mobilebot.app.ui.mbClickable
 
 class MainActivity : ComponentActivity() {
@@ -117,6 +118,7 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
     val showOnboarding by vm.showOnboarding.collectAsState()
     var selectedTab by remember { mutableIntStateOf(0) }
     var initialSettingsSection by remember { mutableIntStateOf(0) }
+    var initialMoreSection by remember { mutableIntStateOf(0) }
     val haptics = LocalHapticFeedback.current
 
     if (showOnboarding) {
@@ -217,10 +219,23 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                 label = "main_tab_crossfade",
             ) { tabIdx ->
                 when (tabIdx) {
-                    0 -> ChatScreen(vm = vm, onNavigateTab = { selectedTab = it })
+                    0 -> ChatScreen(
+                        vm = vm,
+                        onNavigateTab = { selectedTab = it },
+                        onOpenSkills = {
+                            initialSettingsSection = 2
+                            initialMoreSection = 1
+                            selectedTab = 3
+                        },
+                    )
                     1 -> BookStudyScreen(vm)
                     2 -> ImagineAndVoiceScreen(vm = vm, onNavigateTab = { selectedTab = it })
-                    3 -> SystemHubScreen(vm = vm, initialSection = initialSettingsSection)
+                    3 -> SystemHubScreen(
+                        vm = vm,
+                        initialSection = initialSettingsSection,
+                        initialMoreSection = initialMoreSection,
+                        onNavigateTab = { selectedTab = it },
+                    )
                 }
             }
         }
@@ -228,7 +243,12 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
 }
 
 @Composable
-private fun SystemHubScreen(vm: MobileBotViewModel, initialSection: Int = 0) {
+private fun SystemHubScreen(
+    vm: MobileBotViewModel,
+    initialSection: Int = 0,
+    initialMoreSection: Int = 0,
+    onNavigateTab: (Int) -> Unit = {},
+) {
     var section by remember(initialSection) { mutableIntStateOf(initialSection) }
     Column(Modifier.fillMaxSize().background(MbColors.Bg)) {
         MbSegmentedToggle(
@@ -241,18 +261,26 @@ private fun SystemHubScreen(vm: MobileBotViewModel, initialSection: Int = 0) {
             when (section) {
                 0 -> BotsAndModelsScreen(vm)
                 1 -> ModelHubScreen(vm)
-                2 -> AdvancedSettingsHub(vm)
+                2 -> AdvancedSettingsHub(
+                    vm = vm,
+                    initialMoreSection = initialMoreSection,
+                    onNavigateTab = onNavigateTab,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun AdvancedSettingsHub(vm: MobileBotViewModel) {
-    var advSection by remember { mutableIntStateOf(0) }
+private fun AdvancedSettingsHub(
+    vm: MobileBotViewModel,
+    initialMoreSection: Int = 0,
+    onNavigateTab: (Int) -> Unit = {},
+) {
+    var advSection by remember(initialMoreSection) { mutableIntStateOf(initialMoreSection) }
     Column(Modifier.fillMaxSize().background(MbColors.Bg)) {
         MbSegmentedToggle(
-            options = listOf("Privacidad", "Rutinas y Conexiones"),
+            options = listOf("Privacidad", "Skills y Reglas", "Rutinas y Conexiones"),
             selectedIndex = advSection,
             onSelect = { advSection = it },
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -260,7 +288,8 @@ private fun AdvancedSettingsHub(vm: MobileBotViewModel) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (advSection) {
                 0 -> LearningAndSecurityScreen(vm)
-                1 -> RoutinesAndConnectorsScreen(vm)
+                1 -> SkillsAndGuidelinesScreen(vm = vm, onNavigateTab = onNavigateTab)
+                2 -> RoutinesAndConnectorsScreen(vm)
             }
         }
     }
