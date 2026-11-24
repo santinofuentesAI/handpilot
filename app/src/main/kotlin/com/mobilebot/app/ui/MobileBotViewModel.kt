@@ -28,6 +28,7 @@ import com.mobilebot.app.voice.VoicePipelineController
 import com.mobilebot.app.voice.VoiceUiTelemetry
 import com.mobilebot.avatar.BotAvatarTheme
 import com.mobilebot.avatar.GlowConfig
+import com.mobilebot.ecosystem.BookCitation
 import com.mobilebot.ecosystem.BookStudyAnswer
 import com.mobilebot.ecosystem.IndexedBook
 import com.mobilebot.ecosystem.McpServerConfig
@@ -81,6 +82,20 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _selectedBotId = MutableStateFlow(initialSelectedBot.id)
     val selectedBotId: StateFlow<String> = _selectedBotId.asStateFlow()
+
+    private val _showOnboarding = MutableStateFlow(c.db.getSetting("onboarding_completed", "false") != "true")
+    val showOnboarding: StateFlow<Boolean> = _showOnboarding.asStateFlow()
+
+    fun completeOnboarding() {
+        _showOnboarding.value = false
+        viewModelScope.launch(Dispatchers.IO) {
+            c.db.setSetting("onboarding_completed", "true")
+        }
+    }
+
+    fun replayOnboarding() {
+        _showOnboarding.value = true
+    }
 
     private val _messages = MutableStateFlow(sessionManager.messagesForBot(initialSelectedBot))
     val messages: StateFlow<List<ThreadMessage>> = _messages.asStateFlow()
@@ -1048,6 +1063,19 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     fun cancelModelDownload(modelId: String) {
         activeDownloadJobs[modelId]?.cancel()
         activeDownloadJobs.remove(modelId)
+        _downloadProgress.update { it - modelId }
+        _downloadStatus.update { it - modelId }
+    }
+
+    fun cancelAllDownloads() {
+        val ids = activeDownloadJobs.keys.toList()
+        ids.forEach { id ->
+            activeDownloadJobs[id]?.cancel()
+            activeDownloadJobs.remove(id)
+        }
+        _downloadProgress.value = emptyMap()
+        _downloadStatus.value = emptyMap()
+        _modelHubFeedback.value = if (ids.isEmpty()) null else "Todas las descargas fueron canceladas."
     }
 
     fun deleteInstalledModel(spec: LocalModelSpec) {
@@ -1087,6 +1115,46 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
             else -> {
                 _modelHubFeedback.value = "${spec.displayName} instalado y disponible offline."
             }
+        }
+    }
+
+    fun installUltraLightKit() {
+        val ultraLightText = ModelCatalog.defaultModels.firstOrNull { it.id == "qwen3-0.6b-q4km" }
+            ?: ModelCatalog.recommendedTextModel(com.mobilebot.runtime.DeviceTier.TIER_ULTRA_LITE)
+        if (ResilientModelDownloader.isInstalled(c.modelsDir, ultraLightText)) {
+            activateModelForCurrentBot(ultraLightText)
+            _modelHubFeedback.value = "Kit Ultra Ligero (${ultraLightText.displayName.substringBefore(" (")}) listo y activo."
+        } else {
+            downloadModel(ultraLightText, autoActivate = true)
+            _modelHubFeedback.value = "Descargando Kit Ultra Ligero (${ultraLightText.diskSizeMb} MB)..."
+        }
+    }
+
+    fun installCustomKit(specs: List<LocalModelSpec>) {
+        if (specs.isEmpty()) {
+            _modelHubFeedback.value = "Elige al menos 1 modelo para descargar en tu kit personalizado."
+            return
+        }
+        var startedCount = 0
+        var activatedLlm = false
+        for (spec in specs) {
+            if (ResilientModelDownloader.isInstalled(c.modelsDir, spec)) {
+                if (spec.modality == ModelModality.TEXT_LLM && !activatedLlm) {
+                    activateModelForCurrentBot(spec)
+                    activatedLlm = true
+                }
+            } else {
+                val shouldActivate = spec.modality == ModelModality.TEXT_LLM && !activatedLlm
+                if (shouldActivate) activatedLlm = true
+                downloadModel(spec, autoActivate = shouldActivate)
+                startedCount++
+            }
+        }
+        if (startedCount > 0) {
+            val totalMb = specs.filterNot { ResilientModelDownloader.isInstalled(c.modelsDir, it) }.sumOf { it.diskSizeMb }
+            _modelHubFeedback.value = "Descargando tu kit personalizado ($startedCount modelos · $totalMb MB)..."
+        } else {
+            _modelHubFeedback.value = "Todos los modelos de tu kit personalizado ya estaban listos."
         }
     }
 
@@ -1169,10 +1237,31 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    suspend fun searchInsideBook(bookId: String, query: String): List<BookCitation> {
+        val clean = query.trim()
+        if (clean.length < 2) return emptyList()
+        val bookTitle = ragBooks.value.firstOrNull { it.id == bookId }?.title
+        val hits = c.memoryEngine.searchWithScores(
+            query = clean,
+            scopeId = "global",
+            bookIds = setOf(bookId),
+            topK = 8,
+        )
+        return hits.map { hit ->
+            BookCitation(
+                bookTitle = bookTitle ?: hit.chunk.sourcePath,
+                pageLabel = hit.chunk.pageLabel,
+                excerpt = hit.chunk.text.take(220),
+                score = hit.combinedScore,
+            )
+        }
+    }
+
     fun askBooksQuestion(question: String) {
         val clean = question.trim()
         if (clean.isEmpty()) return
-        viewModelScope.launch(Dispatchers.Default) {
+        activeTurnJob?.cancel()
+        activeTurnJob = viewModelScope.launch(Dispatchers.Default) {
             _isBusy.value = true
             try {
                 val activeBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.first()
@@ -1195,7 +1284,8 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
             _bookIngestStatus.value = "Sube al menos 1 PDF/EPUB/Markdown para generar tarjetas."
             return
         }
-        viewModelScope.launch(Dispatchers.Default) {
+        activeTurnJob?.cancel()
+        activeTurnJob = viewModelScope.launch(Dispatchers.Default) {
             _isBusy.value = true
             try {
                 val activeBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.first()
@@ -1216,7 +1306,8 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
             _bookIngestStatus.value = "Sube al menos 1 PDF/EPUB/Markdown para generar quiz."
             return
         }
-        viewModelScope.launch(Dispatchers.Default) {
+        activeTurnJob?.cancel()
+        activeTurnJob = viewModelScope.launch(Dispatchers.Default) {
             _isBusy.value = true
             try {
                 _studyQuiz.value = c.bookRag.generateQuiz(

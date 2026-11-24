@@ -254,6 +254,12 @@ class MobileBotE2eTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             composeRule.mainClock.advanceTimeBy(400)
 
+            // 0. First-run animated onboarding: dismiss via "Saltar" if displayed
+            if (composeRule.onAllNodesWithText("Saltar").fetchSemanticsNodes().isNotEmpty()) {
+                composeRule.onNodeWithText("Saltar").performClick()
+                composeRule.mainClock.advanceTimeBy(300)
+            }
+
             // 1. Chat Tab (Bot Landing + Drawer + Crear Bot Guiado)
             composeRule.onAllNodesWithText("MobileBot", substring = true)[0].assertIsDisplayed()
             composeRule.onNodeWithText("Pregunta lo que quieras...").assertIsDisplayed()

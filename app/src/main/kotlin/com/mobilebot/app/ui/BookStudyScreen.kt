@@ -3,10 +3,11 @@ package com.mobilebot.app.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,13 +19,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Quiz
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Summarize
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,9 +45,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mobilebot.app.media.AndroidPdfPageRenderer
+import com.mobilebot.ecosystem.IndexedBook
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -61,6 +69,8 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
     var customBookTitle by remember { mutableStateOf("") }
     var questionText by remember { mutableStateOf("") }
     var topicText by remember { mutableStateOf("") }
+    var viewerState by remember { mutableStateOf<Pair<IndexedBook, Int>?>(null) }
+    var pendingDeleteBook by remember { mutableStateOf<IndexedBook?>(null) }
     val chosenQuizAnswers = remember(quiz) { mutableStateMapOf<Int, Int>() }
 
     val documentPicker = rememberLauncherForActivityResult(
@@ -72,6 +82,25 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
         }
     }
 
+    viewerState?.let { (book, pageIdx) ->
+        PdfViewerDialog(
+            book = book,
+            initialPageZeroBased = pageIdx,
+            onSearchInBook = { q -> vm.searchInsideBook(book.id, q) },
+            onDismiss = { viewerState = null },
+        )
+    }
+
+    pendingDeleteBook?.let { book ->
+        MbConfirmDialog(
+            title = "Quitar documento",
+            message = "¿Eliminar '${book.title}' de tu biblioteca? Podrás volver a subirlo cuando quieras.",
+            confirmText = "Eliminar",
+            onConfirm = { vm.deleteRagBook(book.id) },
+            onDismiss = { pendingDeleteBook = null },
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(MbColors.Bg).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -79,7 +108,11 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
         // Editorial Header
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
                         "Libros y PDFs",
                         fontSize = 22.sp,
@@ -87,10 +120,10 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                         fontWeight = FontWeight.SemiBold,
                         color = MbColors.TextPrimary,
                     )
-                    MbBadge("Offline RAG", MbColors.Success)
+                    MbBadge("Sin internet", MbColors.Success)
                 }
                 Text(
-                    "Sube PDF, EPUB, TXT o Markdown y consulta con citas exactas por página.",
+                    "Sube PDF, EPUB o apuntes. Ábrelos aquí mismo, busca palabras por página y obtén respuestas con citas.",
                     fontSize = 13.sp,
                     color = MbColors.TextSecondary,
                 )
@@ -119,6 +152,15 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                     }
                 }
 
+                if (books.isEmpty()) {
+                    Text(
+                        "Nuevo aquí: toca \"Guía Demo\" o sube cualquier PDF. Luego toca \"Ver / Buscar\" para leerlo y buscar dentro de sus páginas.",
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = MbColors.TextMuted,
+                    )
+                }
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.mbClickable { showAdvanced = !showAdvanced }.padding(vertical = 2.dp),
@@ -141,11 +183,11 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                     MbTextField(
                         value = customBookTitle,
                         onValueChange = { customBookTitle = it },
-                        placeholder = "Título personalizado antes de subir (opcional)",
+                        placeholder = "Nombre para tu archivo antes de subir (opcional)",
                     )
                     if (selectedBookIds.isNotEmpty()) {
                         MbSecondaryButton(
-                            text = "Consultar todos (${books.size})",
+                            text = "Buscar en todos (${books.size})",
                             onClick = { vm.clearBookSelection() },
                         )
                     }
@@ -162,26 +204,84 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                 MbCard {
                     MbSectionHeader(
                         title = "Tu biblioteca (${books.size})",
-                        subtitle = "Toca un documento para filtrar o ejecuta una acción rápida.",
+                        subtitle = "Abre un documento para leerlo y buscar en sus páginas, o fíltalo para tus preguntas.",
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         books.forEach { book ->
                             val checked = book.id in selectedBookIds
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                MbPillChip(
-                                    text = "${book.title} · ${book.totalPages}p",
-                                    selected = checked,
-                                    onClick = { vm.toggleBookSelection(book.id) },
-                                )
-                                Icon(
-                                    Icons.Outlined.Delete,
-                                    contentDescription = "Eliminar libro",
-                                    tint = MbColors.TextMuted,
-                                    modifier = Modifier.size(18.dp).mbClickable { vm.deleteRagBook(book.id) },
-                                )
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MbColors.SurfaceSoft)
+                                    .border(
+                                        width = if (checked) 1.dp else 0.5.dp,
+                                        color = if (checked) MbColors.PureWhite.copy(alpha = 0.45f) else MbColors.BorderSubtle,
+                                        shape = RoundedCornerShape(14.dp),
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            book.title,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MbColors.TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            "${book.totalPages} págs · ${book.format}",
+                                            fontSize = 11.5.sp,
+                                            color = MbColors.TextMuted,
+                                        )
+                                    }
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(MbColors.Surface)
+                                            .mbClickable { pendingDeleteBook = book },
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Delete,
+                                            contentDescription = "Eliminar libro",
+                                            tint = MbColors.TextMuted,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    MbPrimaryButton(
+                                        text = "Ver / Buscar",
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Rounded.Search,
+                                                contentDescription = null,
+                                                tint = MbColors.PureBlack,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                        },
+                                        onClick = { viewerState = book to 0 },
+                                    )
+                                    MbPillChip(
+                                        text = if (checked) "Filtrado ✓" else "Filtrar",
+                                        selected = checked,
+                                        onClick = { vm.toggleBookSelection(book.id) },
+                                    )
+                                }
                             }
                         }
                     }
@@ -189,7 +289,7 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {
                             MbPillChip(
-                                text = "Resumen ejecutivo",
+                                text = "Resumen",
                                 enabled = !isBusy,
                                 leadingIcon = { Icon(Icons.Rounded.Summarize, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
                                 onClick = {
@@ -236,7 +336,7 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                         MbTextField(
                             value = questionText,
                             onValueChange = { questionText = it },
-                            placeholder = "¿Qué quieres consultar en tus documentos?",
+                            placeholder = "Pregunta algo sobre tus PDFs o busca un concepto...",
                             singleLine = false,
                             minLines = 2,
                         )
@@ -246,7 +346,14 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                                 enabled = !isBusy && books.isNotEmpty(),
                                 onClick = { vm.askBooksQuestion(questionText) },
                             )
-                            if (isBusy) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MbColors.PureWhite)
+                            if (isBusy) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MbColors.PureWhite)
+                                MbSecondaryButton(
+                                    text = "Cancelar",
+                                    leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
+                                    onClick = { vm.cancelActiveTurn() },
+                                )
+                            }
                         }
                     }
                 }
@@ -256,10 +363,51 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                             Text(ans.question, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
                             Text(ans.answerText, fontSize = 14.5.sp, lineHeight = 22.sp, color = MbColors.TextPrimary)
                             if (ans.citations.isNotEmpty()) {
-                                Text("Fuentes verificadas", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextSecondary)
+                                Text(
+                                    "Fuentes encontradas · toca cualquiera para abrir esa página",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MbColors.TextSecondary,
+                                )
                                 ans.citations.forEach { cit ->
-                                    MbBadge("${cit.bookTitle} · ${cit.pageLabel.ifBlank { "sec." }}", MbColors.Success)
-                                    Text("\"${cit.excerpt}\"", style = MaterialTheme.typography.bodySmall, color = MbColors.TextSecondary)
+                                    val matchingBook = books.firstOrNull {
+                                        it.title.equals(cit.bookTitle, ignoreCase = true) ||
+                                            it.filePath.endsWith(cit.bookTitle, ignoreCase = true)
+                                    } ?: books.firstOrNull()
+                                    val pageIdx = AndroidPdfPageRenderer.parseZeroBasedPageIndex(cit.pageLabel)
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(MbColors.SurfaceSoft)
+                                            .border(0.5.dp, MbColors.BorderSubtle, RoundedCornerShape(12.dp))
+                                            .mbClickable(enabled = matchingBook != null, pressedScale = 0.98f) {
+                                                matchingBook?.let { viewerState = it to pageIdx }
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            MbBadge("${cit.bookTitle} · ${cit.pageLabel.ifBlank { "p. 1" }}", MbColors.Success)
+                                            if (matchingBook != null) {
+                                                Text(
+                                                    "Abrir →",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MbColors.TextPrimary,
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            "\"${cit.excerpt}\"",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MbColors.TextSecondary,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -284,7 +432,14 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                                 leadingIcon = { Icon(Icons.Rounded.Flip, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(16.dp)) },
                                 onClick = { vm.generateStudyFlashcards(topicText) },
                             )
-                            if (isBusy) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MbColors.PureWhite)
+                            if (isBusy) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MbColors.PureWhite)
+                                MbSecondaryButton(
+                                    text = "Cancelar",
+                                    leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
+                                    onClick = { vm.cancelActiveTurn() },
+                                )
+                            }
                         }
                     }
                 }
@@ -324,7 +479,14 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                                 leadingIcon = { Icon(Icons.Rounded.Quiz, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(16.dp)) },
                                 onClick = { vm.generateStudyQuiz(topicText) },
                             )
-                            if (isBusy) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MbColors.PureWhite)
+                            if (isBusy) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MbColors.PureWhite)
+                                MbSecondaryButton(
+                                    text = "Cancelar",
+                                    leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
+                                    onClick = { vm.cancelActiveTurn() },
+                                )
+                            }
                         }
                     }
                 }

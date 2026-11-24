@@ -41,6 +41,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +68,7 @@ import com.mobilebot.app.ui.MbColors
 import com.mobilebot.app.ui.MbSegmentedToggle
 import com.mobilebot.app.ui.MobileBotViewModel
 import com.mobilebot.app.ui.ModelHubScreen
+import com.mobilebot.app.ui.OnboardingScreen
 import com.mobilebot.app.ui.RoutinesAndConnectorsScreen
 import com.mobilebot.app.ui.mbClickable
 
@@ -112,8 +114,23 @@ private data class DockTab(
 
 @Composable
 fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
+    val showOnboarding by vm.showOnboarding.collectAsState()
     var selectedTab by remember { mutableIntStateOf(0) }
+    var initialSettingsSection by remember { mutableIntStateOf(0) }
     val haptics = LocalHapticFeedback.current
+
+    if (showOnboarding) {
+        OnboardingScreen(
+            avatarConfig = vm.c.avatarConfig,
+            onFinish = { vm.completeOnboarding() },
+            onFinishToModels = {
+                vm.completeOnboarding()
+                initialSettingsSection = 1
+                selectedTab = 3
+            },
+        )
+        return
+    }
     val tabs = remember {
         listOf(
             DockTab("Chat", Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline),
@@ -203,7 +220,7 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                     0 -> ChatScreen(vm = vm, onNavigateTab = { selectedTab = it })
                     1 -> BookStudyScreen(vm)
                     2 -> ImagineAndVoiceScreen(vm = vm, onNavigateTab = { selectedTab = it })
-                    3 -> SystemHubScreen(vm)
+                    3 -> SystemHubScreen(vm = vm, initialSection = initialSettingsSection)
                 }
             }
         }
@@ -211,8 +228,8 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
 }
 
 @Composable
-private fun SystemHubScreen(vm: MobileBotViewModel) {
-    var section by remember { mutableIntStateOf(0) }
+private fun SystemHubScreen(vm: MobileBotViewModel, initialSection: Int = 0) {
+    var section by remember(initialSection) { mutableIntStateOf(initialSection) }
     Column(Modifier.fillMaxSize().background(MbColors.Bg)) {
         MbSegmentedToggle(
             options = listOf("Mis Bots", "Modelos", "Más"),

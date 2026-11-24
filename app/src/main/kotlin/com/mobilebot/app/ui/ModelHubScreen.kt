@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mobilebot.runtime.CompatibilityStatus
+import com.mobilebot.runtime.DeviceTier
 import com.mobilebot.runtime.LocalModelSpec
 import com.mobilebot.runtime.ModelCatalog
 import com.mobilebot.runtime.ModelModality
@@ -58,9 +60,27 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
     val selectedBotId by vm.selectedBotId.collectAsState()
 
     val activeBot = bots.firstOrNull { it.id == selectedBotId } ?: bots.firstOrNull()
+    var kitTab by remember { mutableIntStateOf(0) } // 0 = Ultra Ligero, 1 = Recomendado, 2 = Personalizado
     var filterTab by remember { mutableIntStateOf(0) }
-    var onlyCompatible by remember { mutableStateOf(false) }
+    var onlyCompatible by remember { mutableStateOf(true) }
     var pendingDeleteModel by remember { mutableStateOf<LocalModelSpec?>(null) }
+
+    val starterModels = remember { ModelCatalog.defaultModels.filter { it.isBundledStarter } }
+    val downloadableModels = remember { ModelCatalog.defaultModels.filterNot { it.isBundledStarter } }
+
+    val ultraLightText = remember {
+        ModelCatalog.defaultModels.firstOrNull { it.id == "qwen3-0.6b-q4km" }
+            ?: ModelCatalog.recommendedTextModel(DeviceTier.TIER_ULTRA_LITE)
+    }
+    val recText = remember(profile.constraints.tier) { ModelCatalog.recommendedTextModel(profile.constraints.tier) }
+    val recImg = remember(profile.constraints.tier) { ModelCatalog.recommendedDiffusionModel(profile.constraints.tier) }
+    val ultraLightInstalled = ultraLightText.id in installedIds
+    val recTextInstalled = recText.id in installedIds
+    val recImgInstalled = recImg.id in installedIds
+
+    var customSelectedIds by remember {
+        mutableStateOf(setOf(ultraLightText.id))
+    }
 
     pendingDeleteModel?.let { spec ->
         MbConfirmDialog(
@@ -72,8 +92,6 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
         )
     }
 
-    val starterModels = remember { ModelCatalog.defaultModels.filter { it.isBundledStarter } }
-    val downloadableModels = remember { ModelCatalog.defaultModels.filterNot { it.isBundledStarter } }
     val filteredDownloadables = remember(filterTab, onlyCompatible, downloadableModels, profile) {
         downloadableModels.filter { spec ->
             val modalityOk = when (filterTab) {
@@ -89,11 +107,6 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
         }
     }
 
-    val recText = remember(profile.constraints.tier) { ModelCatalog.recommendedTextModel(profile.constraints.tier) }
-    val recImg = remember(profile.constraints.tier) { ModelCatalog.recommendedDiffusionModel(profile.constraints.tier) }
-    val recTextInstalled = recText.id in installedIds
-    val recImgInstalled = recImg.id in installedIds
-
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(MbColors.Bg).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -101,7 +114,11 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
         // Minimal Monochrome Status Header
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
                         "Modelos locales",
                         fontSize = 22.sp,
@@ -112,7 +129,7 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
                     MbBadge("${installedIds.size} listos", MbColors.Success)
                 }
                 Text(
-                    "${profile.memory.totalRamMb} MB RAM · ${profile.memory.availableRamMb} MB libres · 100% offline",
+                    "Tu celular tiene ${profile.memory.totalRamMb} MB de RAM (${profile.memory.availableRamMb} MB libres) · Todo funciona sin internet.",
                     fontSize = 12.5.sp,
                     color = MbColors.TextSecondary,
                 )
@@ -123,52 +140,338 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
             }
         }
 
-        // Hero Recommended 1-Tap Pack Card
-        item {
+        // Global Active Downloads Banner with 1-tap Cancel All
+        if (downloads.isNotEmpty()) {
+            item(key = "active-downloads-banner") {
+                val activeCount = downloads.size
+                val avgProgress = downloads.values.average().toFloat().coerceIn(0f, 1f)
+                val firstStatus = downloadStatus.values.firstOrNull { it.isNotBlank() }
+                    ?: "Descargando en segundo plano..."
+                MbCard(
+                    containerColor = MbColors.SurfaceElevated,
+                    borderColor = MbColors.PureWhite.copy(alpha = 0.25f),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                if (activeCount == 1) "1 descarga en curso" else "$activeCount descargas en curso",
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MbColors.TextPrimary,
+                            )
+                            Text(firstStatus, fontSize = 12.sp, color = MbColors.TextSecondary)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        MbSecondaryButton(
+                            text = if (activeCount == 1) "Cancelar" else "Cancelar todo",
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = null,
+                                    tint = MbColors.TextPrimary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            },
+                            onClick = { vm.cancelAllDownloads() },
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { avgProgress },
+                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                        color = MbColors.PureWhite,
+                        trackColor = MbColors.SurfaceSoft,
+                    )
+                }
+            }
+        }
+
+        // 3-Kit Beginner-Friendly Selector Card: Ultra Ligero · Recomendado · Personalizado
+        item(key = "kits-card") {
             MbCard(containerColor = MbColors.SurfaceElevated) {
                 MbSectionHeader(
-                    title = "Pack recomendado",
-                    subtitle = "${recText.displayName.substringBefore(" (")} + ${recImg.displayName.substringBefore(" (")}",
+                    title = "Kits rápidos para empezar",
+                    subtitle = "Elige el más ligero, el recomendado para tu celular o arma tu propio kit.",
                 )
-                val bothInstalled = recTextInstalled && recImgInstalled
-                val anyDownloading = downloads[recText.id] != null || downloads[recImg.id] != null
-                MbPrimaryButton(
-                    text = when {
-                        bothInstalled -> "Pack listo · Activar ahora"
-                        anyDownloading -> "Descargando pack..."
-                        else -> "Instalar pack completo (${recText.diskSizeMb + recImg.diskSizeMb} MB)"
-                    },
-                    enabled = !anyDownloading,
-                    leadingIcon = {
-                        Icon(
-                            if (bothInstalled) Icons.Rounded.Check else Icons.Rounded.Download,
-                            contentDescription = null,
-                            tint = MbColors.PureBlack,
-                            modifier = Modifier.size(17.dp),
-                        )
-                    },
-                    onClick = { vm.installRecommendedPack() },
-                    modifier = Modifier.fillMaxWidth(),
+                MbSegmentedToggle(
+                    options = listOf("Ultra Ligero", "Recomendado", "Personalizado"),
+                    selectedIndex = kitTab,
+                    onSelect = { kitTab = it },
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    MbSecondaryButton(
-                        text = if (recTextInstalled) "Usar texto ✓" else "Texto (${recText.diskSizeMb} MB)",
-                        enabled = downloads[recText.id] == null,
-                        onClick = {
-                            if (recTextInstalled) vm.activateModelForCurrentBot(recText)
-                            else vm.downloadModel(recText, autoActivate = true)
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    MbSecondaryButton(
-                        text = if (recImgInstalled) "Imagen ✓" else "Imagen (${recImg.diskSizeMb} MB)",
-                        enabled = downloads[recImg.id] == null,
-                        onClick = {
-                            if (recImgInstalled) vm.activateModelForCurrentBot(recImg)
-                            else vm.downloadModel(recImg)
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
+
+                when (kitTab) {
+                    // 0: Ultra Ligero (smallest possible offline download)
+                    0 -> {
+                        val ultraProg = downloads[ultraLightText.id]
+                        val ultraStatus = downloadStatus[ultraLightText.id]
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    ultraLightText.displayName.substringBefore(" ("),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MbColors.TextPrimary,
+                                )
+                                MbBadge("Solo ${ultraLightText.diskSizeMb} MB", MbColors.Success)
+                            }
+                            Text(
+                                "La descarga más rápida y liviana de toda la app. Ideal para empezar en segundos con chat IA 100% sin internet y ocupar muy poco espacio.",
+                                fontSize = 12.5.sp,
+                                lineHeight = 18.sp,
+                                color = MbColors.TextSecondary,
+                            )
+                            if (ultraProg != null) {
+                                LinearProgressIndicator(
+                                    progress = { ultraProg },
+                                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                                    color = MbColors.PureWhite,
+                                    trackColor = MbColors.SurfaceSoft,
+                                )
+                                if (!ultraStatus.isNullOrBlank()) {
+                                    Text(ultraStatus, fontSize = 12.sp, color = MbColors.TextPrimary)
+                                }
+                                MbSecondaryButton(
+                                    text = "Cancelar descarga",
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Close, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
+                                    },
+                                    onClick = { vm.cancelModelDownload(ultraLightText.id) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else {
+                                MbPrimaryButton(
+                                    text = if (ultraLightInstalled) {
+                                        "Ultra Ligero listo · Activar ahora"
+                                    } else {
+                                        "Descargar Ultra Ligero (${ultraLightText.diskSizeMb} MB)"
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (ultraLightInstalled) Icons.Rounded.Check else Icons.Rounded.Bolt,
+                                            contentDescription = null,
+                                            tint = MbColors.PureBlack,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    },
+                                    onClick = { vm.installUltraLightKit() },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+
+                    // 1: Recomendado para tu teléfono
+                    1 -> {
+                        val bothInstalled = recTextInstalled && recImgInstalled
+                        val textDownloading = downloads[recText.id] != null
+                        val imgDownloading = downloads[recImg.id] != null
+                        val anyDownloading = textDownloading || imgDownloading
+                        val pendingMb = (if (recTextInstalled) 0 else recText.diskSizeMb) +
+                            (if (recImgInstalled) 0 else recImg.diskSizeMb)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "${recText.displayName.substringBefore(" (")} + ${recImg.displayName.substringBefore(" (")}",
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MbColors.TextPrimary,
+                            )
+                            Text(
+                                "Elegido según la memoria de tu celular para tener chat IA y generación de imágenes sin internet.",
+                                fontSize = 12.5.sp,
+                                lineHeight = 18.sp,
+                                color = MbColors.TextSecondary,
+                            )
+                            if (anyDownloading) {
+                                MbSecondaryButton(
+                                    text = "Cancelar descarga del kit",
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Close, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
+                                    },
+                                    onClick = {
+                                        vm.cancelModelDownload(recText.id)
+                                        vm.cancelModelDownload(recImg.id)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else {
+                                MbPrimaryButton(
+                                    text = if (bothInstalled) {
+                                        "Kit listo · Activar ahora"
+                                    } else {
+                                        "Instalar kit completo ($pendingMb MB)"
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (bothInstalled) Icons.Rounded.Check else Icons.Rounded.Download,
+                                            contentDescription = null,
+                                            tint = MbColors.PureBlack,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    },
+                                    onClick = { vm.installRecommendedPack() },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                MbSecondaryButton(
+                                    text = when {
+                                        textDownloading -> "Cancelar chat"
+                                        recTextInstalled -> "Usar chat ✓"
+                                        else -> "Solo chat (${recText.diskSizeMb} MB)"
+                                    },
+                                    onClick = {
+                                        when {
+                                            textDownloading -> vm.cancelModelDownload(recText.id)
+                                            recTextInstalled -> vm.activateModelForCurrentBot(recText)
+                                            else -> vm.downloadModel(recText, autoActivate = true)
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                MbSecondaryButton(
+                                    text = when {
+                                        imgDownloading -> "Cancelar imagen"
+                                        recImgInstalled -> "Imagen ✓"
+                                        else -> "Solo imagen (${recImg.diskSizeMb} MB)"
+                                    },
+                                    onClick = {
+                                        when {
+                                            imgDownloading -> vm.cancelModelDownload(recImg.id)
+                                            recImgInstalled -> vm.activateModelForCurrentBot(recImg)
+                                            else -> vm.downloadModel(recImg)
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+
+                    // 2: Personalizado — user picks exactly what to install
+                    else -> {
+                        val compatibleDownloadables = remember(downloadableModels, profile) {
+                            downloadableModels.filter {
+                                ModelCatalog.evaluateCompatibility(it, profile) != CompatibilityStatus.BLOCKED_OOM_RISK
+                            }
+                        }
+                        val chatChoices = remember(compatibleDownloadables) {
+                            compatibleDownloadables.filter { it.modality == ModelModality.TEXT_LLM }
+                        }
+                        val imageChoices = remember(compatibleDownloadables) {
+                            compatibleDownloadables.filter { it.modality == ModelModality.IMAGE_DIFFUSION }
+                        }
+                        val voiceVisionChoices = remember(compatibleDownloadables) {
+                            compatibleDownloadables.filter {
+                                it.modality == ModelModality.AUDIO_STT ||
+                                    it.modality == ModelModality.AUDIO_TTS ||
+                                    it.modality == ModelModality.VISION_VLM
+                            }
+                        }
+                        val selectedSpecs = downloadableModels.filter { it.id in customSelectedIds }
+                        val pendingSpecs = selectedSpecs.filterNot { it.id in installedIds }
+                        val pendingMb = pendingSpecs.sumOf { it.diskSizeMb }
+                        val anyCustomDownloading = selectedSpecs.any { downloads[it.id] != null }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                "Toca los modelos que quieras incluir en tu kit. Solo se descargará lo que aún no tengas.",
+                                fontSize = 12.5.sp,
+                                lineHeight = 18.sp,
+                                color = MbColors.TextSecondary,
+                            )
+
+                            CustomKitGroup(
+                                label = "1. Chat IA (elige los que quieras)",
+                                specs = chatChoices,
+                                selectedIds = customSelectedIds,
+                                installedIds = installedIds,
+                                onToggle = { id ->
+                                    customSelectedIds = if (id in customSelectedIds) customSelectedIds - id else customSelectedIds + id
+                                },
+                            )
+                            CustomKitGroup(
+                                label = "2. Crear imágenes",
+                                specs = imageChoices,
+                                selectedIds = customSelectedIds,
+                                installedIds = installedIds,
+                                onToggle = { id ->
+                                    customSelectedIds = if (id in customSelectedIds) customSelectedIds - id else customSelectedIds + id
+                                },
+                            )
+                            if (voiceVisionChoices.isNotEmpty()) {
+                                CustomKitGroup(
+                                    label = "3. Voz y visión (opcional)",
+                                    specs = voiceVisionChoices,
+                                    selectedIds = customSelectedIds,
+                                    installedIds = installedIds,
+                                    onToggle = { id ->
+                                        customSelectedIds = if (id in customSelectedIds) customSelectedIds - id else customSelectedIds + id
+                                    },
+                                )
+                            }
+
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    if (selectedSpecs.isEmpty()) "Ningún modelo elegido"
+                                    else "${selectedSpecs.size} elegidos · Por descargar: $pendingMb MB",
+                                    fontSize = 12.sp,
+                                    color = MbColors.TextSecondary,
+                                )
+                                if (customSelectedIds.isNotEmpty()) {
+                                    Text(
+                                        "Limpiar",
+                                        fontSize = 12.sp,
+                                        color = MbColors.TextPrimary,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.mbClickable { customSelectedIds = emptySet() },
+                                    )
+                                }
+                            }
+
+                            if (anyCustomDownloading) {
+                                MbSecondaryButton(
+                                    text = "Cancelar mi kit",
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Close, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
+                                    },
+                                    onClick = {
+                                        selectedSpecs.forEach { vm.cancelModelDownload(it.id) }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else {
+                                MbPrimaryButton(
+                                    text = when {
+                                        selectedSpecs.isEmpty() -> "Elige al menos 1 modelo"
+                                        pendingSpecs.isEmpty() -> "Activar mi kit (ya instalado)"
+                                        else -> "Instalar mi kit ($pendingMb MB)"
+                                    },
+                                    enabled = selectedSpecs.isNotEmpty(),
+                                    leadingIcon = {
+                                        Icon(
+                                            if (pendingSpecs.isEmpty() && selectedSpecs.isNotEmpty()) Icons.Rounded.Check else Icons.Rounded.Download,
+                                            contentDescription = null,
+                                            tint = MbColors.PureBlack,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    },
+                                    onClick = { vm.installCustomKit(selectedSpecs) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -176,8 +479,8 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
         // Bundled Starter Row (Compact & Calm)
         item {
             MbSectionHeader(
-                title = "Incluidos de fábrica",
-                subtitle = "Listos desde el primer segundo sin descargas.",
+                title = "Incluidos desde el inicio",
+                subtitle = "Ya vienen dentro de la app, listos sin descargar nada.",
             )
         }
         items(starterModels, key = { it.id }) { spec ->
@@ -194,18 +497,18 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
         item {
             Spacer(Modifier.height(4.dp))
             MbSectionHeader(
-                title = "Catálogo de modelos (${filteredDownloadables.size})",
-                subtitle = "Descarga los que necesites. Funcionan sin internet.",
+                title = "Todos los modelos (${filteredDownloadables.size})",
+                subtitle = "Descarga o borra cualquiera cuando quieras liberar espacio.",
             )
             Spacer(Modifier.height(8.dp))
             MbSegmentedToggle(
-                options = listOf("Todos", "Texto", "Imágenes", "Visión/Voz"),
+                options = listOf("Todos", "Chat", "Imágenes", "Voz/Visión"),
                 selectedIndex = filterTab,
                 onSelect = { filterTab = it },
             )
             Spacer(Modifier.height(8.dp))
             MbPillChip(
-                text = "Solo compatibles con mi RAM",
+                text = "Mostrar solo compatibles con mi celular",
                 selected = onlyCompatible,
                 onClick = { onlyCompatible = !onlyCompatible },
             )
@@ -216,7 +519,7 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
             val badgeText = when (compat) {
                 CompatibilityStatus.FLUID -> "Rápido en tu celular"
                 CompatibilityStatus.SWAP_REQUIRED -> "Funciona bien"
-                CompatibilityStatus.BLOCKED_OOM_RISK -> "Necesita más memoria"
+                CompatibilityStatus.BLOCKED_OOM_RISK -> "Necesita más RAM"
             }
             val badgeColor = when (compat) {
                 CompatibilityStatus.FLUID -> MbColors.Success
@@ -245,7 +548,7 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(spec.displayName, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
                         Text(
-                            "${spec.quantization} · ${spec.diskSizeMb} MB · ~${spec.estimatedPeakRamMb} MB RAM",
+                            "${spec.diskSizeMb} MB descarga · usa ~${spec.estimatedPeakRamMb} MB RAM",
                             fontSize = 12.sp,
                             color = MbColors.TextMuted,
                         )
@@ -293,7 +596,7 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
                         }
                         else -> {
                             MbPrimaryButton(
-                                text = if (compat == CompatibilityStatus.BLOCKED_OOM_RISK) "OOM" else "Instalar",
+                                text = if (compat == CompatibilityStatus.BLOCKED_OOM_RISK) "Muy pesado" else "Instalar",
                                 enabled = compat != CompatibilityStatus.BLOCKED_OOM_RISK,
                                 onClick = { vm.downloadModel(spec, autoActivate = spec.modality == ModelModality.TEXT_LLM) },
                             )
@@ -330,5 +633,41 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
         }
 
         item { Spacer(Modifier.height(20.dp)) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CustomKitGroup(
+    label: String,
+    specs: List<LocalModelSpec>,
+    selectedIds: Set<String>,
+    installedIds: Set<String>,
+    onToggle: (String) -> Unit,
+) {
+    if (specs.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            label,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MbColors.TextPrimary,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            specs.forEach { spec ->
+                val selected = spec.id in selectedIds
+                val installed = spec.id in installedIds
+                val shortName = spec.displayName.substringBefore(" (")
+                val chipLabel = if (installed) "$shortName ✓" else "$shortName · ${spec.diskSizeMb} MB"
+                MbPillChip(
+                    text = chipLabel,
+                    selected = selected,
+                    onClick = { onToggle(spec.id) },
+                )
+            }
+        }
     }
 }

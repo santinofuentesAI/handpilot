@@ -65,7 +65,9 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.DrawerValue
@@ -113,6 +115,7 @@ import com.mobilebot.agent.BrainMode
 import com.mobilebot.app.avatar.ProceduralAvatar
 import com.mobilebot.app.media.BitmapCodec
 import com.mobilebot.avatar.BotAvatarTheme
+import com.mobilebot.ecosystem.IndexedBook
 import com.mobilebot.security.ApprovalResolution
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -174,6 +177,7 @@ fun ChatScreen(
     var showCreateBotDialog by remember { mutableStateOf(false) }
     var confirmClearChat by remember { mutableStateOf(false) }
     var previewImageFile by remember { mutableStateOf<File?>(null) }
+    var viewerBook by remember { mutableStateOf<IndexedBook?>(null) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
 
     val clipboard = LocalClipboardManager.current
@@ -243,6 +247,15 @@ fun ChatScreen(
                 vm.deleteGeneratedImage(imgFile)
                 actionFeedback = "Imagen eliminada"
             },
+        )
+    }
+
+    viewerBook?.let { doc ->
+        PdfViewerDialog(
+            book = doc,
+            initialPageZeroBased = 0,
+            onSearchInBook = { query -> vm.searchInsideBook(doc.id, query) },
+            onDismiss = { viewerBook = null },
         )
     }
 
@@ -376,6 +389,17 @@ fun ChatScreen(
                         },
                         leadingIcon = {
                             Icon(Icons.Rounded.Tune, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    MbSecondaryButton(
+                        text = "Ver introducción",
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            vm.replayOnboarding()
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Rounded.PlayCircleOutline, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -917,17 +941,21 @@ fun ChatScreen(
                     contentPadding = 10.dp,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Outlined.Description, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(7.dp))
-                        Text(
-                            "${doc.title} · ${doc.totalPages}p",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MbColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f).mbClickable { viewerBook = doc },
+                        ) {
+                            Icon(Icons.Outlined.Description, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                "${doc.title} · ${doc.totalPages}p",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MbColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Icon(
                             Icons.Rounded.Close,
                             contentDescription = "Quitar documento",
@@ -936,6 +964,15 @@ fun ChatScreen(
                         )
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item {
+                            MbPillChip(
+                                text = "Ver / Buscar",
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Search, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(14.dp))
+                                },
+                                onClick = { viewerBook = doc },
+                            )
+                        }
                         item { MbPillChip(text = "Resumir", enabled = !busy, onClick = { vm.runChatDocumentAction("summary") }) }
                         item { MbPillChip(text = "Puntos clave", enabled = !busy, onClick = { vm.runChatDocumentAction("keypoints") }) }
                         item { MbPillChip(text = "Tarjetas", enabled = !busy, onClick = { vm.runChatDocumentAction("flashcards") }) }
