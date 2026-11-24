@@ -75,6 +75,7 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
     val selectedTheme = themes[selectedBot.id] ?: BotAvatarTheme()
 
     var showAdvancedBot by remember { mutableStateOf(false) }
+    var confirmDeleteBot by remember { mutableStateOf(false) }
     var botName by remember(selectedBot.id) { mutableStateOf(selectedBot.name) }
     var botRole by remember(selectedBot.id) { mutableStateOf(selectedBot.role) }
     var systemPrompt by remember(selectedBot.id) { mutableStateOf(selectedBot.systemPrompt) }
@@ -107,6 +108,16 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
                 )
                 showCreateBotDialog = false
             },
+        )
+    }
+
+    if (confirmDeleteBot) {
+        MbConfirmDialog(
+            title = "Eliminar bot",
+            message = "¿Eliminar a ${selectedBot.name} y todo su historial de chat independiente?",
+            confirmText = "Eliminar",
+            onConfirm = { vm.deleteBot(selectedBot.id) },
+            onDismiss = { confirmDeleteBot = false },
         )
     }
 
@@ -202,7 +213,7 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
                                 .size(42.dp)
                                 .clip(CircleShape)
                                 .background(MbColors.SurfaceSoft)
-                                .mbClickable { vm.deleteBot(selectedBot.id) },
+                                .mbClickable { confirmDeleteBot = true },
                         ) {
                             Icon(Icons.Outlined.Delete, contentDescription = "Eliminar", tint = MbColors.TextSecondary, modifier = Modifier.size(18.dp))
                         }

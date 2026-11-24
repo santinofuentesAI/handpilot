@@ -27,11 +27,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -50,8 +54,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -60,8 +67,10 @@ import com.mobilebot.app.avatar.ProceduralAvatar
 import com.mobilebot.app.media.BitmapCodec
 import com.mobilebot.app.voice.VoicePipelinePhase
 import com.mobilebot.avatar.BotAvatarTheme
+import com.mobilebot.runtime.LocalModelSpec
 import com.mobilebot.runtime.ModelCatalog
 import com.mobilebot.runtime.ModelModality
+import java.io.File
 
 /**
  * Beginner-friendly Noir Craft creative studio:
@@ -94,10 +103,24 @@ fun ImagineAndVoiceScreen(
     val selectedBot = bots.firstOrNull { it.id == selectedId } ?: bots.first()
     val selectedTheme = themes[selectedBot.id] ?: BotAvatarTheme()
 
+    val clipboard = LocalClipboardManager.current
     val diffusionModels = remember { ModelCatalog.defaultModels.filter { it.modality == ModelModality.IMAGE_DIFFUSION } }
+    val downloadableVoiceModels = remember {
+        ModelCatalog.defaultModels.filter {
+            !it.isBundledStarter && (
+                it.modality == ModelModality.AUDIO_STT ||
+                    it.modality == ModelModality.AUDIO_TTS ||
+                    it.modality == ModelModality.AUDIO_VAD
+                )
+        }
+    }
     var showAdvancedImage by remember { mutableStateOf(false) }
     var showAdvancedVoice by remember { mutableStateOf(false) }
     var studioMode by remember { mutableIntStateOf(0) }
+    var previewImageFile by remember { mutableStateOf<File?>(null) }
+    var imagePendingDelete by remember { mutableStateOf<File?>(null) }
+    var modelPendingDelete by remember { mutableStateOf<LocalModelSpec?>(null) }
+    var voiceFeedback by remember { mutableStateOf<String?>(null) }
     var prompt by remember { mutableStateOf("") }
     var negativePrompt by remember { mutableStateOf("borroso, baja calidad, artefactos") }
     val defaultDiffSpec = remember(profile.constraints.tier) {
@@ -135,7 +158,40 @@ fun ImagineAndVoiceScreen(
     val micPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (granted) vm.startVoiceMic()
+        if (granted) vm.startLiveVoiceTranscription()
+    }
+
+    previewImageFile?.let { file ->
+        MbImagePreviewDialog(
+            file = file,
+            onDismiss = { previewImageFile = null },
+            onSaveToGallery = { vm.saveImageToDeviceGallery(file) },
+            onSendToChat = {
+                vm.setPendingChatImageFile(file)
+                onNavigateTab(0)
+            },
+            onDelete = { vm.deleteGeneratedImage(file) },
+        )
+    }
+
+    imagePendingDelete?.let { file ->
+        MbConfirmDialog(
+            title = "Eliminar imagen",
+            message = "¿Eliminar '${file.name}' de tus imágenes recientes?",
+            confirmText = "Eliminar",
+            onConfirm = { vm.deleteGeneratedImage(file) },
+            onDismiss = { imagePendingDelete = null },
+        )
+    }
+
+    modelPendingDelete?.let { spec ->
+        MbConfirmDialog(
+            title = "Eliminar modelo",
+            message = "¿Eliminar ${spec.displayName}? Se liberarán ~${spec.diskSizeMb} MB de espacio.",
+            confirmText = "Eliminar",
+            onConfirm = { vm.deleteInstalledModel(spec) },
+            onDismiss = { modelPendingDelete = null },
+        )
     }
 
     val generatedBitmap = remember(generatedFile?.absolutePath, generatedFile?.lastModified()) {
@@ -272,12 +328,31 @@ fun ImagineAndVoiceScreen(
                 }
 
                 if (generatedBitmap != null && generatedFile != null) {
-                    Image(
-                        bitmap = generatedBitmap,
-                        contentDescription = "Imagen generada",
-                        modifier = Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(16.dp)),
-                        contentScale = ContentScale.Crop,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(250.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(0.75.dp, MbColors.Border, RoundedCornerShape(16.dp))
+                            .mbClickable(pressedScale = 0.98f) { previewImageFile = generatedFile },
+                    ) {
+                        Image(
+                            bitmap = generatedBitmap,
+                            contentDescription = "Imagen generada (toca para previsualizar)",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(10.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0xB3000000))
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text("Ver completa", fontSize = 11.sp, color = MbColors.PureWhite)
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         MbSecondaryButton(
                             text = "Guardar",
@@ -303,22 +378,48 @@ fun ImagineAndVoiceScreen(
 
             if (gallery.isNotEmpty()) {
                 MbCard {
-                    MbSectionHeader(title = "Tus imágenes recientes (${gallery.size})")
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MbSectionHeader(
+                        title = "Tus imágenes recientes (${gallery.size})",
+                        subtitle = "Toca para previsualizar o × para eliminar.",
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(gallery, key = { it.absolutePath }) { imgFile ->
                             val thumb = remember(imgFile.absolutePath, imgFile.lastModified()) {
                                 BitmapCodec.loadBitmap(imgFile)?.asImageBitmap()
                             }
                             if (thumb != null) {
-                                Image(
-                                    bitmap = thumb,
-                                    contentDescription = imgFile.name,
-                                    modifier = Modifier
-                                        .size(68.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .mbClickable(pressedScale = 0.94f) { vm.selectGalleryImage(imgFile) },
-                                    contentScale = ContentScale.Crop,
-                                )
+                                Box(modifier = Modifier.size(76.dp)) {
+                                    Image(
+                                        bitmap = thumb,
+                                        contentDescription = imgFile.name,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .border(0.75.dp, MbColors.Border, RoundedCornerShape(14.dp))
+                                            .mbClickable(pressedScale = 0.94f) {
+                                                vm.selectGalleryImage(imgFile)
+                                                previewImageFile = imgFile
+                                            },
+                                        contentScale = ContentScale.Crop,
+                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xCC000000))
+                                            .mbClickable(pressedScale = 0.88f) { imagePendingDelete = imgFile },
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = "Eliminar imagen",
+                                            tint = MbColors.PureWhite,
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -402,9 +503,10 @@ fun ImagineAndVoiceScreen(
                 }
             }
         } else {
-            // Minimalist Voice Companion Stage
-            val isVoiceRunning = voiceTelemetry.phase != VoicePipelinePhase.IDLE &&
-                voiceTelemetry.phase != VoicePipelinePhase.PERMISSION_REQUIRED
+            // Live Real-Time Voice Transcription + Predefined & Downloadable Voice Models
+            val isVoiceRunning = voiceTelemetry.phase == VoicePipelinePhase.LISTENING ||
+                voiceTelemetry.phase == VoicePipelinePhase.SPEECH_ACTIVE ||
+                voiceTelemetry.phase == VoicePipelinePhase.TRANSCRIBING
             val avatarState = when (voiceTelemetry.phase) {
                 VoicePipelinePhase.SPEAKING -> "speaking"
                 VoicePipelinePhase.SPEECH_ACTIVE, VoicePipelinePhase.LISTENING -> "dictating"
@@ -413,72 +515,141 @@ fun ImagineAndVoiceScreen(
             }
 
             Column(
-                modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 ProceduralAvatar(
                     config = vm.c.avatarConfig,
                     state = avatarState,
                     theme = selectedTheme,
                     seed = selectedBot.avatarSeed,
-                    size = 152.dp,
+                    size = 118.dp,
                     maxFps = profile.constraints.avatarMaxFps,
                     raySamples = profile.constraints.avatarRaySamples,
                     voiceAudioLevel = voiceTelemetry.waveLevel,
                 )
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        if (isVoiceRunning) "Escuchando..." else "Habla con ${selectedBot.name}",
-                        fontSize = 22.sp,
+                        if (isVoiceRunning) "Escuchando en vivo..." else "Dictado y voz con ${selectedBot.name}",
+                        fontSize = 20.sp,
                         letterSpacing = (-0.4).sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MbColors.TextPrimary,
                     )
                     Text(
                         voiceTelemetry.statusText,
-                        fontSize = 13.sp,
+                        fontSize = 12.5.sp,
                         color = MbColors.TextSecondary,
                         textAlign = TextAlign.Center,
                     )
                 }
 
-                if (voiceTelemetry.lastTranscript.isNotBlank()) {
-                    MbCard(containerColor = MbColors.SurfaceElevated) {
-                        Text(
-                            "\"${voiceTelemetry.lastTranscript}\"",
-                            fontSize = 14.5.sp,
-                            color = MbColors.TextPrimary,
-                        )
-                    }
-                }
-
-                // Huge central tactile mic circle
+                // Huge central tactile mic circle -> live real-time transcription!
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(74.dp)
+                        .size(72.dp)
                         .clip(CircleShape)
                         .background(if (isVoiceRunning) MbColors.Danger else MbColors.PureWhite)
                         .border(0.75.dp, MbColors.Border, CircleShape)
                         .mbClickable(pressedScale = 0.92f) {
                             if (isVoiceRunning) vm.stopVoiceMic()
-                            else if (vm.voiceController.hasMicPermission()) vm.startVoiceMic()
+                            else if (vm.voiceController.hasMicPermission()) vm.startLiveVoiceTranscription()
                             else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         },
                 ) {
                     Icon(
                         if (isVoiceRunning) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                        contentDescription = if (isVoiceRunning) "Detener micrófono" else "Hablar",
+                        contentDescription = if (isVoiceRunning) "Detener transcripción" else "Iniciar transcripción",
                         tint = if (isVoiceRunning) MbColors.PureWhite else MbColors.PureBlack,
-                        modifier = Modifier.size(30.dp),
+                        modifier = Modifier.size(29.dp),
                     )
                 }
                 Text(
-                    if (isVoiceRunning) "Toca para detener" else "Toca para hablar",
-                    fontSize = 12.5.sp,
+                    if (isVoiceRunning) "Toca para detener" else "Toca el micrófono para transcribir en tiempo real",
+                    fontSize = 12.sp,
                     color = MbColors.TextSecondary,
                 )
+
+                // Live editable/copyable/clearable transcription workspace
+                MbCard(containerColor = MbColors.SurfaceElevated) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Transcripción en pantalla",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MbColors.TextPrimary,
+                        )
+                        if (voiceTelemetry.partialTranscript.isNotBlank()) {
+                            MbBadge("En vivo", MbColors.Success)
+                        }
+                    }
+
+                    if (voiceTelemetry.partialTranscript.isNotBlank()) {
+                        Text(
+                            "… ${voiceTelemetry.partialTranscript}",
+                            fontSize = 14.sp,
+                            color = MbColors.Success,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    MbTextField(
+                        value = voiceTelemetry.lastTranscript,
+                        onValueChange = { vm.updateVoiceTranscript(it) },
+                        placeholder = "Lo que digas aparecerá aquí al instante. También puedes pegar o editar texto...",
+                        singleLine = false,
+                        minLines = 3,
+                        maxLines = 6,
+                    )
+
+                    val fullLiveText = listOf(voiceTelemetry.lastTranscript, voiceTelemetry.partialTranscript)
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .joinToString(" ")
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        MbSecondaryButton(
+                            text = "Copiar",
+                            enabled = fullLiveText.isNotBlank(),
+                            leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
+                            onClick = {
+                                clipboard.setText(AnnotatedString(fullLiveText))
+                                voiceFeedback = "Transcripción copiada al portapapeles"
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        MbSecondaryButton(
+                            text = "Borrar",
+                            enabled = fullLiveText.isNotBlank(),
+                            leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
+                            onClick = {
+                                vm.clearVoiceTranscript()
+                                voiceFeedback = null
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    MbPrimaryButton(
+                        text = "Enviar al chat",
+                        enabled = fullLiveText.isNotBlank(),
+                        leadingIcon = { Icon(Icons.Rounded.Send, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(15.dp)) },
+                        onClick = {
+                            vm.sendMessage(fullLiveText)
+                            vm.clearVoiceTranscript()
+                            onNavigateTab(0)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    voiceFeedback?.let {
+                        Text(it, fontSize = 12.sp, color = MbColors.Success)
+                    }
+                }
 
                 MbCard(containerColor = MbColors.Surface) {
                     Row(
@@ -494,12 +665,95 @@ fun ImagineAndVoiceScreen(
                     }
                 }
 
+                // Predefined Voice Engine + Downloadable Offline Voice Models underneath
+                MbCard(containerColor = MbColors.Surface) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Motor de voz predefinido", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                            Text("Android STT/TTS + VAD C++20 · listo sin descargas", fontSize = 12.sp, color = MbColors.TextSecondary)
+                        }
+                        MbBadge("Activo ✓", MbColors.Success)
+                    }
+
+                    if (downloadableVoiceModels.isNotEmpty()) {
+                        Text(
+                            "Otros modelos de voz offline disponibles",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MbColors.TextSecondary,
+                        )
+                        downloadableVoiceModels.forEach { vSpec ->
+                            val vProg = downloadProgress[vSpec.id]
+                            val vStatus = downloadStatus[vSpec.id]
+                            val vInstalled = vSpec.id in installedIds
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MbColors.SurfaceElevated)
+                                    .border(0.5.dp, MbColors.BorderSubtle, RoundedCornerShape(14.dp))
+                                    .padding(12.dp),
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(vSpec.displayName, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                                        Text("${vSpec.diskSizeMb} MB · ${vSpec.quantization}", fontSize = 11.5.sp, color = MbColors.TextMuted)
+                                    }
+                                    when {
+                                        vProg != null -> MbSecondaryButton(
+                                            text = "Cancelar",
+                                            onClick = { vm.cancelModelDownload(vSpec.id) },
+                                        )
+                                        vInstalled -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            MbBadge("Instalado", MbColors.Success)
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MbColors.SurfaceSoft)
+                                                    .mbClickable { modelPendingDelete = vSpec },
+                                            ) {
+                                                Icon(Icons.Outlined.Delete, contentDescription = "Eliminar modelo voz", tint = MbColors.TextSecondary, modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                        else -> MbPrimaryButton(
+                                            text = "Descargar",
+                                            onClick = { vm.downloadModel(vSpec) },
+                                        )
+                                    }
+                                }
+                                if (vProg != null) {
+                                    LinearProgressIndicator(
+                                        progress = { vProg },
+                                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                                        color = MbColors.PureWhite,
+                                        trackColor = MbColors.SurfaceSoft,
+                                    )
+                                    if (!vStatus.isNullOrBlank()) {
+                                        Text(vStatus, fontSize = 11.5.sp, color = MbColors.TextSecondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.mbClickable { showAdvancedVoice = !showAdvancedVoice },
                 ) {
                     Text(
-                        if (showAdvancedVoice) "Ocultar diagnóstico" else "Opciones de audio",
+                        if (showAdvancedVoice) "Ocultar opciones avanzadas" else "Modo manos libres VAD C++20",
                         fontSize = 12.5.sp,
                         color = MbColors.TextMuted,
                     )
@@ -518,8 +772,8 @@ fun ImagineAndVoiceScreen(
                             color = MbColors.TextSecondary,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MbSecondaryButton(text = "Dictado rápido", onClick = {
-                                if (vm.voiceController.hasMicPermission()) vm.triggerVoiceDictation()
+                            MbSecondaryButton(text = "Escucha continua VAD", onClick = {
+                                if (vm.voiceController.hasMicPermission()) vm.startVoiceMic()
                                 else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             })
                             if (voiceTelemetry.phase == VoicePipelinePhase.SPEAKING) {

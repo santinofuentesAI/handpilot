@@ -110,11 +110,14 @@ class CodeCalcEndToEndTest {
                     msg.content.contains(expectedFragment),
                     "Prompt '$prompt' expected '$expectedFragment' in output:\n${msg.content}",
                 )
-                assertTrue(msg.executionSteps.size >= 3, "Expected >=3 steps (PLAN/CODE/RESULT) for '$prompt', got ${msg.executionSteps}")
+                assertEquals(3, msg.executionSteps.size, "Expected exact 3 steps (PLAN/CODE/RESULT) with zero loops for '$prompt', got ${msg.executionSteps}")
                 assertEquals("PLAN", msg.executionSteps.first().kind)
                 assertTrue(msg.executionSteps.any { it.kind == "CODE" && it.status == "DONE" })
                 assertEquals("RESULT", msg.executionSteps.last().kind)
             }
+
+            // 0. Exact percentage calculation (user-reported regression check)
+            runAndAssertCode("calcula 20% de 450", "90")
 
             // 1. Restaurant bill split with tip
             runAndAssertCode("dividir 1200 entre 4 personas con 10% propina", "330")

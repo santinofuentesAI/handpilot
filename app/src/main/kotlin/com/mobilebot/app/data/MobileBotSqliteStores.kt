@@ -617,6 +617,10 @@ class MobileBotSqliteStores(context: Context) :
         writableDatabase.insertWithOnConflict("chat_messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    override fun deleteChatMessage(messageId: String) {
+        writableDatabase.delete("chat_messages", "id = ?", arrayOf(messageId))
+    }
+
     override fun deleteChatThread(threadId: String) {
         writableDatabase.delete("chat_messages", "thread_id = ?", arrayOf(threadId))
     }

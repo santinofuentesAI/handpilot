@@ -6,6 +6,7 @@ package com.mobilebot.agent
 interface ChatMessagePersistence {
     fun loadChatMessages(threadId: String): List<ThreadMessage>
     fun saveChatMessage(msg: ThreadMessage)
+    fun deleteChatMessage(messageId: String) {}
     fun deleteChatThread(threadId: String)
 }
 
@@ -24,6 +25,12 @@ class InMemoryChatMessagePersistence : ChatMessagePersistence {
             val list = store.getOrPut(msg.threadId) { mutableListOf() }
             val idx = list.indexOfFirst { it.id == msg.id }
             if (idx >= 0) list[idx] = msg else list += msg
+        }
+    }
+
+    override fun deleteChatMessage(messageId: String) {
+        synchronized(store) {
+            store.values.forEach { list -> list.removeAll { it.id == messageId } }
         }
     }
 
@@ -89,6 +96,20 @@ class BotSessionManager(
             cache[threadId] = fresh
         }
         return fresh
+    }
+
+    fun deleteMessage(bot: BotProfile, messageId: String, persistNow: Boolean = true): List<ThreadMessage> {
+        val threadId = threadIdForBot(bot.id)
+        if (persistNow) {
+            persistence.deleteChatMessage(messageId)
+        }
+        return synchronized(lock) {
+            val current = cache[threadId] ?: persistence.loadChatMessages(threadId)
+            val remaining = current.filterNot { it.id == messageId }
+            val next = if (remaining.isEmpty()) listOf(welcomeMessageFor(bot, threadId)) else remaining
+            cache[threadId] = next
+            next
+        }
     }
 
     fun deleteSession(botId: String, persistNow: Boolean = true) {

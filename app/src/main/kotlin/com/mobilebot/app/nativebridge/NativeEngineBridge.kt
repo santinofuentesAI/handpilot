@@ -50,6 +50,10 @@ class NativeEngineBridge(
 
     val isRealLlamaAvailable: Boolean get() = llamaEngine.isAvailable
 
+    fun cancelLlmGeneration() {
+        llamaEngine.cancel()
+    }
+
     private external fun nativeCreateHost(): Long
     private external fun nativeDestroyHost(ptr: Long)
     private external fun nativeLoadLlm(ptr: Long, modelPath: String, ctxTokens: Int, threads: Int): Boolean

@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mobilebot.runtime.CompatibilityStatus
+import com.mobilebot.runtime.LocalModelSpec
 import com.mobilebot.runtime.ModelCatalog
 import com.mobilebot.runtime.ModelModality
 
@@ -59,6 +60,17 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
     val activeBot = bots.firstOrNull { it.id == selectedBotId } ?: bots.firstOrNull()
     var filterTab by remember { mutableIntStateOf(0) }
     var onlyCompatible by remember { mutableStateOf(false) }
+    var pendingDeleteModel by remember { mutableStateOf<LocalModelSpec?>(null) }
+
+    pendingDeleteModel?.let { spec ->
+        MbConfirmDialog(
+            title = "Eliminar modelo",
+            message = "¿Quieres borrar ${spec.displayName}? Se liberarán ~${spec.diskSizeMb} MB en tu teléfono.",
+            confirmText = "Eliminar",
+            onConfirm = { vm.deleteInstalledModel(spec) },
+            onDismiss = { pendingDeleteModel = null },
+        )
+    }
 
     val starterModels = remember { ModelCatalog.defaultModels.filter { it.isBundledStarter } }
     val downloadableModels = remember { ModelCatalog.defaultModels.filterNot { it.isBundledStarter } }
@@ -266,7 +278,7 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
                                         .size(36.dp)
                                         .clip(RoundedCornerShape(999.dp))
                                         .background(MbColors.SurfaceSoft)
-                                        .mbClickable { vm.deleteInstalledModel(spec) },
+                                        .mbClickable { pendingDeleteModel = spec },
                                 ) {
                                     Icon(Icons.Outlined.Delete, contentDescription = "Borrar modelo", tint = MbColors.TextSecondary, modifier = Modifier.size(17.dp))
                                 }

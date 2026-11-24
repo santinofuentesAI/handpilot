@@ -151,12 +151,14 @@ object StarterLocalAssistant {
 
         // 12. Image creation intent -> invoke generate_image tool
         if ("generate_image" in availableTools &&
-            listOf("genera", "dibuja", "imagen", "foto", "ilustra", "paisaje", "logo").any { it in lower } &&
+            listOf("genera", "dibuja", "imagen", "foto", "ilustra", "paisaje", "logo", "retrato", "pintura", "arte").any { it in lower } &&
+            listOf("genera", "crea", "haz", "dibuja", "ilustra", "diseña", "disena", "pinta", "imagen", "foto", "logo").any { it in lower } &&
             "ocr" !in lower && "nota" !in lower && "quiz" !in lower && "tarjeta" !in lower &&
+            "analiza" !in lower && "qué hay" !in lower && "que hay" !in lower &&
             !listOf("cómo", "como").any { it in lower }
         ) {
             val cleanPrompt = lastUser
-                .replace(Regex("(?i)^(genera|dibuja|crea|haz)(\\s+una?\\s+imagen(\\s+de)?)?\\s*"), "")
+                .replace(Regex("(?i)^(por\\s+favor\\s+)?(genera|generame|genérame|dibuja|dibujame|dibújame|crea|creame|créame|haz|hazme|ilustra|diseña|disena)(\\s+una?\\s+(imagen|foto|ilustraci[oó]n|dibujo|arte)(\\s+de)?)?\\s*"), "")
                 .trim()
                 .ifBlank { lastUser }
             return """<tool_call>{"name":"generate_image","arguments":{"prompt":${jsonString(cleanPrompt)}}}</tool_call>"""
@@ -685,10 +687,21 @@ object StarterLocalAssistant {
     }
 
     private fun parseTurns(chatMlPrompt: String): List<Pair<String, String>> {
-        val regex = Regex("<\\|im_start\\|>(\\w+)\\n([\\s\\S]*?)(?=<\\|im_end\\|>|$)")
-        return regex.findAll(chatMlPrompt).map { m ->
-            m.groupValues[1].lowercase() to m.groupValues[2].trim()
+        val chatMlRegex = Regex("<\\|im_start\\|>(\\w+)\\n([\\s\\S]*?)(?=<\\|im_end\\|>|$)")
+        val chatMlTurns = chatMlRegex.findAll(chatMlPrompt).map { m ->
+            m.groupValues[1].lowercase() to m.groupValues[2]
+                .replace(Regex("(?s)<think>.*?</think>"), "")
+                .trim()
         }.toList()
+        if (chatMlTurns.isNotEmpty()) {
+            // Strip empty trailing `<|im_start|>assistant\n` generation cue so a preceding `tool`
+            // turn is correctly recognized as the last completed turn (prevents infinite tool loops!).
+            return chatMlTurns.dropLastWhile { (it.first == "assistant" || it.first == "model") && it.second.isBlank() }
+        }
+        val gemmaRegex = Regex("<start_of_turn>(\\w+)\\n([\\s\\S]*?)(?=<end_of_turn>|$)")
+        return gemmaRegex.findAll(chatMlPrompt).map { m ->
+            m.groupValues[1].lowercase() to m.groupValues[2].trim()
+        }.toList().dropLastWhile { (it.first == "assistant" || it.first == "model") && it.second.isBlank() }
     }
 
     private fun extractAvailableToolNames(systemText: String): Set<String> {

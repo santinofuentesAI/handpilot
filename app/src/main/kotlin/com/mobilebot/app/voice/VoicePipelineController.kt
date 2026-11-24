@@ -41,8 +41,9 @@ enum class VoicePipelinePhase {
 data class VoiceUiTelemetry(
     val phase: VoicePipelinePhase = VoicePipelinePhase.IDLE,
     val waveLevel: Double = 0.0,
-    val statusText: String = "Voz lista (Silero VAD + Moonshine/Android STT + Piper/Android TTS)",
+    val statusText: String = "Listo para transcribir en vivo (Motor Android + VAD C++20)",
     val lastTranscript: String = "",
+    val partialTranscript: String = "",
     val ttsReady: Boolean = false,
     val bargeInCount: Int = 0,
     val lastWavPath: String? = null,
@@ -222,13 +223,33 @@ class VoicePipelineController(
     fun stopListening() {
         captureJob?.cancel()
         captureJob = null
+        mainHandler.post {
+            runCatching { speechRecognizer?.stopListening() }
+            runCatching { speechRecognizer?.cancel() }
+        }
         if (_telemetry.value.phase != VoicePipelinePhase.SPEAKING) {
             _telemetry.value = _telemetry.value.copy(
                 phase = VoicePipelinePhase.IDLE,
                 waveLevel = 0.0,
+                partialTranscript = "",
                 statusText = "Escucha detenida.",
             )
         }
+    }
+
+    fun updateTranscriptText(text: String) {
+        _telemetry.value = _telemetry.value.copy(
+            lastTranscript = text,
+            partialTranscript = "",
+        )
+    }
+
+    fun clearTranscript() {
+        _telemetry.value = _telemetry.value.copy(
+            lastTranscript = "",
+            partialTranscript = "",
+            statusText = "Transcripción limpia. Toca el micrófono para hablar.",
+        )
     }
 
     fun speakReply(text: String) {
@@ -257,22 +278,45 @@ class VoicePipelineController(
         )
     }
 
-    fun triggerAndroidOfflineSttFallback() {
+    /**
+     * Real-time live speech transcription via Android's built-in SpeechRecognizer:
+     * streams partial words live to [VoiceUiTelemetry.partialTranscript] and appends finalized
+     * phrases into [VoiceUiTelemetry.lastTranscript] so users can copy, edit, paste, clear, or send.
+     */
+    fun triggerAndroidOfflineSttFallback(autoSendToChat: Boolean = true) {
+        if (!hasMicPermission()) {
+            _telemetry.value = _telemetry.value.copy(
+                phase = VoicePipelinePhase.PERMISSION_REQUIRED,
+                statusText = "Concede permiso de micrófono para transcribir tu voz.",
+            )
+            return
+        }
         mainHandler.post {
             if (!SpeechRecognizer.isRecognitionAvailable(context)) {
                 _telemetry.value = _telemetry.value.copy(
-                    statusText = "SpeechRecognizer no instalado; descarga Moonshine o SenseVoice en Bots/Modelos.",
+                    phase = VoicePipelinePhase.IDLE,
+                    statusText = "Reconocimiento de voz Android no disponible; descarga un modelo de voz offline abajo.",
                 )
                 return@post
             }
-            speechRecognizer?.destroy()
+            captureJob?.cancel()
+            captureJob = null
+            runCatching { speechRecognizer?.destroy() }
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
                 setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
-                        _telemetry.value = _telemetry.value.copy(phase = VoicePipelinePhase.LISTENING, statusText = "Habla ahora (Android STT)...")
+                        _telemetry.value = _telemetry.value.copy(
+                            phase = VoicePipelinePhase.LISTENING,
+                            partialTranscript = "",
+                            statusText = "Escuchando en tiempo real... habla ahora",
+                        )
                     }
                     override fun onBeginningOfSpeech() {
-                        _telemetry.value = _telemetry.value.copy(phase = VoicePipelinePhase.SPEECH_ACTIVE, waveLevel = 0.72)
+                        _telemetry.value = _telemetry.value.copy(
+                            phase = VoicePipelinePhase.SPEECH_ACTIVE,
+                            waveLevel = 0.72,
+                            statusText = "Transcribiendo en vivo...",
+                        )
                     }
                     override fun onRmsChanged(rmsdB: Float) {
                         val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f).toDouble()
@@ -280,30 +324,62 @@ class VoicePipelineController(
                     }
                     override fun onBufferReceived(buffer: ByteArray?) {}
                     override fun onEndOfSpeech() {
-                        _telemetry.value = _telemetry.value.copy(phase = VoicePipelinePhase.TRANSCRIBING, waveLevel = 0.15)
+                        _telemetry.value = _telemetry.value.copy(
+                            phase = VoicePipelinePhase.TRANSCRIBING,
+                            waveLevel = 0.15,
+                            statusText = "Finalizando transcripción...",
+                        )
                     }
                     override fun onError(error: Int) {
-                        _telemetry.value = _telemetry.value.copy(phase = VoicePipelinePhase.IDLE, waveLevel = 0.0, statusText = "STT código $error")
-                    }
-                    override fun onResults(results: Bundle?) {
-                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                        val msg = when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH -> "No entendí lo que dijiste. Toca el micrófono e intenta de nuevo."
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No se detectó voz. Toca el micrófono cuando estés listo."
+                            SpeechRecognizer.ERROR_AUDIO -> "Error de micrófono. Verifica que otra app no lo esté usando."
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                                "Sin conexión para STT del sistema. Descarga un modelo de voz offline abajo."
+                            else -> "Dictado pausado (código $error)."
+                        }
                         _telemetry.value = _telemetry.value.copy(
                             phase = VoicePipelinePhase.IDLE,
                             waveLevel = 0.0,
-                            lastTranscript = spoken,
-                            statusText = if (spoken.isNotBlank()) "Transcrito: $spoken" else "Sin transcripción.",
+                            partialTranscript = "",
+                            statusText = msg,
                         )
-                        if (spoken.isNotBlank()) onRecognizedCommand(spoken)
+                    }
+                    override fun onResults(results: Bundle?) {
+                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                        val previous = _telemetry.value.lastTranscript.trim()
+                        val combined = when {
+                            spoken.isBlank() -> previous
+                            autoSendToChat || previous.isBlank() -> spoken
+                            else -> "$previous $spoken"
+                        }
+                        _telemetry.value = _telemetry.value.copy(
+                            phase = VoicePipelinePhase.IDLE,
+                            waveLevel = 0.0,
+                            lastTranscript = combined,
+                            partialTranscript = "",
+                            statusText = if (spoken.isNotBlank()) "Listo · puedes copiar, editar o enviar al chat" else "Sin transcripción.",
+                        )
+                        if (autoSendToChat && spoken.isNotBlank()) {
+                            onRecognizedCommand(spoken)
+                        }
                     }
                     override fun onPartialResults(partialResults: Bundle?) {
-                        val part = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                        if (part.isNotBlank()) _telemetry.value = _telemetry.value.copy(lastTranscript = part)
+                        val part = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                        if (part.isNotBlank()) {
+                            _telemetry.value = _telemetry.value.copy(
+                                phase = VoicePipelinePhase.SPEECH_ACTIVE,
+                                partialTranscript = part,
+                                statusText = "Transcribiendo en vivo...",
+                            )
+                        }
                     }
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 })
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-MX")
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
                     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 }

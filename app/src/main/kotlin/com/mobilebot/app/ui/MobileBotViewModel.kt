@@ -173,6 +173,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     val modelHubFeedback: StateFlow<String?> = _modelHubFeedback.asStateFlow()
 
     private val activeDownloadJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
+    private var activeTurnJob: kotlinx.coroutines.Job? = null
 
     // Local Book Study RAG (PDF / EPUB / TXT / MD offline)
     val ragBooks: StateFlow<List<IndexedBook>> = c.memoryEngine.books
@@ -433,13 +434,23 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         _interruptedCheckpoints.value = c.checkpointStore.listInterrupted()
     }
 
+    fun cancelActiveTurn() {
+        c.nativeBridge.cancelLlmGeneration()
+        activeTurnJob?.cancel()
+        activeTurnJob = null
+        _isBusy.value = false
+        _busyBotId.value = null
+        AgentForegroundService.stop(getApplication())
+    }
+
     private fun executePromptForTargets(
         promptToSend: String,
         attachments: List<String>,
         sessionBot: BotProfile = currentBot(),
     ) {
         val threadId = BotSessionManager.threadIdForBot(sessionBot.id)
-        viewModelScope.launch {
+        activeTurnJob?.cancel()
+        activeTurnJob = viewModelScope.launch {
             _isBusy.value = true
             _busyBotId.value = sessionBot.id
             AgentForegroundService.start(getApplication(), "Procesando turno...")
@@ -504,6 +515,15 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
             _messages.value = updatedThread
         }
         viewModelScope.launch(Dispatchers.IO) { c.db.saveChatMessage(normalized) }
+    }
+
+    fun deleteChatMessage(messageId: String) {
+        val activeBot = currentBot()
+        val updated = sessionManager.deleteMessage(activeBot, messageId, persistNow = false)
+        _messages.value = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            c.db.deleteChatMessage(messageId)
+        }
     }
 
     fun clearChatThread() {
@@ -774,8 +794,11 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun startVoiceMic(): Boolean = voiceController.startListening()
+    fun startLiveVoiceTranscription() = voiceController.triggerAndroidOfflineSttFallback(autoSendToChat = false)
     fun stopVoiceMic() = voiceController.stopListening()
-    fun triggerVoiceDictation() = voiceController.triggerAndroidOfflineSttFallback()
+    fun triggerVoiceDictation(autoSendToChat: Boolean = true) = voiceController.triggerAndroidOfflineSttFallback(autoSendToChat = autoSendToChat)
+    fun updateVoiceTranscript(text: String) = voiceController.updateTranscriptText(text)
+    fun clearVoiceTranscript() = voiceController.clearTranscript()
     fun runDiagnosticVadPulse() = voiceController.runDiagnosticVadPulse()
     fun interruptVoice() = voiceController.interruptTtsForBargeIn()
 
@@ -1640,6 +1663,24 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         if (file.isFile) {
             _imagineResultFile.value = file
             _imagineOutput.value = "Mostrando de galería: ${file.name}"
+        }
+    }
+
+    fun deleteGeneratedImage(file: File) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val deleted = runCatching { file.delete() }.getOrDefault(false)
+            if (_imagineResultFile.value?.absolutePath == file.absolutePath) {
+                _imagineResultFile.value = null
+            }
+            if (_imagineInitImage.value?.absolutePath == file.absolutePath) {
+                _imagineInitImage.value = null
+            }
+            if (_pendingChatImage.value?.absolutePath == file.absolutePath) {
+                pendingChatImageByBot.remove(_selectedBotId.value)
+                _pendingChatImage.value = null
+            }
+            refreshWorkspace()
+            _imagineOutput.value = if (deleted) "Imagen eliminada (${file.name})." else "No se pudo eliminar la imagen."
         }
     }
 

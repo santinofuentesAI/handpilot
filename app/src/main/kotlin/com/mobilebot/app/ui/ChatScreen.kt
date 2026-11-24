@@ -46,6 +46,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
@@ -53,8 +54,10 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -63,6 +66,7 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
@@ -168,6 +172,8 @@ fun ChatScreen(
     var input by remember { mutableStateOf("") }
     var showTechDetails by remember { mutableStateOf(false) }
     var showCreateBotDialog by remember { mutableStateOf(false) }
+    var confirmClearChat by remember { mutableStateOf(false) }
+    var previewImageFile by remember { mutableStateOf<File?>(null) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
 
     val clipboard = LocalClipboardManager.current
@@ -208,6 +214,34 @@ fun ChatScreen(
                     glowConfig = glow,
                 )
                 showCreateBotDialog = false
+            },
+        )
+    }
+
+    if (confirmClearChat) {
+        MbConfirmDialog(
+            title = "Reiniciar conversación",
+            message = "¿Borrar el historial actual de ${selectedBot.name}? Tus otros bots conservarán sus chats intactos.",
+            confirmText = "Borrar chat",
+            onConfirm = {
+                vm.clearChatThread()
+                actionFeedback = "Conversación reiniciada"
+            },
+            onDismiss = { confirmClearChat = false },
+        )
+    }
+
+    previewImageFile?.let { imgFile ->
+        MbImagePreviewDialog(
+            file = imgFile,
+            onDismiss = { previewImageFile = null },
+            onSaveToGallery = {
+                vm.saveImageToDeviceGallery(imgFile)
+                actionFeedback = "Guardada en Pictures/MobileBot"
+            },
+            onDelete = {
+                vm.deleteGeneratedImage(imgFile)
+                actionFeedback = "Imagen eliminada"
             },
         )
     }
@@ -321,9 +355,13 @@ fun ChatScreen(
                     MbSecondaryButton(
                         text = "Nueva conversación",
                         onClick = {
-                            vm.clearChatThread()
-                            actionFeedback = "Conversación reiniciada"
                             scope.launch { drawerState.close() }
+                            if (messages.size > 1) {
+                                confirmClearChat = true
+                            } else {
+                                vm.clearChatThread()
+                                actionFeedback = "Conversación lista"
+                            }
                         },
                         leadingIcon = {
                             Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
@@ -534,6 +572,15 @@ fun ChatScreen(
                     }
                     item {
                         MbPillChip(
+                            text = "Generar imagen",
+                            leadingIcon = {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp))
+                            },
+                            onClick = { vm.sendMessage("genera una imagen de un paisaje futurista nocturno con montañas") },
+                        )
+                    }
+                    item {
+                        MbPillChip(
                             text = "Plantilla de correo",
                             onClick = { vm.sendMessage("plantilla de correo") },
                         )
@@ -599,7 +646,7 @@ fun ChatScreen(
                                         lineHeight = 22.sp,
                                         color = MbColors.TextPrimary,
                                     )
-                                    MessageAttachments(msg.attachmentPaths)
+                                    MessageAttachments(msg.attachmentPaths, onOpenImage = { previewImageFile = it })
                                 }
                             }
                         } else {
@@ -646,7 +693,16 @@ fun ChatScreen(
                                     lineHeight = 23.5.sp,
                                     color = MbColors.TextPrimary,
                                 )
-                                MessageAttachments(msg.attachmentPaths)
+                                MessageAttachments(msg.attachmentPaths, onOpenImage = { previewImageFile = it })
+                                if ("Falta descargar el modelo real" in msg.content) {
+                                    MbPillChip(
+                                        text = "Instalar motor de imágenes",
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(14.dp))
+                                        },
+                                        onClick = { onNavigateTab(2) },
+                                    )
+                                }
                                 // Quiet monochrome action bar
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -692,6 +748,17 @@ fun ChatScreen(
                                             vm.voiceController.speakReply(msg.content)
                                         },
                                     )
+                                    if (!msg.id.startsWith("welcome_")) {
+                                        Icon(
+                                            Icons.Outlined.Delete,
+                                            contentDescription = "Borrar mensaje",
+                                            tint = MbColors.TextMuted,
+                                            modifier = Modifier.size(16.dp).mbClickable(pressedScale = 0.88f) {
+                                                vm.deleteChatMessage(msg.id)
+                                                actionFeedback = "Mensaje borrado"
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -758,7 +825,10 @@ fun ChatScreen(
                                 item {
                                     MbPillChip(
                                         text = "Nueva conversación",
-                                        onClick = { vm.clearChatThread() },
+                                        onClick = {
+                                            if (messages.size > 1) confirmClearChat = true
+                                            else vm.clearChatThread()
+                                        },
                                     )
                                 }
                             }
@@ -1013,20 +1083,42 @@ fun ChatScreen(
                             ) {
                                 Icon(Icons.Rounded.Mic, contentDescription = null, tint = MbColors.TextSecondary, modifier = Modifier.size(18.dp))
                             }
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(if (canSend) MbColors.PureWhite else MbColors.SurfaceSoft)
-                                    .mbClickable(enabled = canSend, pressedScale = 0.92f) { triggerSend() },
-                            ) {
-                                Icon(
-                                    Icons.Rounded.ArrowUpward,
-                                    contentDescription = "Enviar",
-                                    tint = if (canSend) MbColors.PureBlack else MbColors.TextMuted,
-                                    modifier = Modifier.size(19.dp),
-                                )
+                            if (isCurrentBotBusy) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(MbColors.PureWhite)
+                                        .mbClickable(pressedScale = 0.92f) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            vm.cancelActiveTurn()
+                                            actionFeedback = "Generación detenida"
+                                        },
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Stop,
+                                        contentDescription = "Cancelar generación",
+                                        tint = MbColors.PureBlack,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(if (canSend) MbColors.PureWhite else MbColors.SurfaceSoft)
+                                        .mbClickable(enabled = canSend, pressedScale = 0.92f) { triggerSend() },
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.ArrowUpward,
+                                        contentDescription = "Enviar",
+                                        tint = if (canSend) MbColors.PureBlack else MbColors.TextMuted,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1063,39 +1155,49 @@ private fun ExecutionStepsDisclosure(
 ) {
     var expanded by remember(steps) { mutableStateOf(false) }
     val hasCode = steps.any { it.kind == "CODE" }
+    val hasImage = steps.any { "imagen" in it.title.lowercase() }
     val totalMs = steps.sumOf { it.durationMs }
     val summaryLabel = buildString {
-        append(if (hasCode) "Código ejecutado" else "Proceso verificado")
-        append(" · ${steps.size} pasos")
-        if (totalMs > 0L) append(" · ${totalMs} ms")
+        append(
+            when {
+                hasImage -> "Generó imagen"
+                hasCode -> "Calculó con código"
+                else -> "Usó herramientas"
+            }
+        )
+        if (totalMs > 0L) {
+            append(if (totalMs >= 1000L) " · ${"%.1f".format(totalMs / 1000.0)} s" else " · $totalMs ms")
+        }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Ultra-clean 1-line inline sentence when collapsed; expands smoothly ONLY if tapped
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(MbColors.SurfaceElevated)
-                .border(0.75.dp, MbColors.Border, RoundedCornerShape(999.dp))
-                .mbClickable(pressedScale = 0.97f) { expanded = !expanded }
-                .padding(horizontal = 11.dp, vertical = 6.dp),
+                .mbClickable(pressedScale = 0.98f) { expanded = !expanded }
+                .padding(vertical = 2.dp),
         ) {
             Icon(
-                if (hasCode) Icons.Rounded.Code else Icons.Rounded.Build,
+                when {
+                    hasImage -> Icons.Rounded.AutoAwesome
+                    hasCode -> Icons.Rounded.Code
+                    else -> Icons.Rounded.Build
+                },
                 contentDescription = null,
-                tint = MbColors.TextSecondary,
-                modifier = Modifier.size(14.dp),
+                tint = MbColors.TextMuted,
+                modifier = Modifier.size(13.dp),
             )
             Text(
                 summaryLabel,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = MbColors.TextSecondary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Normal,
+                color = MbColors.TextMuted,
             )
             Icon(
-                if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                contentDescription = null,
+                if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ChevronRight,
+                contentDescription = if (expanded) "Ocultar pasos" else "Ver pasos",
                 tint = MbColors.TextMuted,
                 modifier = Modifier.size(15.dp),
             )
@@ -1251,21 +1353,30 @@ private fun AnnotatedString.Builder.appendFormattedInline(text: String) {
 }
 
 @Composable
-private fun MessageAttachments(paths: List<String>) {
+private fun MessageAttachments(
+    paths: List<String>,
+    onOpenImage: ((File) -> Unit)? = null,
+) {
     if (paths.isEmpty()) return
     for (att in paths) {
         val f = remember(att) { File(att) }
-        val bmp = remember(att) { BitmapCodec.loadBitmap(f)?.asImageBitmap() }
+        val bmp = remember(att, f.lastModified()) { BitmapCodec.loadBitmap(f)?.asImageBitmap() }
         if (bmp != null) {
-            Image(
-                bitmap = bmp,
-                contentDescription = f.name,
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(190.dp)
-                    .clip(RoundedCornerShape(14.dp)),
-                contentScale = ContentScale.Crop,
-            )
+                    .height(210.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .border(0.75.dp, MbColors.Border, RoundedCornerShape(16.dp))
+                    .mbClickable(pressedScale = 0.98f) { onOpenImage?.invoke(f) },
+            ) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = f.name,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
         } else {
             MbBadge(text = f.name, color = MbColors.TextSecondary)
         }

@@ -60,7 +60,8 @@ class ToolFilter {
                 val overlap = queryTokens.count { q -> docTokens.any { d -> d.startsWith(q) || q.startsWith(d) } }
                 val exactNameBoost = if (tool.spec.name.lowercase() in userPrompt.lowercase()) 4 else 0
                 val calcBoost = if (tool.spec.name == "code_calc" && looksLikeComputeOrVerify(userPrompt)) 6 else 0
-                tool to (overlap + exactNameBoost + calcBoost)
+                val imgBoost = if (tool.spec.name == "generate_image" && looksLikeImageGen(userPrompt)) 7 else 0
+                tool to (overlap + exactNameBoost + calcBoost + imgBoost)
             }
             .sortedByDescending { it.second }
             .take(maxTools)
@@ -76,6 +77,17 @@ class ToolFilter {
             "dividir", "repartir", "entre", "regla de 3", "cuestan", "préstamo", "prestamo",
             "cuota", "ahorro", "imc", "primo", "verifica", "convierte", "promedio", "media",
             "mediana", "suma", "raíz", "raiz", "por ", "elevado", "edad", "nac",
+        )
+        return cues.any { it in lower }
+    }
+
+    private fun looksLikeImageGen(prompt: String): Boolean {
+        val lower = prompt.lowercase()
+        if ("ocr" in lower || "analiza" in lower || "qué hay" in lower || "que hay" in lower) return false
+        val cues = listOf(
+            "genera una imagen", "genera imagen", "crea una imagen", "crea imagen",
+            "haz una imagen", "hazme una imagen", "dibuja", "ilustra", "diseña un logo",
+            "logo de", "retrato de", "paisaje de", "imagen de",
         )
         return cues.any { it in lower }
     }

@@ -269,6 +269,7 @@ class AgentOrchestrator(
 
         var lastTaint = TaintOrigin.TRUSTED_USER
         var finalText = ""
+        var lastToolOutput = ""
         val producedAttachments = mutableListOf<String>()
 
         for (step in 0 until maxSteps) {
@@ -430,6 +431,9 @@ class AgentOrchestrator(
             }
 
             producedAttachments += execResult.artifactsProduced
+            if (execResult.output.isNotBlank()) {
+                lastToolOutput = execResult.output.trim()
+            }
             if (PromptGuard.isUntrusted(execResult.taint)) {
                 lastTaint = execResult.taint
             }
@@ -440,7 +444,7 @@ class AgentOrchestrator(
         }
 
         if (finalText.isBlank()) {
-            finalText = "Completé los pasos de herramientas solicitados."
+            finalText = lastToolOutput.ifBlank { "Completé los pasos solicitados." }
         }
         val finalSteps = if (recordedSteps.any { it.kind == "CODE" || it.kind == "TOOL" }) {
             pushStep(
