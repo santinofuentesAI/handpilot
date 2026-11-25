@@ -460,16 +460,25 @@ class AppContainer(val app: Application) {
         },
     )
 
+    val customModelRegistry = com.mobilebot.app.data.CustomModelRegistry(
+        db = db,
+        modelsDir = modelsDir,
+    )
+
     val allTools: List<AgentTool> =
         SandboxToolRegistry.buildTools(workspace, shellEngine, mobileBrowser) + extraEcosystemTools
 
-    val localBackend = LocalSlotLlmBackend(slotOrchestrator, ocrExtractor = visionOcr)
+    val localBackend = LocalSlotLlmBackend(
+        orchestrator = slotOrchestrator,
+        ocrExtractor = visionOcr,
+        catalogProvider = { customModelRegistry.allModels() },
+    )
     val apiBackend = HttpApiLlmBackend()
     val brainRouter = HybridBrainRouter(localBackend, apiBackend, profiler, calibrator)
 
     suspend fun synthesizeTextWithBot(bot: BotProfile, prompt: String): String? {
         val backend = brainRouter.chooseBackend(bot.brainConfig, "book_study", prompt.length)
-        val localSpec = ModelCatalog.defaultModels.firstOrNull { it.id == bot.brainConfig.localModelId }
+        val localSpec = customModelRegistry.findById(bot.brainConfig.localModelId)
         if (backend is LocalSlotLlmBackend && (localSpec == null || localSpec.isBundledStarter)) {
             return null
         }
@@ -570,11 +579,12 @@ class MobileBotApplication : Application() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        // Ordered from highest Android constant (BACKGROUND=40) down to RUNNING_LOW (10) so UI_HIDDEN/BACKGROUND aren't shadowed!
         @Suppress("DEPRECATION")
         val mapped = when {
-            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> TrimMemoryLevel.RUNNING_CRITICAL
             level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> TrimMemoryLevel.BACKGROUND
             level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> TrimMemoryLevel.UI_HIDDEN
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> TrimMemoryLevel.RUNNING_CRITICAL
             else -> TrimMemoryLevel.RUNNING_LOW
         }
         appScope.launch {

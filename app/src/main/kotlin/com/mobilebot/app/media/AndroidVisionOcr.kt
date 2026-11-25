@@ -32,12 +32,20 @@ data class ImportedImageFiles(
  */
 object BitmapCodec {
 
-    fun loadBitmap(file: File): Bitmap? {
+    fun loadBitmap(file: File, maxSidePx: Int = 1280): Bitmap? {
         if (!file.isFile || file.length() <= 0L) return null
         if (file.extension.equals("ppm", ignoreCase = true)) {
             return decodeP6Ppm(file)
         }
-        return runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, maxSidePx)
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+        }.getOrNull()
     }
 
     fun importUriToWorkspaceImage(
@@ -47,8 +55,17 @@ object BitmapCodec {
         maxSidePx: Int = 512,
     ): ImportedImageFiles? {
         if (!destDir.exists()) destDir.mkdirs()
+        // Two-pass bounds + inSampleSize decode so 12-50 MP phone camera photos never OOM 4 GB phones!
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        }
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, maxSidePx.coerceAtLeast(512))
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
         val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream)
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
         } ?: return null
 
         val maxDim = max(decoded.width, decoded.height).coerceAtLeast(1)
@@ -71,6 +88,16 @@ object BitmapCodec {
         writeBitmapAsP6Ppm(resized, ppmFile)
         if (resized !== decoded) decoded.recycle()
         return ImportedImageFiles(pngFile = pngFile, ppmFile = ppmFile, width = dstW, height = dstH)
+    }
+
+    private fun computeSampleSize(srcW: Int, srcH: Int, reqMaxSide: Int): Int {
+        if (srcW <= 0 || srcH <= 0 || reqMaxSide <= 0) return 1
+        var sample = 1
+        val maxSide = max(srcW, srcH)
+        while ((maxSide / sample) > reqMaxSide * 2) {
+            sample *= 2
+        }
+        return sample.coerceAtLeast(1)
     }
 
     fun ensurePpmForImg2Img(sourceFile: File, scratchDir: File): File? {

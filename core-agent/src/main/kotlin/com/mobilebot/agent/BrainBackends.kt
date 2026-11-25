@@ -9,6 +9,7 @@ import com.mobilebot.runtime.NativeModelHandle
 import com.mobilebot.selfimprove.ModelCalibrator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.serialization.Serializable
@@ -137,15 +138,17 @@ class LocalSlotLlmBackend(
     private val orchestrator: ModelSlotOrchestrator,
     private val catalog: List<LocalModelSpec> = ModelCatalog.defaultModels,
     private val ocrExtractor: OcrExtractor? = null,
+    private val catalogProvider: (() -> List<LocalModelSpec>)? = null,
 ) : LlmBackend {
     override val backendName: String = "local_llama_cpp"
 
-    override fun streamCompletion(request: LlmRequest, config: BotBrainConfig): Flow<LlmStreamEvent> = flow {
+    override fun streamCompletion(request: LlmRequest, config: BotBrainConfig): Flow<LlmStreamEvent> = channelFlow {
+        val activeCatalog = catalogProvider?.invoke() ?: catalog
         val lastImageMsg = request.messages.lastOrNull { it.imagePaths.isNotEmpty() }
         val activeImagePath = lastImageMsg?.imagePaths?.lastOrNull()
 
         if (activeImagePath != null) {
-            val vlmSpec = catalog.firstOrNull { it.slotType == HeavySlotType.VISION_VLM }
+            val vlmSpec = activeCatalog.firstOrNull { it.slotType == HeavySlotType.VISION_VLM }
                 ?: ModelCatalog.recommendedVisionModel()
             val started = System.nanoTime()
             val ocrText = ocrExtractor?.extractText(File(activeImagePath))?.getOrNull()?.takeIf { it.isNotBlank() }
@@ -168,8 +171,8 @@ class LocalSlotLlmBackend(
             result.fold(
                 onSuccess = { fullText ->
                     val elapsedSec = ((System.nanoTime() - started) / 1_000_000_000.0).coerceAtLeast(0.01)
-                    emit(LlmStreamEvent.TokenDelta(fullText))
-                    emit(
+                    send(LlmStreamEvent.TokenDelta(fullText))
+                    send(
                         LlmStreamEvent.Completed(
                             fullText = fullText,
                             parsedToolCall = ToolCallParser.extract(fullText),
@@ -178,17 +181,18 @@ class LocalSlotLlmBackend(
                         )
                     )
                 },
-                onFailure = { err -> emit(LlmStreamEvent.Failed(err)) },
+                onFailure = { err -> send(LlmStreamEvent.Failed(err)) },
             )
-            return@flow
+            return@channelFlow
         }
 
-        val spec = catalog.firstOrNull { it.id == config.localModelId }
+        val spec = activeCatalog.firstOrNull { it.id == config.localModelId }
             ?: ModelCatalog.recommendedTextModel(com.mobilebot.runtime.DeviceTier.TIER_ULTRA_LITE)
 
         val prompt = buildPromptForModel(spec.id, request.messages, request.tools)
         val started = System.nanoTime()
         var tokenCount = 0
+        var streamedAny = false
 
         val result = orchestrator.withSlot(HeavySlotType.TEXT_LLM, spec) { handle ->
             val llama = handle as? LocalLlamaBridge
@@ -198,16 +202,22 @@ class LocalSlotLlmBackend(
                 gbnfGrammar = request.gbnfGrammar,
                 maxTokens = request.maxTokens,
                 temperature = config.temperature.toFloat(),
-            ) {
+            ) { token ->
                 tokenCount++
+                if (token.isNotEmpty()) {
+                    streamedAny = true
+                    trySend(LlmStreamEvent.TokenDelta(token))
+                }
             }
         }
 
         result.fold(
             onSuccess = { fullText ->
                 val elapsedSec = ((System.nanoTime() - started) / 1_000_000_000.0).coerceAtLeast(0.01)
-                emit(LlmStreamEvent.TokenDelta(fullText))
-                emit(
+                if (!streamedAny && fullText.isNotEmpty()) {
+                    send(LlmStreamEvent.TokenDelta(fullText))
+                }
+                send(
                     LlmStreamEvent.Completed(
                         fullText = fullText,
                         parsedToolCall = ToolCallParser.extract(fullText),
@@ -216,7 +226,7 @@ class LocalSlotLlmBackend(
                     )
                 )
             },
-            onFailure = { err -> emit(LlmStreamEvent.Failed(err)) },
+            onFailure = { err -> send(LlmStreamEvent.Failed(err)) },
         )
     }.flowOn(Dispatchers.Default)
 

@@ -71,6 +71,7 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
     val selectedId by vm.selectedBotId.collectAsState()
     val configFeedback by vm.botConfigFeedback.collectAsState()
     val installedIds by vm.installedModelIds.collectAsState()
+    val customModels by vm.customModels.collectAsState()
 
     val selectedBot = bots.firstOrNull { it.id == selectedId } ?: bots.first()
     val selectedTheme = themes[selectedBot.id] ?: BotAvatarTheme()
@@ -90,8 +91,8 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
     var temperature by remember(selectedBot.id) { mutableDoubleStateOf(selectedBot.brainConfig.temperature) }
     var maxTokens by remember(selectedBot.id) { mutableIntStateOf(selectedBot.brainConfig.maxTokens) }
 
-    val localTextModels = remember {
-        ModelCatalog.defaultModels.filter { it.modality == ModelModality.TEXT_LLM }
+    val localTextModels = remember(customModels) {
+        (ModelCatalog.defaultModels + customModels).filter { it.modality == ModelModality.TEXT_LLM }
     }
 
     if (showCreateBotDialog) {

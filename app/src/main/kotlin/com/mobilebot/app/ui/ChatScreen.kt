@@ -118,6 +118,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.mobilebot.agent.AgentExecutionStep
 import com.mobilebot.agent.BrainMode
+import com.mobilebot.agent.ChatThreadSummary
 import com.mobilebot.agent.ThreadMessage
 import com.mobilebot.app.avatar.ProceduralAvatar
 import com.mobilebot.app.media.BitmapCodec
@@ -153,6 +154,9 @@ fun ChatScreen(
     val liveStreamingText by vm.liveStreamingText.collectAsState()
     val lastTokensPerSec by vm.lastTokensPerSec.collectAsState()
     val installedIds by vm.installedModelIds.collectAsState()
+    val customModels by vm.customModels.collectAsState()
+    val botThreads by vm.botThreads.collectAsState()
+    val activeThreadId by vm.activeThreadId.collectAsState()
     val pendingApprovals by vm.c.approvalBroker.pendingApprovals.collectAsState()
     val profile by vm.deviceProfile.collectAsState()
     val activeSlot by vm.c.slotOrchestrator.activeSlot.collectAsState()
@@ -191,14 +195,15 @@ fun ChatScreen(
     var showSearchBar by remember { mutableStateOf(false) }
     var chatSearchQuery by remember { mutableStateOf("") }
     var editingUserMsg by remember { mutableStateOf<ThreadMessage?>(null) }
+    var threadPendingDelete by remember { mutableStateOf<ChatThreadSummary?>(null) }
     var showCreateBotDialog by remember { mutableStateOf(false) }
     var confirmClearChat by remember { mutableStateOf(false) }
     var previewImageFile by remember { mutableStateOf<File?>(null) }
     var viewerBook by remember { mutableStateOf<IndexedBook?>(null) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
 
-    val installedTextModels = remember(installedIds) {
-        ModelCatalog.defaultModels.filter {
+    val installedTextModels = remember(installedIds, customModels) {
+        (ModelCatalog.defaultModels + customModels).filter {
             it.modality == ModelModality.TEXT_LLM && (it.isBundledStarter || it.id in installedIds)
         }
     }
@@ -293,6 +298,19 @@ fun ChatScreen(
         )
     }
 
+    threadPendingDelete?.let { thr ->
+        MbConfirmDialog(
+            title = "Eliminar conversación",
+            message = "¿Borrar el chat '${thr.title}' de ${selectedBot.name}? Tus otras conversaciones seguirán guardadas.",
+            confirmText = "Eliminar",
+            onConfirm = {
+                vm.deleteChatThreadById(thr.threadId)
+                actionFeedback = "Conversación eliminada"
+            },
+            onDismiss = { threadPendingDelete = null },
+        )
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -313,12 +331,12 @@ fun ChatScreen(
                     )
                     HorizontalDivider(thickness = 0.5.dp, color = MbColors.BorderSubtle)
 
-                    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LazyColumn(modifier = Modifier.weight(0.48f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(bots, key = { it.id }) { bot ->
                             val bTheme = themes[bot.id] ?: BotAvatarTheme()
                             val isSelected = bot.id == selectedBot.id
                             val st = visualStates[bot.id] ?: "idle"
-                            val botMsgCount = remember(bot.id, messages.size, selectedId) {
+                            val botMsgCount = remember(bot.id, messages.size, selectedId, botThreads.size) {
                                 vm.botConversationMessageCount(bot.id)
                             }
                             Row(
@@ -332,20 +350,20 @@ fun ChatScreen(
                                         vm.selectBot(bot.id)
                                         scope.launch { drawerState.close() }
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
                             ) {
                                 ProceduralAvatar(
                                     config = vm.c.avatarConfig,
                                     state = st,
                                     theme = bTheme,
                                     seed = bot.avatarSeed,
-                                    size = 34.dp,
+                                    size = 32.dp,
                                     maxFps = 24,
                                     raySamples = 96,
                                     includeHalo = false,
                                     interactive = false,
                                 )
-                                Spacer(Modifier.width(12.dp))
+                                Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         bot.name,
@@ -377,7 +395,7 @@ fun ChatScreen(
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                                         )
                                     }
-                                    Spacer(Modifier.width(8.dp))
+                                    Spacer(Modifier.width(6.dp))
                                 }
                                 if (isSelected) {
                                     Box(Modifier.size(7.dp).clip(CircleShape).background(MbColors.PureWhite))
@@ -388,6 +406,143 @@ fun ChatScreen(
 
                     HorizontalDivider(thickness = 0.5.dp, color = MbColors.BorderSubtle)
 
+                    // Multi-Thread Chat History for the Active Bot (ChatGPT/Claude pattern)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Chats de ${selectedBot.name}",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MbColors.TextSecondary,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(MbColors.SurfaceSoft)
+                                .border(0.5.dp, MbColors.Border, RoundedCornerShape(999.dp))
+                                .mbClickable(pressedScale = 0.94f) {
+                                    vm.createNewChatThread()
+                                    actionFeedback = "Nuevo chat creado"
+                                    scope.launch { drawerState.close() }
+                                }
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(13.dp))
+                            Text("Nuevo", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = MbColors.TextPrimary)
+                        }
+                    }
+
+                    LazyColumn(modifier = Modifier.weight(0.52f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(botThreads, key = { it.threadId }) { thr ->
+                            val activeThr = thr.threadId == activeThreadId
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (activeThr) MbColors.SurfaceElevated else Color.Transparent)
+                                    .border(
+                                        width = if (activeThr) 0.5.dp else 0.dp,
+                                        color = if (activeThr) MbColors.Border else Color.Transparent,
+                                        shape = RoundedCornerShape(12.dp),
+                                    )
+                                    .mbClickable(pressedScale = 0.98f) {
+                                        vm.selectChatThread(thr.threadId)
+                                        scope.launch { drawerState.close() }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        thr.title,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (activeThr) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (activeThr) MbColors.TextPrimary else MbColors.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (thr.messageCount > 0) {
+                                        Text("${thr.messageCount} mensajes", fontSize = 10.5.sp, color = MbColors.TextMuted)
+                                    }
+                                }
+                                Icon(
+                                    Icons.Outlined.Delete,
+                                    contentDescription = "Borrar conversación",
+                                    tint = MbColors.TextMuted,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .mbClickable(pressedScale = 0.88f) { threadPendingDelete = thr },
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(thickness = 0.5.dp, color = MbColors.BorderSubtle)
+
+                    if (messages.size > 1) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            MbSecondaryButton(
+                                text = "Exportar PDF",
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp))
+                                },
+                                onClick = {
+                                    scope.launch { drawerState.close() }
+                                    vm.exportCurrentChatToPdf { res ->
+                                        res.fold(
+                                            onSuccess = { pdfFile ->
+                                                actionFeedback = "PDF guardado: exports/${pdfFile.name}"
+                                                viewerBook = IndexedBook(
+                                                    id = "export_${pdfFile.name}",
+                                                    title = pdfFile.nameWithoutExtension,
+                                                    filePath = pdfFile.absolutePath,
+                                                    format = "PDF",
+                                                    totalPages = 1,
+                                                    chunkCount = 0,
+                                                )
+                                            },
+                                            onFailure = { err ->
+                                                actionFeedback = "Error exportando PDF: ${err.message}"
+                                            },
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            MbSecondaryButton(
+                                text = "Exportar MD",
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.Share, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp))
+                                },
+                                onClick = {
+                                    scope.launch { drawerState.close() }
+                                    vm.exportCurrentChatToMarkdown { res ->
+                                        res.fold(
+                                            onSuccess = { mdFile ->
+                                                actionFeedback = "Guardado en exports/${mdFile.name}"
+                                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_SUBJECT, mdFile.nameWithoutExtension)
+                                                    putExtra(Intent.EXTRA_TEXT, runCatching { mdFile.readText() }.getOrDefault(""))
+                                                }
+                                                runCatching { context.startActivity(Intent.createChooser(sendIntent, "Compartir conversación")) }
+                                            },
+                                            onFailure = { err ->
+                                                actionFeedback = "Error exportando MD: ${err.message}"
+                                            },
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
                     MbPrimaryButton(
                         text = "Crear mi propio bot",
                         onClick = {
@@ -396,22 +551,6 @@ fun ChatScreen(
                         },
                         leadingIcon = {
                             Icon(Icons.Rounded.Add, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(18.dp))
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    MbSecondaryButton(
-                        text = "Nueva conversación",
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            if (messages.size > 1) {
-                                confirmClearChat = true
-                            } else {
-                                vm.clearChatThread()
-                                actionFeedback = "Conversación lista"
-                            }
-                        },
-                        leadingIcon = {
-                            Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )

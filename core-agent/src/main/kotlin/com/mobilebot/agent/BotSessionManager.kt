@@ -1,5 +1,16 @@
 package com.mobilebot.agent
 
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class ChatThreadSummary(
+    val threadId: String,
+    val botId: String,
+    val title: String,
+    val messageCount: Int = 0,
+    val updatedAtMs: Long = System.currentTimeMillis(),
+)
+
 /**
  * Persistence contract for per-bot chat sessions.
  */
@@ -51,8 +62,10 @@ class BotSessionManager(
     private val lock = Any()
     private val cache = LinkedHashMap<String, List<ThreadMessage>>()
 
-    fun messagesForBot(bot: BotProfile): List<ThreadMessage> {
-        val threadId = threadIdForBot(bot.id)
+    fun messagesForBot(bot: BotProfile): List<ThreadMessage> =
+        messagesForThread(bot, threadIdForBot(bot.id))
+
+    fun messagesForThread(bot: BotProfile, threadId: String): List<ThreadMessage> {
         synchronized(lock) {
             cache[threadId]?.let { return it }
         }
@@ -68,8 +81,15 @@ class BotSessionManager(
         bot: BotProfile,
         msg: ThreadMessage,
         persistNow: Boolean = true,
+    ): Pair<ThreadMessage, List<ThreadMessage>> =
+        appendMessageToThread(bot, threadIdForBot(bot.id), msg, persistNow)
+
+    fun appendMessageToThread(
+        bot: BotProfile,
+        threadId: String,
+        msg: ThreadMessage,
+        persistNow: Boolean = true,
     ): Pair<ThreadMessage, List<ThreadMessage>> {
-        val threadId = threadIdForBot(bot.id)
         val normalized = msg.copy(threadId = threadId)
         val updated = synchronized(lock) {
             val current = cache[threadId] ?: run {
@@ -86,8 +106,10 @@ class BotSessionManager(
         return normalized to updated
     }
 
-    fun clearSession(bot: BotProfile, persistNow: Boolean = true): List<ThreadMessage> {
-        val threadId = threadIdForBot(bot.id)
+    fun clearSession(bot: BotProfile, persistNow: Boolean = true): List<ThreadMessage> =
+        clearThread(bot, threadIdForBot(bot.id), persistNow)
+
+    fun clearThread(bot: BotProfile, threadId: String, persistNow: Boolean = true): List<ThreadMessage> {
         if (persistNow) {
             persistence.deleteChatThread(threadId)
         }
@@ -98,8 +120,15 @@ class BotSessionManager(
         return fresh
     }
 
-    fun deleteMessage(bot: BotProfile, messageId: String, persistNow: Boolean = true): List<ThreadMessage> {
-        val threadId = threadIdForBot(bot.id)
+    fun deleteMessage(bot: BotProfile, messageId: String, persistNow: Boolean = true): List<ThreadMessage> =
+        deleteMessageInThread(bot, threadIdForBot(bot.id), messageId, persistNow)
+
+    fun deleteMessageInThread(
+        bot: BotProfile,
+        threadId: String,
+        messageId: String,
+        persistNow: Boolean = true,
+    ): List<ThreadMessage> {
         if (persistNow) {
             persistence.deleteChatMessage(messageId)
         }
@@ -120,8 +149,15 @@ class BotSessionManager(
         bot: BotProfile,
         messageId: String,
         persistNow: Boolean = true,
+    ): Pair<List<String>, List<ThreadMessage>> =
+        truncateFromMessageInThread(bot, threadIdForBot(bot.id), messageId, persistNow)
+
+    fun truncateFromMessageInThread(
+        bot: BotProfile,
+        threadId: String,
+        messageId: String,
+        persistNow: Boolean = true,
     ): Pair<List<String>, List<ThreadMessage>> {
-        val threadId = threadIdForBot(bot.id)
         val result = synchronized(lock) {
             val current = cache[threadId] ?: persistence.loadChatMessages(threadId)
             val idx = current.indexOfFirst { it.id == messageId }
@@ -138,8 +174,10 @@ class BotSessionManager(
         return result
     }
 
-    fun deleteSession(botId: String, persistNow: Boolean = true) {
-        val threadId = threadIdForBot(botId)
+    fun deleteSession(botId: String, persistNow: Boolean = true) =
+        deleteThread(threadIdForBot(botId), persistNow)
+
+    fun deleteThread(threadId: String, persistNow: Boolean = true) {
         synchronized(lock) {
             cache.remove(threadId)
         }
@@ -151,8 +189,8 @@ class BotSessionManager(
     /**
      * Number of real conversation messages (excluding the initial placeholder greeting).
      */
-    fun conversationMessageCount(bot: BotProfile): Int {
-        val msgs = messagesForBot(bot)
+    fun conversationMessageCount(bot: BotProfile, threadId: String = threadIdForBot(bot.id)): Int {
+        val msgs = messagesForThread(bot, threadId)
         return if (msgs.size <= 1 && msgs.firstOrNull()?.isUser == false) 0 else msgs.size
     }
 

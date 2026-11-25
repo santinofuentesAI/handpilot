@@ -1,5 +1,7 @@
 package com.mobilebot.app.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +25,11 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +61,9 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
     val downloadStatus by vm.downloadStatus.collectAsState()
     val downloadErrors by vm.downloadErrors.collectAsState()
     val installedIds by vm.installedModelIds.collectAsState()
+    val customModels by vm.customModels.collectAsState()
+    val isImportingCustom by vm.isImportingCustomModel.collectAsState()
+    val customImportStatus by vm.customModelImportStatus.collectAsState()
     val hubFeedback by vm.modelHubFeedback.collectAsState()
     val bots by vm.bots.collectAsState()
     val selectedBotId by vm.selectedBotId.collectAsState()
@@ -64,9 +73,23 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
     var filterTab by remember { mutableIntStateOf(0) }
     var onlyCompatible by remember { mutableStateOf(true) }
     var pendingDeleteModel by remember { mutableStateOf<LocalModelSpec?>(null) }
+    var showImportGguf by remember { mutableStateOf(false) }
+    var customGgufName by remember { mutableStateOf("") }
+    var customGgufUrl by remember { mutableStateOf("") }
+
+    val ggufFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            vm.importLocalGgufModel(uri, customDisplayName = customGgufName)
+            customGgufName = ""
+        }
+    }
 
     val starterModels = remember { ModelCatalog.defaultModels.filter { it.isBundledStarter } }
-    val downloadableModels = remember { ModelCatalog.defaultModels.filterNot { it.isBundledStarter } }
+    val downloadableModels = remember(customModels) {
+        customModels + ModelCatalog.defaultModels.filterNot { it.isBundledStarter }
+    }
 
     val ultraLightText = remember {
         ModelCatalog.defaultModels.firstOrNull { it.id == "qwen3-0.6b-q4km" }
@@ -471,6 +494,79 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Import Own Custom GGUF Card (Local file streaming OR direct HTTPS Hugging Face URL)
+        item(key = "import-custom-gguf-card") {
+            MbCard(containerColor = MbColors.Surface) {
+                Row(
+                    Modifier.fillMaxWidth().mbClickable { showImportGguf = !showImportGguf },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "Importar tu propio modelo (.gguf)",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MbColors.TextPrimary,
+                        )
+                        Text(
+                            "Carga un archivo .gguf desde tu teléfono o pega un enlace HTTPS de Hugging Face.",
+                            fontSize = 12.sp,
+                            color = MbColors.TextSecondary,
+                        )
+                    }
+                    Icon(
+                        if (showImportGguf) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = MbColors.TextMuted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                if (showImportGguf) {
+                    MbTextField(
+                        value = customGgufName,
+                        onValueChange = { customGgufName = it },
+                        placeholder = "Nombre para tu modelo (opcional)",
+                    )
+                    MbPrimaryButton(
+                        text = if (isImportingCustom) "Importando GGUF..." else "Elegir archivo .gguf del teléfono",
+                        enabled = !isImportingCustom,
+                        leadingIcon = {
+                            Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(16.dp))
+                        },
+                        onClick = { ggufFilePicker.launch(arrayOf("*/*")) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    MbTextField(
+                        value = customGgufUrl,
+                        onValueChange = { customGgufUrl = it },
+                        placeholder = "O pega enlace HTTPS directo (https://huggingface.co/.../modelo.gguf)",
+                    )
+                    MbSecondaryButton(
+                        text = "Descargar GGUF desde enlace HTTPS",
+                        enabled = !isImportingCustom && customGgufUrl.isNotBlank(),
+                        leadingIcon = {
+                            Icon(Icons.Rounded.Link, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp))
+                        },
+                        onClick = {
+                            vm.importCustomGgufFromUrl(customGgufUrl, customGgufName)
+                            customGgufUrl = ""
+                            customGgufName = ""
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    customImportStatus?.let { st ->
+                        Text(
+                            st,
+                            fontSize = 12.sp,
+                            color = if (st.startsWith("Error") || st.startsWith("Bloqueado")) MbColors.Danger else MbColors.Success,
+                        )
                     }
                 }
             }

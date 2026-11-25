@@ -33,9 +33,9 @@ object AndroidPdfPageRenderer {
                     if (renderer.pageCount <= 0) return null
                     val safeIdx = pageIndex.coerceIn(0, renderer.pageCount - 1)
                     renderer.openPage(safeIdx).use { page ->
-                        val scale = (maxWidthPx.toFloat() / page.width.coerceAtLeast(1).toFloat()).coerceIn(0.6f, 2.2f)
-                        val w = (page.width * scale).toInt().coerceIn(240, 1440)
-                        val h = (page.height * scale).toInt().coerceIn(240, 2200)
+                        val scale = (maxWidthPx.toFloat() / page.width.coerceAtLeast(1).toFloat()).coerceIn(0.6f, 2.0f)
+                        val w = (page.width * scale).toInt().coerceIn(240, 1080)
+                        val h = (page.height * scale).toInt().coerceIn(240, 1600)
                         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                         Canvas(bmp).drawColor(Color.WHITE)
                         page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -52,7 +52,19 @@ object AndroidPdfPageRenderer {
             if (file.extension.equals("epub", ignoreCase = true)) {
                 extractEpubPlainText(file)
             } else {
-                file.readText()
+                // Bounded streaming read (max 600 KB) so gigantic text files never OOM 4 GB phones
+                file.bufferedReader().use { reader ->
+                    val buf = CharArray(8192)
+                    val sb = StringBuilder()
+                    var total = 0
+                    while (total < 600_000) {
+                        val n = reader.read(buf, 0, minOf(buf.size, 600_000 - total))
+                        if (n <= 0) break
+                        sb.append(buf, 0, n)
+                        total += n
+                    }
+                    sb.toString()
+                }
             }
         }.getOrElse { "No se pudo leer el documento: ${it.message}" }.trim()
         if (raw.isEmpty()) return listOf("(Documento vacío)")
