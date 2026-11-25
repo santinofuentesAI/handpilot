@@ -132,6 +132,9 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     private val _busyBotId = MutableStateFlow<String?>(null)
     val busyBotId: StateFlow<String?> = _busyBotId.asStateFlow()
 
+    val liveStreamingText: StateFlow<String> = c.agentOrchestrator.liveStreamingText
+    val lastTokensPerSec: StateFlow<Double> = c.agentOrchestrator.lastTokensPerSec
+
     private val _interruptedCheckpoints = MutableStateFlow<List<TurnCheckpoint>>(c.checkpointStore.listInterrupted())
     val interruptedCheckpoints: StateFlow<List<TurnCheckpoint>> = _interruptedCheckpoints.asStateFlow()
 
@@ -645,6 +648,77 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         _messages.value = updated
         viewModelScope.launch(Dispatchers.IO) {
             c.db.deleteChatMessage(messageId)
+        }
+    }
+
+    /**
+     * Regenerates a bot reply cleanly: finds the user prompt right before [botMessageId],
+     * trims that bot reply (and any newer turns after it), and re-executes the prompt.
+     */
+    fun regenerateBotMessage(botMessageId: String) {
+        if (_isBusy.value) return
+        val activeBot = currentBot()
+        val currentList = sessionManager.messagesForBot(activeBot)
+        val botIdx = currentList.indexOfFirst { it.id == botMessageId && !it.isUser }
+        if (botIdx <= 0) return
+        val prevUser = currentList.take(botIdx).lastOrNull { it.isUser } ?: return
+        val (removedIds, updated) = sessionManager.truncateFromMessage(activeBot, botMessageId, persistNow = false)
+        _messages.value = updated
+        if (removedIds.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                removedIds.forEach { c.db.deleteChatMessage(it) }
+            }
+        }
+        executePromptForTargets(
+            promptToSend = prevUser.content,
+            attachments = prevUser.attachmentPaths,
+            sessionBot = activeBot,
+        )
+    }
+
+    /**
+     * Edits a previous user prompt and re-runs the conversation from that point cleanly.
+     */
+    fun editAndResendUserMessage(userMessageId: String, newText: String) {
+        val clean = newText.trim()
+        if (clean.isEmpty() || _isBusy.value) return
+        val activeBot = currentBot()
+        val currentList = sessionManager.messagesForBot(activeBot)
+        val existingUser = currentList.firstOrNull { it.id == userMessageId && it.isUser } ?: return
+        val (removedIds, updated) = sessionManager.truncateFromMessage(activeBot, userMessageId, persistNow = false)
+        _messages.value = updated
+        if (removedIds.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                removedIds.forEach { c.db.deleteChatMessage(it) }
+            }
+        }
+        val threadId = BotSessionManager.threadIdForBot(activeBot.id)
+        appendPersistedMessage(
+            activeBot,
+            ThreadMessage(
+                threadId = threadId,
+                senderId = "user",
+                senderName = "Tú",
+                isUser = true,
+                content = clean,
+                attachmentPaths = existingUser.attachmentPaths,
+            ),
+        )
+        executePromptForTargets(
+            promptToSend = clean,
+            attachments = existingUser.attachmentPaths,
+            sessionBot = activeBot,
+        )
+    }
+
+    /**
+     * Explicitly unloads any loaded local GGUF/Diffusion model from RAM to free memory immediately
+     * on 4–6 GB Android phones.
+     */
+    fun unloadActiveLocalModel() {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.slotOrchestrator.unloadCurrent("user_free_ram")
+            refreshProfile()
         }
     }
 

@@ -185,6 +185,12 @@ class AgentOrchestrator(
     private val _liveExecutionSteps = MutableStateFlow<List<AgentExecutionStep>>(emptyList())
     val liveExecutionSteps: StateFlow<List<AgentExecutionStep>> = _liveExecutionSteps.asStateFlow()
 
+    private val _liveStreamingText = MutableStateFlow("")
+    val liveStreamingText: StateFlow<String> = _liveStreamingText.asStateFlow()
+
+    private val _lastTokensPerSec = MutableStateFlow(0.0)
+    val lastTokensPerSec: StateFlow<Double> = _lastTokensPerSec.asStateFlow()
+
     private val dynamicTools = CopyOnWriteArrayList<AgentTool>()
 
     fun setDynamicTools(extraTools: List<AgentTool>) {
@@ -294,9 +300,19 @@ class AgentOrchestrator(
 
             var completed: LlmStreamEvent.Completed? = null
             var failure: Throwable? = null
+            val streamBuf = StringBuilder()
+            _liveStreamingText.value = ""
             backend.streamCompletion(req, bot.brainConfig).collect { ev ->
                 when (ev) {
-                    is LlmStreamEvent.TokenDelta -> setAvatarState(bot.id, "streaming")
+                    is LlmStreamEvent.TokenDelta -> {
+                        setAvatarState(bot.id, "streaming")
+                        streamBuf.append(ev.text)
+                        val rawPartial = streamBuf.toString()
+                        // Never flash raw <tool_call> XML/JSON payloads to the user while streaming
+                        val toolTagIdx = rawPartial.indexOf("<tool_call", ignoreCase = true)
+                        val cleanVisible = if (toolTagIdx >= 0) rawPartial.substring(0, toolTagIdx) else rawPartial
+                        _liveStreamingText.value = cleanVisible.trimStart()
+                    }
                     is LlmStreamEvent.Completed -> completed = ev
                     is LlmStreamEvent.Failed -> failure = ev.error
                 }
@@ -305,6 +321,7 @@ class AgentOrchestrator(
             if (failure != null) {
                 updateStep(planIdx) { it.copy(status = "ERROR", durationMs = System.currentTimeMillis() - planStarted) }
                 _liveExecutionSteps.value = emptyList()
+                _liveStreamingText.value = ""
                 calibrator.recordRun(bot.brainConfig.localModelId, taskCategory, succeededFirstTry = false, retriesUsed = 1, tokensPerSec = 0.0)
                 failureJournal.record(
                     FailureEntry(
@@ -334,9 +351,13 @@ class AgentOrchestrator(
             }
             if (toolCall == null) {
                 finalText = done.fullText.trim()
+                if (done.tokensPerSec > 0.0) {
+                    _lastTokensPerSec.value = done.tokensPerSec
+                }
                 calibrator.recordRun(bot.brainConfig.localModelId, taskCategory, succeededFirstTry = step == 0, retriesUsed = step, tokensPerSec = done.tokensPerSec)
                 break
             }
+            _liveStreamingText.value = ""
 
             val tool = toolsByName[toolCall.name]
             if (tool == null) {
@@ -475,6 +496,7 @@ class AgentOrchestrator(
             emptyList()
         }
         _liveExecutionSteps.value = emptyList()
+        _liveStreamingText.value = ""
         checkpointStore.clear(threadId)
         setAvatarState(bot.id, "finished")
 

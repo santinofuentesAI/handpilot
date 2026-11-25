@@ -112,6 +112,32 @@ class BotSessionManager(
         }
     }
 
+    /**
+     * Removes [messageId] (and all subsequent turns in that bot's thread) for clean Regenerate
+     * or Edit-and-Resend workflows. Returns `(removedMessageIds, updatedMessages)`.
+     */
+    fun truncateFromMessage(
+        bot: BotProfile,
+        messageId: String,
+        persistNow: Boolean = true,
+    ): Pair<List<String>, List<ThreadMessage>> {
+        val threadId = threadIdForBot(bot.id)
+        val result = synchronized(lock) {
+            val current = cache[threadId] ?: persistence.loadChatMessages(threadId)
+            val idx = current.indexOfFirst { it.id == messageId }
+            if (idx < 0) return emptyList<String>() to current
+            val kept = current.take(idx)
+            val removedIds = current.drop(idx).map { it.id }
+            val next = if (kept.isEmpty()) listOf(welcomeMessageFor(bot, threadId)) else kept
+            cache[threadId] = next
+            removedIds to next
+        }
+        if (persistNow) {
+            result.first.forEach { persistence.deleteChatMessage(it) }
+        }
+        return result
+    }
+
     fun deleteSession(botId: String, persistNow: Boolean = true) {
         val threadId = threadIdForBot(botId)
         synchronized(lock) {

@@ -222,6 +222,10 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                     0 -> ChatScreen(
                         vm = vm,
                         onNavigateTab = { selectedTab = it },
+                        onOpenModels = {
+                            initialSettingsSection = 1
+                            selectedTab = 3
+                        },
                         onOpenSkills = {
                             initialSettingsSection = 2
                             initialMoreSection = 1

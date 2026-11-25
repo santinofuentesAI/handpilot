@@ -16,6 +16,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.shape.CircleShape
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.Add
@@ -60,6 +63,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Menu
@@ -67,6 +71,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
@@ -110,12 +115,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.mobilebot.agent.AgentExecutionStep
 import com.mobilebot.agent.BrainMode
+import com.mobilebot.agent.ThreadMessage
 import com.mobilebot.app.avatar.ProceduralAvatar
 import com.mobilebot.app.media.BitmapCodec
 import com.mobilebot.avatar.BotAvatarTheme
 import com.mobilebot.ecosystem.IndexedBook
+import com.mobilebot.runtime.ModelCatalog
+import com.mobilebot.runtime.ModelModality
 import com.mobilebot.security.ApprovalResolution
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -132,6 +141,7 @@ import java.io.File
 fun ChatScreen(
     vm: MobileBotViewModel,
     onNavigateTab: (Int) -> Unit = {},
+    onOpenModels: () -> Unit = { onNavigateTab(3) },
     onOpenSkills: () -> Unit = { onNavigateTab(3) },
 ) {
     val bots by vm.bots.collectAsState()
@@ -140,6 +150,9 @@ fun ChatScreen(
     val messages by vm.messages.collectAsState()
     val visualStates by vm.c.agentOrchestrator.botVisualStates.collectAsState()
     val liveSteps by vm.c.agentOrchestrator.liveExecutionSteps.collectAsState()
+    val liveStreamingText by vm.liveStreamingText.collectAsState()
+    val lastTokensPerSec by vm.lastTokensPerSec.collectAsState()
+    val installedIds by vm.installedModelIds.collectAsState()
     val pendingApprovals by vm.c.approvalBroker.pendingApprovals.collectAsState()
     val profile by vm.deviceProfile.collectAsState()
     val activeSlot by vm.c.slotOrchestrator.activeSlot.collectAsState()
@@ -175,11 +188,20 @@ fun ChatScreen(
 
     var input by remember { mutableStateOf("") }
     var showTechDetails by remember { mutableStateOf(false) }
+    var showSearchBar by remember { mutableStateOf(false) }
+    var chatSearchQuery by remember { mutableStateOf("") }
+    var editingUserMsg by remember { mutableStateOf<ThreadMessage?>(null) }
     var showCreateBotDialog by remember { mutableStateOf(false) }
     var confirmClearChat by remember { mutableStateOf(false) }
     var previewImageFile by remember { mutableStateOf<File?>(null) }
     var viewerBook by remember { mutableStateOf<IndexedBook?>(null) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
+
+    val installedTextModels = remember(installedIds) {
+        ModelCatalog.defaultModels.filter {
+            it.modality == ModelModality.TEXT_LLM && (it.isBundledStarter || it.id in installedIds)
+        }
+    }
 
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -257,6 +279,17 @@ fun ChatScreen(
             initialPageZeroBased = 0,
             onSearchInBook = { query -> vm.searchInsideBook(doc.id, query) },
             onDismiss = { viewerBook = null },
+        )
+    }
+
+    editingUserMsg?.let { userMsg ->
+        EditUserPromptDialog(
+            initialText = userMsg.content,
+            onDismiss = { editingUserMsg = null },
+            onConfirm = { newText ->
+                editingUserMsg = null
+                vm.editAndResendUserMessage(userMsg.id, newText)
+            },
         )
     }
 
@@ -470,23 +503,117 @@ fun ChatScreen(
                         )
                     }
                 }
+                if (messages.size > 1) {
+                    IconButton(onClick = {
+                        showSearchBar = !showSearchBar
+                        if (!showSearchBar) chatSearchQuery = ""
+                    }) {
+                        Icon(
+                            if (showSearchBar) Icons.Rounded.Close else Icons.Rounded.Search,
+                            contentDescription = "Buscar en el chat",
+                            tint = if (showSearchBar) MbColors.PureWhite else MbColors.TextSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
                 IconButton(onClick = { showCreateBotDialog = true }) {
                     Icon(Icons.Rounded.Add, contentDescription = "Crear Bot", tint = MbColors.TextPrimary, modifier = Modifier.size(22.dp))
                 }
             }
 
+            // Quick Mid-Chat Model Switcher + RAM / Speed Panel (PocketPal / ChatGPT mobile pattern)
             AnimatedVisibility(
                 visible = showTechDetails,
                 enter = expandVertically(tween(180)) + fadeIn(tween(150)),
                 exit = shrinkVertically(tween(150)) + fadeOut(tween(120)),
             ) {
-                Text(
-                    "$modeBadge · ${activeSlot.slotType.name} · ${profile.memory.availableRamMb} MB RAM libres",
-                    fontSize = 11.sp,
-                    color = MbColors.TextMuted,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                )
+                val speedText = if (lastTokensPerSec > 0.5) " · ${"%.1f".format(lastTokensPerSec)} tok/s" else ""
+                MbCard(
+                    containerColor = MbColors.SurfaceElevated,
+                    cornerRadius = 16.dp,
+                    contentPadding = 12.dp,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "$modeBadge · ${profile.memory.availableRamMb} MB libres$speedText",
+                            fontSize = 11.5.sp,
+                            color = MbColors.TextSecondary,
+                        )
+                        if (activeSlot.slotType.name != "NONE") {
+                            Text(
+                                "Liberar RAM",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MbColors.Warning,
+                                modifier = Modifier.mbClickable {
+                                    vm.unloadActiveLocalModel()
+                                    actionFeedback = "Memoria RAM liberada"
+                                },
+                            )
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(installedTextModels, key = { it.id }) { spec ->
+                            val isSelectedModel = selectedBot.brainConfig.localModelId == spec.id
+                            MbPillChip(
+                                text = spec.displayName.substringBefore(" (").replace(" ✓", ""),
+                                selected = isSelectedModel,
+                                onClick = {
+                                    vm.activateModelForCurrentBot(spec)
+                                    actionFeedback = "Modelo activo: ${spec.displayName.substringBefore(" (")}"
+                                    showTechDetails = false
+                                },
+                            )
+                        }
+                        item {
+                            MbPillChip(
+                                text = "Descargar más",
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Download, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(14.dp))
+                                },
+                                onClick = {
+                                    showTechDetails = false
+                                    onOpenModels()
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Inline In-Chat Search Bar
+            AnimatedVisibility(
+                visible = showSearchBar && messages.size > 1,
+                enter = expandVertically(tween(180)) + fadeIn(tween(150)),
+                exit = shrinkVertically(tween(150)) + fadeOut(tween(120)),
+            ) {
+                val matchCount = remember(messages, chatSearchQuery) {
+                    val q = chatSearchQuery.trim()
+                    if (q.isBlank()) messages.size
+                    else messages.count { it.content.contains(q, ignoreCase = true) }
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                ) {
+                    MbTextField(
+                        value = chatSearchQuery,
+                        onValueChange = { chatSearchQuery = it },
+                        placeholder = "Buscar en esta conversación...",
+                    )
+                    if (chatSearchQuery.isNotBlank()) {
+                        Text(
+                            if (matchCount == 1) "1 mensaje encontrado" else "$matchCount mensajes encontrados",
+                            fontSize = 11.5.sp,
+                            color = MbColors.TextSecondary,
+                        )
+                    }
+                }
             }
 
             // Interrupted Turn Recovery Banner (scoped to the active bot's own chat)
@@ -645,13 +772,20 @@ fun ChatScreen(
                 }
             } else {
                 val listState = rememberLazyListState()
+                val visibleMessages = remember(messages, showSearchBar, chatSearchQuery) {
+                    val q = chatSearchQuery.trim()
+                    if (!showSearchBar || q.isBlank()) messages
+                    else messages.filter { it.content.contains(q, ignoreCase = true) }
+                }
                 val showScrollToBottom by remember {
                     derivedStateOf { listState.canScrollForward }
                 }
-                LaunchedEffect(selectedBot.id, messages.size, isCurrentBotBusy) {
-                    val target = (messages.size + if (isCurrentBotBusy) 1 else 0) - 1
-                    if (target >= 0) {
-                        listState.animateScrollToItem(target)
+                LaunchedEffect(selectedBot.id, visibleMessages.size, isCurrentBotBusy, liveStreamingText.length / 40) {
+                    if (!showSearchBar || chatSearchQuery.isBlank()) {
+                        val target = (visibleMessages.size + if (isCurrentBotBusy) 1 else 0) - 1
+                        if (target >= 0) {
+                            listState.animateScrollToItem(target)
+                        }
                     }
                 }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -661,12 +795,13 @@ fun ChatScreen(
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                     contentPadding = PaddingValues(vertical = 12.dp),
                 ) {
-                    items(messages, key = { it.id }) { msg ->
+                    items(visibleMessages, key = { it.id }) { msg ->
                         if (msg.isUser) {
-                            // Clean right-aligned graphite user pill
-                            Row(
+                            // Clean right-aligned graphite user pill with 1-tap edit
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -683,6 +818,23 @@ fun ChatScreen(
                                         color = MbColors.TextPrimary,
                                     )
                                     MessageAttachments(msg.attachmentPaths, onOpenImage = { previewImageFile = it })
+                                }
+                                if (!busy) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier
+                                            .padding(end = 6.dp)
+                                            .mbClickable(pressedScale = 0.90f) { editingUserMsg = msg },
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Edit,
+                                            contentDescription = "Editar mensaje",
+                                            tint = MbColors.TextMuted,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text("Editar", fontSize = 11.sp, color = MbColors.TextMuted)
+                                    }
                                 }
                             }
                         } else {
@@ -722,12 +874,13 @@ fun ChatScreen(
                                         },
                                     )
                                 }
-                                val formattedReply = remember(msg.content) { buildEditorialReplyText(msg.content) }
-                                Text(
-                                    formattedReply,
-                                    fontSize = 15.5.sp,
-                                    lineHeight = 23.5.sp,
-                                    color = MbColors.TextPrimary,
+                                EditorialReplyContent(
+                                    raw = msg.content,
+                                    onCopyCodeBlock = { code ->
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        clipboard.setText(AnnotatedString(code))
+                                        actionFeedback = "Bloque de código copiado"
+                                    },
                                 )
                                 MessageAttachments(msg.attachmentPaths, onOpenImage = { previewImageFile = it })
                                 if ("Falta descargar el modelo real" in msg.content) {
@@ -739,7 +892,7 @@ fun ChatScreen(
                                         onClick = { onNavigateTab(2) },
                                     )
                                 }
-                                // Quiet monochrome action bar
+                                // Quiet monochrome action bar (+ Regenerate)
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -755,6 +908,17 @@ fun ChatScreen(
                                             actionFeedback = "Copiado al portapapeles"
                                         },
                                     )
+                                    if (!msg.id.startsWith("welcome_") && !busy) {
+                                        Icon(
+                                            Icons.Rounded.Refresh,
+                                            contentDescription = "Regenerar respuesta",
+                                            tint = MbColors.TextMuted,
+                                            modifier = Modifier.size(16.5.dp).mbClickable(pressedScale = 0.88f) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                vm.regenerateBotMessage(msg.id)
+                                            },
+                                        )
+                                    }
                                     Icon(
                                         Icons.Outlined.BookmarkAdd,
                                         contentDescription = "Guardar nota",
@@ -811,7 +975,7 @@ fun ChatScreen(
                                 ) {
                                     ProceduralAvatar(
                                         config = vm.c.avatarConfig,
-                                        state = "thinking",
+                                        state = if (liveStreamingText.isNotBlank()) "streaming" else "thinking",
                                         theme = selectedTheme,
                                         seed = selectedBot.avatarSeed,
                                         size = 24.dp,
@@ -821,9 +985,22 @@ fun ChatScreen(
                                         interactive = false,
                                     )
                                     Text(
-                                        liveSteps.lastOrNull()?.title ?: "${selectedBot.name} está pensando...",
+                                        when {
+                                            liveStreamingText.isNotBlank() -> "${selectedBot.name} escribiendo..."
+                                            liveSteps.isNotEmpty() -> liveSteps.last().title
+                                            else -> "${selectedBot.name} está pensando..."
+                                        },
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.Medium,
+                                        color = MbColors.TextPrimary,
+                                    )
+                                }
+                                if (liveStreamingText.isNotBlank()) {
+                                    val liveAnnotated = remember(liveStreamingText) { buildEditorialReplyText("$liveStreamingText ▍") }
+                                    Text(
+                                        liveAnnotated,
+                                        fontSize = 15.5.sp,
+                                        lineHeight = 23.5.sp,
                                         color = MbColors.TextPrimary,
                                     )
                                 }
@@ -1428,6 +1605,171 @@ private fun MessageAttachments(
             }
         } else {
             MbBadge(text = f.name, color = MbColors.TextSecondary)
+        }
+    }
+}
+
+private sealed class ReplySegment {
+    data class Prose(val text: String) : ReplySegment()
+    data class CodeBlock(val language: String, val code: String) : ReplySegment()
+}
+
+private fun parseReplySegments(raw: String): List<ReplySegment> {
+    val fenceRegex = Regex("```([a-zA-Z0-9_+-]*)\\s*\\n([\\s\\S]*?)```")
+    val segments = mutableListOf<ReplySegment>()
+    var cursor = 0
+    for (m in fenceRegex.findAll(raw)) {
+        if (m.range.first > cursor) {
+            val prose = raw.substring(cursor, m.range.first).trim()
+            if (prose.isNotEmpty()) segments += ReplySegment.Prose(prose)
+        }
+        val lang = m.groupValues[1].trim().ifBlank { "código" }
+        val code = m.groupValues[2].trimEnd()
+        if (code.isNotBlank()) segments += ReplySegment.CodeBlock(lang, code)
+        cursor = m.range.last + 1
+    }
+    if (cursor < raw.length) {
+        val tail = raw.substring(cursor).trim()
+        if (tail.isNotEmpty()) segments += ReplySegment.Prose(tail)
+    }
+    return if (segments.isEmpty()) listOf(ReplySegment.Prose(raw)) else segments
+}
+
+/**
+ * Renders editorial bot prose + structured dark Code Artifact Cards (Claude/ChatGPT pattern)
+ * with language badge and 1-tap Copy Code.
+ */
+@Composable
+private fun EditorialReplyContent(
+    raw: String,
+    onCopyCodeBlock: (String) -> Unit,
+) {
+    val segments = remember(raw) { parseReplySegments(raw) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        segments.forEach { seg ->
+            when (seg) {
+                is ReplySegment.Prose -> {
+                    val formatted = remember(seg.text) { buildEditorialReplyText(seg.text) }
+                    Text(
+                        formatted,
+                        fontSize = 15.5.sp,
+                        lineHeight = 23.5.sp,
+                        color = MbColors.TextPrimary,
+                    )
+                }
+                is ReplySegment.CodeBlock -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF0A0A0E))
+                            .border(0.75.dp, MbColors.Border, RoundedCornerShape(14.dp)),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MbColors.SurfaceElevated)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                seg.language.lowercase(),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MbColors.TextSecondary,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.mbClickable(pressedScale = 0.92f) { onCopyCodeBlock(seg.code) },
+                            ) {
+                                Icon(
+                                    Icons.Outlined.ContentCopy,
+                                    contentDescription = "Copiar código",
+                                    tint = MbColors.TextPrimary,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    "Copiar",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MbColors.TextPrimary,
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Text(
+                                seg.code,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.5.sp,
+                                lineHeight = 18.sp,
+                                color = Color(0xFFE4E4E7),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditUserPromptDialog(
+    initialText: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var draft by remember(initialText) { mutableStateOf(initialText) }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MbColors.SurfaceElevated,
+            border = BorderStroke(0.75.dp, MbColors.Border),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    "Editar mensaje",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MbColors.TextPrimary,
+                )
+                Text(
+                    "Al reenviar se regenerará la respuesta desde este punto.",
+                    fontSize = 12.5.sp,
+                    color = MbColors.TextSecondary,
+                )
+                MbTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    placeholder = "Escribe tu mensaje...",
+                    singleLine = false,
+                    minLines = 3,
+                    maxLines = 6,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    MbSecondaryButton(
+                        text = "Cancelar",
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                    )
+                    MbPrimaryButton(
+                        text = "Reenviar",
+                        enabled = draft.isNotBlank(),
+                        onClick = { onConfirm(draft) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
         }
     }
 }

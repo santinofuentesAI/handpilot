@@ -506,4 +506,32 @@ class CoreAgentTest {
             )
         }
     }
+
+    @Test
+    fun `BotSessionManager truncateFromMessage cleanly trims replies for Regenerate and Edit-Resend`() {
+        val persistence = InMemoryChatMessagePersistence()
+        val manager = BotSessionManager(persistence)
+        val bot = BotProfile("mobile_bot", "MobileBot", "Asistente", "Sys")
+
+        val u1 = ThreadMessage(id = "u1", threadId = "bot_mobile_bot", senderId = "user", senderName = "Tú", isUser = true, content = "Hola")
+        val a1 = ThreadMessage(id = "a1", threadId = "bot_mobile_bot", senderId = bot.id, senderName = bot.name, isUser = false, content = "Hola!")
+        val u2 = ThreadMessage(id = "u2", threadId = "bot_mobile_bot", senderId = "user", senderName = "Tú", isUser = true, content = "2+2")
+        val a2 = ThreadMessage(id = "a2", threadId = "bot_mobile_bot", senderId = bot.id, senderName = bot.name, isUser = false, content = "4")
+
+        listOf(u1, a1, u2, a2).forEach { manager.appendMessage(bot, it) }
+
+        // Regenerate from a2 keeps u1, a1, u2 and removes a2
+        val (removedForRegen, afterRegen) = manager.truncateFromMessage(bot, "a2")
+        assertEquals(listOf("a2"), removedForRegen)
+        assertTrue(afterRegen.any { it.id == "u2" })
+        assertTrue(afterRegen.none { it.id == "a2" })
+        assertTrue(persistence.loadChatMessages("bot_mobile_bot").none { it.id == "a2" })
+
+        // Edit-Resend from u1 removes u1, a1, u2 cleanly and restores welcome placeholder
+        val (removedForEdit, afterEdit) = manager.truncateFromMessage(bot, "u1")
+        assertEquals(listOf("u1", "a1", "u2"), removedForEdit)
+        assertEquals(1, afterEdit.size)
+        assertTrue(afterEdit.first().id.startsWith("welcome_"))
+        assertTrue(persistence.loadChatMessages("bot_mobile_bot").isEmpty())
+    }
 }
