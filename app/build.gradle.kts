@@ -13,15 +13,15 @@ android {
         applicationId = "com.mobilebot.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.1.5"
+        versionCode = 6
+        versionName = "0.1.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         val targetAbis = (project.findProperty("mobilebot.abis") as String?)
             ?.split(",")
             ?.map { it.trim() }
             ?.filter { it.isNotEmpty() }
-            ?: listOf("arm64-v8a", "x86_64")
+            ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         ndk {
             abiFilters += targetAbis
         }
@@ -39,6 +39,20 @@ android {
             enableV2Signing = true
             enableV3Signing = true
         }
+        create("release") {
+            val ksPath = System.getenv("MOBILEBOT_KEYSTORE")
+                ?: "${System.getProperty("user.home")}/.mobilebot/mobilebot-release.jks"
+            val ksFile = file(ksPath)
+            if (ksFile.isFile) {
+                storeFile = ksFile
+                storePassword = System.getenv("MOBILEBOT_KEYSTORE_PASSWORD") ?: "mobilebot2026"
+                keyAlias = System.getenv("MOBILEBOT_KEY_ALIAS") ?: "mobilebot"
+                keyPassword = System.getenv("MOBILEBOT_KEY_PASSWORD") ?: "mobilebot2026"
+            }
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
     }
 
     buildTypes {
@@ -46,7 +60,11 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
-            isMinifyEnabled = true
+            isDebuggable = false
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.getByName("release").takeIf { it.storeFile?.isFile == true }
+                ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -75,6 +93,9 @@ android {
     }
 
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
