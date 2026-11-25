@@ -37,5 +37,6 @@ endif()
 target_link_libraries(mobilebot_llama PRIVATE llama log android)
 
 # Hide all static llama/ggml symbols so libmobilebot_llama.so NEVER collides with
-# stable-diffusion.cpp's ggml symbols inside libmobilebot_engines.so.
-target_link_options(mobilebot_llama PRIVATE -Wl,--exclude-libs,ALL)
+# stable-diffusion.cpp's ggml symbols inside libmobilebot_engines.so, and enforce
+# 16 KB ELF LOAD alignment for Android 15+ (API 35) 16 KB page-size devices.
+target_link_options(mobilebot_llama PRIVATE -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384)

@@ -42,6 +42,8 @@ if(ANDROID)
         src/jni_bridge.cpp
     )
     target_link_libraries(mobilebot_engines PRIVATE mobilebot_core log android)
+    # 16 KB ELF LOAD segment alignment required for Android 15+ (API 35) 16 KB page-size devices
+    target_link_options(mobilebot_engines PRIVATE -Wl,-z,max-page-size=16384)
 endif()
 
 if(MOBILEBOT_BUILD_TESTS AND NOT ANDROID)
