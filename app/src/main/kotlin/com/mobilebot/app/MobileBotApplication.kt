@@ -22,6 +22,7 @@ import com.mobilebot.agent.ToolExecutionResult
 import com.mobilebot.agent.ToolFilter
 import com.mobilebot.app.data.MobileBotSqliteStores
 import com.mobilebot.app.media.AndroidPdfExtractor
+import com.mobilebot.app.media.AndroidPdfSlideExporter
 import com.mobilebot.app.media.AndroidVisionOcr
 import com.mobilebot.app.nativebridge.NativeEngineBridge
 import com.mobilebot.app.platform.AccessibilityScreenBridge
@@ -30,6 +31,7 @@ import com.mobilebot.app.platform.AndroidMobileBrowser
 import com.mobilebot.app.platform.AndroidTermuxBridge
 import com.mobilebot.app.platform.ApprovalNotificationHelper
 import com.mobilebot.app.platform.IdleReflectionWorker
+import com.mobilebot.app.platform.RoutineAlarmReceiver
 import com.mobilebot.app.platform.RoutineWorker
 import com.mobilebot.app.platform.StarterModelsInstaller
 import com.mobilebot.app.security.AndroidKeystoreOAuthStore
@@ -44,6 +46,9 @@ import com.mobilebot.ecosystem.McpServerConfig
 import com.mobilebot.ecosystem.MemoryEngine
 import com.mobilebot.ecosystem.OAuthVault
 import com.mobilebot.ecosystem.RoutineManager
+import com.mobilebot.ecosystem.RoutineSpec
+import com.mobilebot.ecosystem.RoutineTriggerType
+import com.mobilebot.ecosystem.SlidePage
 import com.mobilebot.runtime.DeviceProfiler
 import com.mobilebot.runtime.ModelCatalog
 import com.mobilebot.runtime.ModelSlotOrchestrator
@@ -58,6 +63,7 @@ import com.mobilebot.sandbox.TeachTaskRecorder
 import com.mobilebot.sandbox.WorkspaceManager
 import com.mobilebot.security.ApprovalBroker
 import com.mobilebot.security.AuditTrail
+import com.mobilebot.security.NetworkSafetyGuard
 import com.mobilebot.security.PolicyEngine
 import com.mobilebot.security.TaintOrigin
 import com.mobilebot.security.ToolCategory
@@ -456,6 +462,147 @@ class AppContainer(val app: Application) {
                     if (clicked) "Tap ejecutado sobre nodo [$refId]." else "No se encontró nodo clickable [$refId] o falta permiso Accesibilidad.",
                     taint = TaintOrigin.UNTRUSTED_A11Y,
                 )
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "create_reminder",
+                description = "Programa un recordatorio o alarma local en el teléfono en X minutos",
+                category = ToolCategory.WORKSPACE_WRITE,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("title") { put("type", "string") }
+                        putJsonObject("minutes") { put("type", "integer") }
+                    }
+                },
+                keywords = listOf("recordatorio", "recuérdame", "recuerdame", "alarma", "avísame", "avisame", "minutos", "horas"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val title = args["title"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { "Recordatorio MobileBot" }
+                val minutes = (args["minutes"]?.jsonPrimitive?.content?.toLongOrNull() ?: 15L).coerceIn(1L, 10_080L)
+                val triggerAtMs = System.currentTimeMillis() + minutes * 60_000L
+                val specItem = RoutineSpec(
+                    name = title.take(60),
+                    botId = "mobile_bot",
+                    prompt = "Recordatorio programado: $title",
+                    intervalMinutes = minutes.coerceAtLeast(15L),
+                    triggerType = RoutineTriggerType.EXACT_ALARM,
+                    exactTriggerAtMs = triggerAtMs,
+                    enabled = true,
+                )
+                routineManager.addOrUpdate(specItem)
+                runCatching { RoutineAlarmReceiver.scheduleExact(app, specItem.id, triggerAtMs) }
+                val timeStr = java.text.SimpleDateFormat("HH:mm", java.util.Locale.forLanguageTag("es-ES")).format(java.util.Date(triggerAtMs))
+                return ToolExecutionResult(
+                    spec.name,
+                    true,
+                    "Recordatorio programado: \"$title\" en $minutes min (a las $timeStr). Guardado en Rutinas locales.",
+                )
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "check_url_safety",
+                description = "Analiza un enlace web 100% offline para detectar phishing, HTTP inseguro, SSRF o tokens filtrados",
+                category = ToolCategory.SAFE_READ,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") { putJsonObject("url") { put("type", "string") } }
+                },
+                keywords = listOf("enlace", "link", "url", "seguro", "phishing", "revisa", "audita", "http", "https"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val rawUrl = args["url"]?.jsonPrimitive?.content?.trim().orEmpty()
+                if (rawUrl.isBlank()) {
+                    return ToolExecutionResult(spec.name, false, "Pega el enlace completo (ej. https://ejemplo.com) para revisarlo.")
+                }
+                val verdict = NetworkSafetyGuard.auditUrlForUser(rawUrl)
+                val badge = when (verdict.level) {
+                    "SAFE" -> "SEGURO ✓"
+                    "WARNING" -> "PRECAUCIÓN ⚠"
+                    else -> "BLOQUEADO ✕"
+                }
+                val report = buildString {
+                    appendLine("**Auditoría local de enlace ($badge):** ${verdict.summary}")
+                    verdict.details.forEach { appendLine("• $it") }
+                }.trim()
+                return ToolExecutionResult(spec.name, true, report)
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "export_slides_pdf",
+                description = "Crea una presentación real en PDF en el workspace a partir de un título y puntos clave",
+                category = ToolCategory.WORKSPACE_WRITE,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("title") { put("type", "string") }
+                        putJsonObject("points") { put("type", "string") }
+                    }
+                },
+                keywords = listOf("presentación", "presentacion", "diapositivas", "slides", "pdf", "crear"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val title = args["title"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { "Presentación MobileBot" }
+                val rawPoints = args["points"]?.jsonPrimitive?.content?.trim().orEmpty()
+                val items = rawPoints
+                    .split(Regex("[\\n;,]+"))
+                    .map { it.trim().removePrefix("-").removePrefix("•").trim() }
+                    .filter { it.isNotEmpty() }
+                    .ifEmpty {
+                        listOf(
+                            "Introducción y objetivo de $title",
+                            "Conceptos y datos clave",
+                            "Plan de acción y próximos pasos",
+                        )
+                    }
+                val slides = buildList {
+                    add(
+                        SlidePage(
+                            title = title,
+                            bullets = listOf(
+                                "Presentación generada 100% offline con MobileBot",
+                                "Temas incluidos: ${items.size}",
+                            ),
+                        )
+                    )
+                    items.chunked(3).forEachIndexed { idx, chunk ->
+                        add(
+                            SlidePage(
+                                title = if (items.size <= 3) "Puntos clave" else "Sección ${idx + 1}",
+                                bullets = chunk,
+                            )
+                        )
+                    }
+                    add(
+                        SlidePage(
+                            title = "Resumen y siguientes pasos",
+                            bullets = listOf(
+                                "Revisa cada bloque y ajusta tus cifras o ejemplos",
+                                "Puedes abrir este PDF directamente en la app",
+                            ),
+                        )
+                    )
+                }
+                val slug = title.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(28).ifBlank { "presentacion" }
+                val relPath = "slides/${slug}_${System.currentTimeMillis() / 1000}.pdf"
+                val outFile = workspace.resolveSafe(relPath)
+                return runCatching {
+                    AndroidPdfSlideExporter.exportPdf(outFile, title, slides)
+                    ToolExecutionResult(
+                        spec.name,
+                        true,
+                        "Presentación PDF creada en $relPath (${slides.size} diapositivas).",
+                        artifactsProduced = listOf(relPath),
+                    )
+                }.getOrElse { err ->
+                    ToolExecutionResult(spec.name, false, "No se pudo crear el PDF: ${err.message}")
+                }
             }
         },
     )

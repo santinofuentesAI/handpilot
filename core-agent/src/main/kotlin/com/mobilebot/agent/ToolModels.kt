@@ -61,7 +61,11 @@ class ToolFilter {
                 val exactNameBoost = if (tool.spec.name.lowercase() in userPrompt.lowercase()) 4 else 0
                 val calcBoost = if (tool.spec.name == "code_calc" && looksLikeComputeOrVerify(userPrompt)) 6 else 0
                 val imgBoost = if (tool.spec.name == "generate_image" && looksLikeImageGen(userPrompt)) 7 else 0
-                tool to (overlap + exactNameBoost + calcBoost + imgBoost)
+                val reminderBoost = if (tool.spec.name == "create_reminder" && looksLikeReminder(userPrompt)) 8 else 0
+                val urlSafetyBoost = if (tool.spec.name == "check_url_safety" && looksLikeUrlSafetyCheck(userPrompt)) 8 else 0
+                val slidesBoost = if (tool.spec.name == "export_slides_pdf" && looksLikeSlidesRequest(userPrompt)) 8 else 0
+                val workspaceBoost = if (tool.spec.name.startsWith("workspace_") && looksLikeWorkspaceNote(userPrompt)) 5 else 0
+                tool to (overlap + exactNameBoost + calcBoost + imgBoost + reminderBoost + urlSafetyBoost + slidesBoost + workspaceBoost)
             }
             .sortedByDescending { it.second }
             .take(maxTools)
@@ -77,7 +81,36 @@ class ToolFilter {
             "dividir", "repartir", "entre", "regla de 3", "cuestan", "préstamo", "prestamo",
             "cuota", "ahorro", "imc", "primo", "verifica", "convierte", "promedio", "media",
             "mediana", "suma", "raíz", "raiz", "por ", "elevado", "edad", "nac",
+            "contraseña", "contrasena", "password", "pin ", "aleatorio", "dado", "moneda",
+            "margen", "ganancia", "interés compuesto", "interes compuesto", "días faltan",
+            "dias faltan", "días entre", "dias entre", "qué fecha será", "que fecha sera",
+            "menos ", "más ", "mas ",
         )
+        return cues.any { it in lower }
+    }
+
+    private fun looksLikeReminder(prompt: String): Boolean {
+        val lower = prompt.lowercase()
+        val cues = listOf("recuérdame", "recuerdame", "recordatorio", "alarma", "avísame", "avisame", "programa un aviso")
+        return cues.any { it in lower }
+    }
+
+    private fun looksLikeUrlSafetyCheck(prompt: String): Boolean {
+        val lower = prompt.lowercase()
+        val hasUrl = "http://" in lower || "https://" in lower || "www." in lower
+        val cues = listOf("seguro", "segura", "revisa", "phishing", "enlace", "link", "url", "peligroso", "confiable", "audita")
+        return hasUrl && cues.any { it in lower }
+    }
+
+    private fun looksLikeSlidesRequest(prompt: String): Boolean {
+        val lower = prompt.lowercase()
+        val cues = listOf("presentación", "presentacion", "diapositivas", "slides", "crea un pdf", "genera un pdf", "hazme un pdf")
+        return cues.any { it in lower }
+    }
+
+    private fun looksLikeWorkspaceNote(prompt: String): Boolean {
+        val lower = prompt.lowercase()
+        val cues = listOf("nota", "notas", "archivo", "archivos", "carpeta", "workspace", "guarda ", "anota ", "lee ")
         return cues.any { it in lower }
     }
 

@@ -534,4 +534,91 @@ class CoreAgentTest {
         assertTrue(afterEdit.first().id.startsWith("welcome_"))
         assertTrue(persistence.loadChatMessages("bot_mobile_bot").isEmpty())
     }
+
+    @Test
+    fun `ToolCallParser recovers from unclosed tags, fenced JSON, and nested arguments emitted by small local SLMs`() {
+        val standard = ToolCallParser.extract("""<tool_call>{"name":"code_calc","arguments":{"code":"2+2"}}</tool_call>""")
+        assertEquals("code_calc", standard?.name)
+
+        val unclosed = ToolCallParser.extract("""Voy a calcularlo: <tool_call>{"name":"create_reminder","arguments":{"title":"Revisar horno","minutes":20}}""")
+        assertEquals("create_reminder", unclosed?.name)
+        assertEquals("20", unclosed?.arguments?.get("minutes")?.jsonPrimitive?.content)
+
+        val fenced = ToolCallParser.extract("```json\n{\"name\":\"check_url_safety\",\"args\":{\"url\":\"https://example.com\"}}\n```")
+        assertEquals("check_url_safety", fenced?.name)
+        assertEquals("https://example.com", fenced?.arguments?.get("url")?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `StarterLocalAssistant executes natural Spanish chat tasks for reminders, URLs, PDF slides, notes, skills, and expanded math`() {
+        val fullSystem = """
+            <|im_start|>system
+            Eres MobileBot.
+            [Skills activas del usuario]
+            - Skill 'resumen-ejecutivo' (Resume en 3 balas):
+            1. Extrae idea principal.
+            2. Lista 3 acciones concretas.
+            Herramientas disponibles:
+            - code_calc: Ejecuta JS puro
+            - create_reminder: Programa un recordatorio local
+            - check_url_safety: Audita un enlace
+            - export_slides_pdf: Crea presentación PDF
+            - workspace_read: Lee un archivo local
+            <|im_end|>
+        """.trimIndent()
+        fun ask(q: String): String = StarterLocalAssistant.generateReply(
+            "$fullSystem\n<|im_start|>user\n$q\n<|im_end|>\n<|im_start|>assistant\n"
+        )
+
+        // Reminders (minutes & hours)
+        val remMin = ToolCallParser.extract(ask("recuérdame en 20 minutos revisar el horno"))
+        assertEquals("create_reminder", remMin?.name)
+        assertEquals("20", remMin?.arguments?.get("minutes")?.jsonPrimitive?.content)
+        val remHr = ToolCallParser.extract(ask("pon una alarma en 2 horas para tomar agua"))
+        assertEquals("create_reminder", remHr?.name)
+        assertEquals("120", remHr?.arguments?.get("minutes")?.jsonPrimitive?.content)
+
+        // Link safety audit
+        val urlCall = ToolCallParser.extract(ask("¿es seguro este enlace https://ejemplo.com/login?"))
+        assertEquals("check_url_safety", urlCall?.name)
+        assertEquals("https://ejemplo.com/login", urlCall?.arguments?.get("url")?.jsonPrimitive?.content)
+
+        // PDF presentation creation
+        val slideCall = ToolCallParser.extract(ask("crea una presentación sobre Inteligencia Artificial: historia, privacidad, futuro"))
+        assertEquals("export_slides_pdf", slideCall?.name)
+        assertEquals("Inteligencia Artificial", slideCall?.arguments?.get("title")?.jsonPrimitive?.content)
+
+        // Workspace note read
+        val readCall = ToolCallParser.extract(ask("lee mi nota compras"))
+        assertEquals("workspace_read", readCall?.name)
+        assertEquals("notas/compras.md", readCall?.arguments?.get("path")?.jsonPrimitive?.content)
+
+        // Custom user skill execution
+        val skillReply = ask("Usa mi skill resumen-ejecutivo: Texto de prueba")
+        assertTrue(skillReply.contains("resumen-ejecutivo"), "Debe mostrar la skill activa: $skillReply")
+        assertTrue(skillReply.contains("Extrae idea principal"), "Debe incluir los pasos de la skill: $skillReply")
+
+        // Expanded code_calc tasks
+        listOf(
+            "cuánto es 500 menos 15%",
+            "1200 más 16%",
+            "interés compuesto 10000 al 12% por 5 años",
+            "margen de ganancia costo 120 venta 200",
+            "genera una contraseña segura de 16 caracteres",
+            "tira un dado",
+            "lanza una moneda",
+            "cuántos días faltan para 2026-12-31",
+            "2 horas a minutos",
+            "1 tb a gb",
+            "formatea json: {\"ok\":true}",
+        ).forEach { prompt ->
+            val call = ToolCallParser.extract(ask(prompt))
+            assertEquals("code_calc", call?.name, "Prompt '$prompt' debe usar code_calc")
+        }
+
+        // Deterministic Base64 & text transforms
+        assertTrue(ask("base64: hola").contains("aG9sYQ=="))
+        assertTrue(ask("decodifica base64: aG9sYQ==").contains("hola"))
+        assertTrue(ask("mayúsculas: mobilebot").contains("MOBILEBOT"))
+    }
 }

@@ -350,7 +350,9 @@ class AgentOrchestrator(
                 }
             }
             if (toolCall == null) {
-                finalText = done.fullText.trim()
+                finalText = done.fullText
+                    .replace(Regex("(?s)<think>.*?</think>"), "")
+                    .trim()
                 if (done.tokensPerSec > 0.0) {
                     _lastTokensPerSec.value = done.tokensPerSec
                 }
@@ -507,7 +509,11 @@ class AgentOrchestrator(
                 senderName = bot.name,
                 isUser = false,
                 content = finalText,
-                cardType = if (producedAttachments.any { it.endsWith(".png") }) MessageCardType.IMAGE else MessageCardType.NONE,
+                cardType = when {
+                    producedAttachments.any { it.endsWith(".png", ignoreCase = true) } -> MessageCardType.IMAGE
+                    producedAttachments.any { it.endsWith(".pdf", ignoreCase = true) } -> MessageCardType.SLIDES
+                    else -> MessageCardType.NONE
+                },
                 attachmentPaths = producedAttachments,
                 executionSteps = finalSteps,
             )
@@ -523,6 +529,10 @@ class AgentOrchestrator(
         "workspace_read" -> "Leyendo archivo local"
         "generate_image" -> "Generando imagen"
         "deep_search" -> "Investigando en la web"
+        "create_reminder" -> "Programando recordatorio"
+        "check_url_safety" -> "Auditando seguridad del enlace"
+        "export_slides_pdf" -> "Creando presentación PDF"
+        "ocr_image" -> "Leyendo texto de imagen (OCR)"
         else -> "Ejecutando $toolName"
     }
 
@@ -531,6 +541,8 @@ class AgentOrchestrator(
             ?: args["command"]?.toString()?.trim('"')
             ?: args["query"]?.toString()?.trim('"')
             ?: args["prompt"]?.toString()?.trim('"')
+            ?: args["title"]?.toString()?.trim('"')
+            ?: args["url"]?.toString()?.trim('"')
             ?: args["path"]?.toString()?.trim('"')
             ?: args.toString()
         return raw.replace("\\n", "\n").replace("\\\"", "\"").take(220)

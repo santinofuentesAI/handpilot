@@ -1,6 +1,7 @@
 package com.mobilebot.agent
 
 import java.text.SimpleDateFormat
+import java.util.Base64
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
@@ -39,7 +40,25 @@ object StarterLocalAssistant {
         val availableTools = extractAvailableToolNames(systemText)
         val hasCodeCalc = "code_calc" in availableTools
 
-        // 1. Save / create local note intent -> invoke workspace_write
+        // 0. Active Custom User Skill invocation ("Usa mi skill <nombre>: ...")
+        tryCustomSkillInvocation(lastUser, systemText)?.let { return it }
+
+        // 1. Reminders & local alarms -> invoke create_reminder
+        if ("create_reminder" in availableTools) {
+            tryReminderToolCall(lastUser)?.let { return it }
+        }
+
+        // 1.1 Link / URL safety audit -> invoke check_url_safety
+        if ("check_url_safety" in availableTools) {
+            tryUrlSafetyToolCall(lastUser)?.let { return it }
+        }
+
+        // 1.2 Create PDF presentation -> invoke export_slides_pdf
+        if ("export_slides_pdf" in availableTools) {
+            trySlidesPdfToolCall(lastUser)?.let { return it }
+        }
+
+        // 1.3 Save / create local note intent -> invoke workspace_write
         val noteRegex = Regex("(?i)^(?:guarda|crea|anota)(?:\\s+una?)?\\s+nota(?:\\s+sobre|\\s+de)?\\s*:?\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
         val noteMatch = noteRegex.find(lastUser)
         if ("workspace_write" in availableTools && noteMatch != null) {
@@ -52,9 +71,22 @@ object StarterLocalAssistant {
             }
         }
 
+        // 1.4 Read / open local note or file -> invoke workspace_read
+        val readFileRegex = Regex("(?i)^(?:lee|abre|muestra|ver)(?:\\s+(?:mi|el|la))?\\s+(?:nota|archivo|documento)\\s+([a-zA-Z0-9_./-]+)$")
+        val readFileMatch = readFileRegex.find(lastUser)
+        if ("workspace_read" in availableTools && readFileMatch != null) {
+            val rawPath = readFileMatch.groupValues[1].trim()
+            val normalizedPath = if ("/" in rawPath || "." in rawPath) rawPath else "notas/$rawPath.md"
+            return """<tool_call>{"name":"workspace_read","arguments":{"path":${jsonString(normalizedPath)}}}</tool_call>"""
+        }
+
         // 2. Everyday real-code calculations & verifications (via `code_calc` sandboxed JS!)
         if (hasCodeCalc) {
             tryJsonValidationCodeCall(lastUser)?.let { return it }
+            tryPasswordOrRandomCodeCall(lastUser)?.let { return it }
+            tryDateMathCodeCall(lastUser)?.let { return it }
+            tryCompoundInterestCodeCall(lastUser)?.let { return it }
+            tryProfitMarginCodeCall(lastUser)?.let { return it }
             tryBillSplitCodeCall(lastUser)?.let { return it }
             tryTaxIvaCodeCall(lastUser)?.let { return it }
             tryRuleOfThreeCodeCall(lastUser)?.let { return it }
@@ -90,7 +122,37 @@ object StarterLocalAssistant {
             return inspectPastedPrivacy(m.groupValues[1].trim())
         }
 
-        // 8. Deterministic text utilities (extract emails/links, sort/dedupe list, stats, summary)
+        // 8. Deterministic text utilities (extract emails/links, sort/dedupe list, stats, transforms, Base64, summary)
+        Regex("(?i)^(?:may[uú]sculas|a\\s+may[uú]sculas)\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
+            .find(lastUser)?.let { m ->
+                return "**En mayúsculas:**\n${m.groupValues[1].trim().uppercase(Locale.forLanguageTag("es-ES"))}"
+            }
+
+        Regex("(?i)^(?:min[uú]sculas|a\\s+min[uú]sculas)\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
+            .find(lastUser)?.let { m ->
+                return "**En minúsculas:**\n${m.groupValues[1].trim().lowercase(Locale.forLanguageTag("es-ES"))}"
+            }
+
+        Regex("(?i)^(?:invierte|al\\s+rev[eé]s)\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
+            .find(lastUser)?.let { m ->
+                return "**Texto invertido:**\n${m.groupValues[1].trim().reversed()}"
+            }
+
+        Regex("(?i)^(?:codifica\\s+base64|base64)\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
+            .find(lastUser)?.let { m ->
+                val encoded = Base64.getEncoder().encodeToString(m.groupValues[1].trim().toByteArray(Charsets.UTF_8))
+                return "**Codificado en Base64:**\n```text\n$encoded\n```"
+            }
+
+        Regex("(?i)^(?:decodifica\\s+base64|decode\\s+base64)\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
+            .find(lastUser)?.let { m ->
+                val decoded = runCatching {
+                    String(Base64.getDecoder().decode(m.groupValues[1].trim()), Charsets.UTF_8)
+                }.getOrNull()
+                return if (decoded != null) "**Decodificado desde Base64:**\n```text\n$decoded\n```"
+                else "Ese texto no tiene un formato Base64 válido."
+            }
+
         Regex("(?i)^(?:extrae\\s+correos|sacar\\s+correos|emails\\s+de)\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
             .find(lastUser)?.let { m ->
                 val emails = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
@@ -211,14 +273,18 @@ object StarterLocalAssistant {
 
         // 16. Skills & abilities inquiry
         if (listOf("skill", "habilidad", "comandos", "funciones").any { it in lower }) {
+            val activeSkillsSection = extractActiveSkillsBlock(systemText)
             return buildString {
-                append("**Herramientas y skills listas 100% sin internet:**\n")
-                append("• **Cálculos verificados con código JS:** `20% de 450`, `dividir 1200 entre 4 con 10% propina`, `iva 16% de 850`, `si 5 cuestan 120 cuánto cuestan 8`, `préstamo 50000 a 12 meses con 18%`.\n")
-                append("• **Verificaciones rápidas con código:** `verifica si 97 es primo`, `verifica json: {\"ok\": true}`, `imc 72 kg 1.75 m`, `promedio de 10, 20, 30`.\n")
-                append("• **Documentos PDF/EPUB:** toca 📄 abajo para resumir, sacar puntos clave, tarjetas, quiz o guía PDF.\n")
-                append("• **Analizar fotos:** toca el ícono de imagen y elige *¿Qué es esto?* o *Leer texto (OCR)*.\n")
-                append("• **Plantillas y listas:** `plantilla de correo`, `plan de estudio`, `lista: pan, leche, café`, `ordena: c, a, b`.\n")
-                append("• **Privacidad:** `revisa privacidad: <texto>` para detectar claves o correos antes de compartir.")
+                append("**Tareas y herramientas listas 100% sin internet:**\n")
+                append("• **Recordatorios y alarmas reales:** `recuérdame en 20 minutos revisar el horno`, `alarma en 1 hora para tomar agua`.\n")
+                append("• **Seguridad y enlaces:** `¿es seguro este enlace https://ejemplo.com?`, `genera una contraseña segura de 16 caracteres`, `revisa privacidad: <texto>`.\n")
+                append("• **Presentaciones y notas:** `crea una presentación sobre IA: historia, usos, futuro`, `guarda una nota: comprar café`, `mis notas`, `lee nota compras`.\n")
+                append("• **Cálculos verificados con código JS:** `500 menos 15%`, `dividir 1200 entre 4 con 10% propina`, `iva 16% de 850`, `interés compuesto 10000 al 12% por 5 años`, `margen de ganancia costo 120 venta 200`, `cuántos días faltan para 2026-12-31`.\n")
+                append("• **Utilidades rápidas:** `formatea json: {\"a\":1}`, `base64: hola`, `tira un dado`, `lanza una moneda`, `2 horas a minutos`, `5 km a millas`.\n")
+                append("• **Documentos PDF y fotos:** toca 📄 o 🖼 abajo para resumir, crear tarjetas/quiz o leer texto (OCR).")
+                if (activeSkillsSection.isNotBlank()) {
+                    append("\n\n**Tus Skills activas cargadas:**\n").append(activeSkillsSection)
+                }
             }
         }
 
@@ -245,11 +311,11 @@ object StarterLocalAssistant {
             } else {
                 append("Para **no inventar respuestas**, en modo ligero solo respondo con código verificado, tus archivos y herramientas locales.\n\n")
             }
-            append("**Prueba cualquiera de estas ideas ahora mismo:**\n")
-            append("• **Cálculos con código real:** `dividir 1200 entre 4 con 10% propina`, `iva 16% de 850`, `si 5 cuestan 120 cuánto cuestan 8`.\n")
-            append("• **Verificaciones:** `verifica si 97 es primo`, `verifica json: {\"ok\": true}`, `imc 72 kg 1.75 m`.\n")
-            append("• **Sube un PDF o foto** con los botones de abajo para resumir o identificar objetos.\n")
-            append("• **Plantillas y listas:** `plantilla de correo`, `plan de estudio`, `lista: pan, café, frutas`.\n\n")
+            append("**Prueba cualquiera de estas acciones reales ahora mismo:**\n")
+            append("• **Recordatorios y PDF:** `recuérdame en 15 minutos llamar a casa` · `crea una presentación sobre IA: historia, usos, futuro`.\n")
+            append("• **Cálculos con código real:** `500 menos 15%` · `dividir 1200 entre 4 con 10% propina` · `interés compuesto 10000 al 12% por 5 años`.\n")
+            append("• **Seguridad y utilidades:** `¿es seguro https://ejemplo.com?` · `genera una contraseña segura de 16 caracteres` · `cuántos días faltan para 2026-12-31`.\n")
+            append("• **Notas, PDFs y fotos:** `guarda una nota: comprar café`, o toca 📄 / 🖼 abajo para analizar documentos y fotos.\n\n")
             append("Para conversación abierta sobre cualquier tema sin internet, instala **Qwen3 0.6B (378 MB)** o **Gemma 3 1B (769 MB)** en **Ajustes → Modelos**.")
         }
     }
@@ -281,7 +347,189 @@ object StarterLocalAssistant {
         }
     }
 
+    // ---- Everyday Real-Tool Routers (Reminders, Link Safety, Slides PDF, Custom Skills) ----
+
+    private fun tryCustomSkillInvocation(lastUser: String, systemText: String): String? {
+        val m = Regex("(?i)^(?:usa|aplica|ejecuta)\\s+(?:mi\\s+|la\\s+)?skill\\s+([a-zA-Z0-9_-]+)\\s*:?\\s*(.*)$", RegexOption.DOT_MATCHES_ALL)
+            .find(lastUser) ?: return null
+        val skillName = m.groupValues[1].trim()
+        val userPayload = m.groupValues[2].trim()
+        val skillBlockRegex = Regex(
+            "(?is)-\\s*Skill\\s*'${Regex.escape(skillName)}'\\s*\\(([^)]*)\\)\\s*:\\s*\\n([\\s\\S]*?)(?=\\n-\\s*(?:Skill\\s*'|\\w+:)|\\n\\[|\\z)"
+        )
+        val found = skillBlockRegex.find(systemText)
+        if (found != null) {
+            val desc = found.groupValues[1].trim()
+            val body = found.groupValues[2].trim()
+            return buildString {
+                appendLine("**Skill activa aplicada: `$skillName`**")
+                if (desc.isNotBlank()) appendLine("_${desc}_")
+                appendLine()
+                if (userPayload.isNotBlank()) {
+                    appendLine("**Tu entrada:** $userPayload")
+                    appendLine()
+                }
+                appendLine("**Guía y pasos de tu skill:**")
+                appendLine(body)
+                append("\nTip: si instalas **Qwen3 0.6B** o **Gemma 3 1B** en **Ajustes → Modelos**, el modelo ejecutará automáticamente cada paso redactando la respuesta completa.")
+            }.trim()
+        }
+        return "No encontré la skill **`$skillName`** activa. Revisa en **Ajustes → Skills y Guidelines** que esté activada."
+    }
+
+    private fun extractActiveSkillsBlock(systemText: String): String {
+        val idx = systemText.indexOf("[Skills activas del usuario]")
+        if (idx < 0) return ""
+        return systemText.substring(idx + "[Skills activas del usuario]".length)
+            .substringBefore("\n[")
+            .trim()
+            .lines()
+            .filter { it.trim().startsWith("-") }
+            .take(6)
+            .joinToString("\n")
+    }
+
+    private fun tryReminderToolCall(text: String): String? {
+        val clean = text.lowercase()
+        if (!listOf("recuérdame", "recuerdame", "recordatorio", "alarma", "avísame", "avisame").any { it in clean }) {
+            return null
+        }
+        val durationMatch = Regex("(?i)(?:en\\s+)?([0-9]+)\\s*(minutos?|min|horas?|hrs?|h)\\b").find(text) ?: return null
+        val qty = durationMatch.groupValues[1].toIntOrNull()?.coerceAtLeast(1) ?: return null
+        val unit = durationMatch.groupValues[2].lowercase()
+        val minutes = if (unit.startsWith("h")) qty * 60 else qty
+        val rawTitle = text
+            .replace(Regex("(?i)^(?:por\\s+favor\\s+)?(?:recu[eé]rdame|av[ií]same|pon(?:me)?\\s+una?\\s+alarma|crea\\s+un\\s+recordatorio|recordatorio|alarma)\\s*"), "")
+            .replace(durationMatch.value, "")
+            .replace(Regex("(?i)^(?:para|de|que|:|\\s)+"), "")
+            .trim()
+            .ifBlank { "Recordatorio MobileBot" }
+        return """<tool_call>{"name":"create_reminder","arguments":{"title":${jsonString(rawTitle)},"minutes":$minutes}}</tool_call>"""
+    }
+
+    private fun tryUrlSafetyToolCall(text: String): String? {
+        val urlMatch = Regex("(https?://[^\\s)\"']+)", RegexOption.IGNORE_CASE).find(text) ?: return null
+        val lower = text.lowercase()
+        val securityCues = listOf("segur", "revisa", "phishing", "enlace", "link", "url", "peligros", "confiable", "audita", "verifica")
+        if (!securityCues.any { it in lower }) return null
+        val url = urlMatch.groupValues[1].trimEnd('.', ',', ';', '?', '!')
+        return """<tool_call>{"name":"check_url_safety","arguments":{"url":${jsonString(url)}}}</tool_call>"""
+    }
+
+    private fun trySlidesPdfToolCall(text: String): String? {
+        val m = Regex(
+            "(?i)^(?:crea|genera|haz|hazme|prepara)(?:\\s+una?)?\\s+(?:presentaci[oó]n|diapositivas|slides|pdf\\s+de\\s+presentaci[oó]n)(?:\\s+(?:pdf|en\\s+pdf))?(?:\\s+(?:sobre|de|acerca\\s+de))?\\s*:?\\s*(.+)$",
+            RegexOption.DOT_MATCHES_ALL,
+        ).find(text) ?: return null
+        val body = m.groupValues[1].trim()
+        if (body.isBlank()) return null
+        val parts = body.split(":", limit = 2)
+        val title = parts[0].trim().ifBlank { "Presentación MobileBot" }
+        val points = if (parts.size > 1) parts[1].trim() else ""
+        return """<tool_call>{"name":"export_slides_pdf","arguments":{"title":${jsonString(title)},"points":${jsonString(points)}}}</tool_call>"""
+    }
+
     // ---- Everyday Real-Code Compute & Verification Generators ----
+
+    private fun tryPasswordOrRandomCodeCall(text: String): String? {
+        val lower = text.lowercase()
+        if (listOf("contraseña", "contrasena", "password", "clave segura").any { it in lower } &&
+            listOf("genera", "crea", "dame", "haz", "nueva").any { it in lower }
+        ) {
+            val len = Regex("\\b([0-9]{1,2})\\b").find(lower)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(8, 64) ?: 16
+            val jsCode = buildString {
+                append("const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*_-+='; ")
+                append("let out = ''; for (let i = 0; i < $len; i++) out += chars[Math.floor(Math.random() * chars.length)]; ")
+                append("`Contraseña segura ($len caracteres, generada 100% offline):\\n\\`\\`\\`text\\n\${out}\\n\\`\\`\\``;")
+            }
+            return emitCodeCalc(jsCode)
+        }
+        if ("pin" in lower && listOf("genera", "crea", "dame", "aleatorio").any { it in lower }) {
+            val len = Regex("\\b([0-9]{1,2})\\b").find(lower)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(4, 12) ?: 6
+            val jsCode = "let p = ''; for (let i = 0; i < $len; i++) p += Math.floor(Math.random() * 10); " +
+                "`PIN numérico aleatorio ($len dígitos): **\${p}**`;"
+            return emitCodeCalc(jsCode)
+        }
+        if (listOf("tira un dado", "lanza un dado", "tirar dado", "lanzar dado").any { it in lower }) {
+            val sides = Regex("\\bd([0-9]{1,3})\\b|([0-9]{1,3})\\s*caras").find(lower)
+                ?.let { it.groupValues[1].ifBlank { it.groupValues[2] } }?.toIntOrNull()?.coerceIn(2, 100) ?: 6
+            return emitCodeCalc("const r = Math.floor(Math.random() * $sides) + 1; `Dado de $sides caras: **\${r}**`;")
+        }
+        if (listOf("lanza una moneda", "tira una moneda", "cara o cruz", "volado").any { it in lower }) {
+            return emitCodeCalc("const r = Math.random() < 0.5 ? 'Cara' : 'Cruz'; `Lanzamiento de moneda: **\${r}**`;")
+        }
+        val randMatch = Regex("(?i)(?:n[uú]mero\\s+)?aleatorio\\s+entre\\s+(-?[0-9]+)\\s+y\\s+(-?[0-9]+)").find(lower)
+        if (randMatch != null) {
+            val a = randMatch.groupValues[1].toIntOrNull() ?: return null
+            val b = randMatch.groupValues[2].toIntOrNull() ?: return null
+            val min = minOf(a, b)
+            val max = maxOf(a, b)
+            return emitCodeCalc("const r = Math.floor(Math.random() * (${max - min + 1})) + $min; `Número aleatorio entre $min y $max: **\${r}**`;")
+        }
+        return null
+    }
+
+    private fun tryDateMathCodeCall(text: String): String? {
+        val lower = text.lowercase()
+        val betweenMatch = Regex("(?i)d[ií]as\\s+entre\\s+([0-9]{4}-[0-9]{2}-[0-9]{2})\\s+y\\s+([0-9]{4}-[0-9]{2}-[0-9]{2})").find(text)
+        if (betweenMatch != null) {
+            val d1 = betweenMatch.groupValues[1]
+            val d2 = betweenMatch.groupValues[2]
+            val jsCode = "const a = new Date('$d1' + 'T00:00:00Z'), b = new Date('$d2' + 'T00:00:00Z'); " +
+                "const diff = Math.round(Math.abs(b - a) / 86400000); " +
+                "`Entre $d1 y $d2 hay **\${diff} días** (aprox. \${(diff / 7).toFixed(1)} semanas).`;"
+            return emitCodeCalc(jsCode)
+        }
+        val untilMatch = Regex("(?i)cu[aá]ntos\\s+d[ií]as\\s+(?:faltan|quedan)\\s+para\\s+(?:el\\s+)?([0-9]{4}-[0-9]{2}-[0-9]{2})").find(text)
+        if (untilMatch != null) {
+            val target = untilMatch.groupValues[1]
+            val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            val jsCode = "const hoy = new Date('$today' + 'T00:00:00Z'), meta = new Date('$target' + 'T00:00:00Z'); " +
+                "const diff = Math.round((meta - hoy) / 86400000); " +
+                "diff >= 0 ? `Faltan **\${diff} días** para el $target (desde hoy $today).` : `La fecha $target fue hace **\${Math.abs(diff)} días**.`;"
+            return emitCodeCalc(jsCode)
+        }
+        val addDaysMatch = Regex("(?i)(?:qu[eé]\\s+fecha\\s+ser[aá]|fecha)\\s+en\\s+([0-9]+)\\s+d[ií]as").find(lower)
+        if (addDaysMatch != null) {
+            val days = addDaysMatch.groupValues[1].toIntOrNull() ?: return null
+            val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            val jsCode = "const d = new Date('$today' + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + $days); " +
+                "`En $days días (desde $today) será **\${d.toISOString().slice(0, 10)}**.`;"
+            return emitCodeCalc(jsCode)
+        }
+        return null
+    }
+
+    private fun tryCompoundInterestCodeCall(text: String): String? {
+        val clean = text.lowercase().replace(",", ".")
+        if ("interés compuesto" !in clean && "interes compuesto" !in clean) return null
+        val principal = Regex("(?:compuesto|de|capital)\\s+\\$?([0-9]+(?:\\.[0-9]+)?)").find(clean)?.groupValues?.get(1)?.toDoubleOrNull() ?: return null
+        val rate = Regex("([0-9]+(?:\\.[0-9]+)?)\\s*%").find(clean)?.groupValues?.get(1)?.toDoubleOrNull() ?: return null
+        val years = Regex("([0-9]+(?:\\.[0-9]+)?)\\s*a[nñ]os?").find(clean)?.groupValues?.get(1)?.toDoubleOrNull() ?: return null
+        val jsCode = buildString {
+            append("const P = $principal, r = $rate / 100, t = $years; ")
+            append("const finalAmt = +(P * Math.pow(1 + r, t)).toFixed(2); ")
+            append("const ganancia = +(finalAmt - P).toFixed(2); ")
+            append("`Interés compuesto (\${rate}% anual durante \${t} años):\\n• Capital inicial: \${P}\\n• Ganancia generada: +\${ganancia}\\n• Monto final: **\${finalAmt}**`;")
+        }
+        return emitCodeCalc(jsCode)
+    }
+
+    private fun tryProfitMarginCodeCall(text: String): String? {
+        val clean = text.lowercase().replace(",", ".")
+        if ("margen" !in clean && "ganancia" !in clean) return null
+        val cost = Regex("(?:costo|coste|compra)\\s*:?\\s*\\$?([0-9]+(?:\\.[0-9]+)?)").find(clean)?.groupValues?.get(1)?.toDoubleOrNull() ?: return null
+        val sale = Regex("(?:venta|precio)\\s*:?\\s*\\$?([0-9]+(?:\\.[0-9]+)?)").find(clean)?.groupValues?.get(1)?.toDoubleOrNull() ?: return null
+        if (cost <= 0.0 || sale <= 0.0) return null
+        val jsCode = buildString {
+            append("const costo = $cost, venta = $sale; ")
+            append("const ganancia = +(venta - costo).toFixed(2); ")
+            append("const margen = +((ganancia / venta) * 100).toFixed(2); ")
+            append("const markup = +((ganancia / costo) * 100).toFixed(2); ")
+            append("`Análisis de margen:\\n• Ganancia neta: \${ganancia}\\n• Margen sobre venta: **\${margen}%**\\n• Recargo sobre costo (markup): **\${markup}%**`;")
+        }
+        return emitCodeCalc(jsCode)
+    }
 
     private fun tryBillSplitCodeCall(text: String): String? {
         val clean = text.lowercase().replace(",", ".")
@@ -389,14 +637,21 @@ object StarterLocalAssistant {
     }
 
     private fun tryJsonValidationCodeCall(text: String): String? {
-        val m = Regex("(?i)^(?:verifica|valida|comprueba|formatea)\\s+json\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL).find(text)
+        val m = Regex("(?i)^(verifica|valida|comprueba|formatea)\\s+json\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL).find(text)
             ?: return null
-        val payload = m.groupValues[1].trim()
+        val verb = m.groupValues[1].lowercase()
+        val payload = m.groupValues[2].trim()
         val jsCode = buildString {
             append("const raw = ${jsonString(payload)}; ")
             append("try { const obj = JSON.parse(raw); ")
             append("const tipo = Array.isArray(obj) ? `Arreglo (\${obj.length} elementos)` : (obj && typeof obj === 'object' ? `Objeto (\${Object.keys(obj).length} claves: \${Object.keys(obj).slice(0,8).join(', ')})` : typeof obj); ")
-            append("`JSON VÁLIDO ✓\\n• Estructura: \${tipo}`; } catch (e) { `JSON INVÁLIDO ✗\\n• Error: \${e.message}`; }")
+            if (verb == "formatea") {
+                append("const pretty = JSON.stringify(obj, null, 2); ")
+                append("`JSON VÁLIDO ✓ (\${tipo})\\n\\`\\`\\`json\\n\${pretty}\\n\\`\\`\\``; ")
+            } else {
+                append("`JSON VÁLIDO ✓\\n• Estructura: \${tipo}`; ")
+            }
+            append("} catch (e) { `JSON INVÁLIDO ✗\\n• Error: \${e.message}`; }")
         }
         return emitCodeCalc(jsCode)
     }
@@ -413,6 +668,33 @@ object StarterLocalAssistant {
 
     private fun tryPercentageToolOrText(text: String, hasCodeCalc: Boolean): String? {
         val clean = text.replace(",", ".")
+        // Pattern A: "500 menos 15%", "500 más 16%", "850 con 20% de descuento", "300 más 10% propina"
+        val deltaRegex = Regex("(?i)(?:cu[aá]nto\\s+es\\s+|calcula\\s+|precio\\s+)?\\$?([0-9]+(?:\\.[0-9]+)?)\\s+(menos|m[aá]s|mas|con)\\s+(?:un\\s+)?([0-9]+(?:\\.[0-9]+)?)\\s*%(?:\\s+(?:de\\s+)?(descuento|propina|iva|aumento))?")
+        deltaRegex.find(clean)?.let { dm ->
+            val base = dm.groupValues[1].toDoubleOrNull() ?: return@let
+            val op = dm.groupValues[2].lowercase()
+            val pct = dm.groupValues[3].toDoubleOrNull() ?: return@let
+            val label = dm.groupValues[4].lowercase()
+            val isSubtract = op == "menos" || (op == "con" && label == "descuento")
+            if (hasCodeCalc) {
+                val jsCode = if (isSubtract) {
+                    "const base = $base, pct = $pct, desc = +(base * pct / 100).toFixed(2), total = +(base - desc).toFixed(2); " +
+                        "`Precio original: \${base}\\nDescuento (-\${pct}%): -\${desc}\\nTotal final: **\${total}**`;"
+                } else {
+                    "const base = $base, pct = $pct, inc = +(base * pct / 100).toFixed(2), total = +(base + inc).toFixed(2); " +
+                        "`Monto base: \${base}\\nAumento (+\${pct}%): +\${inc}\\nTotal final: **\${total}**`;"
+                }
+                return emitCodeCalc(jsCode)
+            }
+            val diff = base * pct / 100.0
+            return if (isSubtract) {
+                "**Cálculo con descuento:**\n• Base: **${fmtNum(base)}**\n• -${fmtNum(pct)}%: **-${fmtNum(diff)}**\n• Total final: **${fmtNum(base - diff)}**"
+            } else {
+                "**Cálculo con aumento:**\n• Base: **${fmtNum(base)}**\n• +${fmtNum(pct)}%: **+${fmtNum(diff)}**\n• Total final: **${fmtNum(base + diff)}**"
+            }
+        }
+
+        // Pattern B: "20% de 450", "descuento 30% de 1000", "propina 15% de 800"
         val pctRegex = Regex("(?i)(?:cu[aá]nto\\s+es\\s+|calcula\\s+)?(?:(descuento|propina)\\s+(?:de\\s+|del\\s+)?)?([0-9]+(?:\\.[0-9]+)?)\\s*%\\s*(?:de|del|sobre|para)\\s*\\$?([0-9]+(?:\\.[0-9]+)?)")
         val m = pctRegex.find(clean) ?: return null
         val kind = m.groupValues[1].lowercase()
@@ -442,7 +724,8 @@ object StarterLocalAssistant {
 
     private fun tryUnitConversionToolOrText(text: String, hasCodeCalc: Boolean): String? {
         val clean = text.lowercase().replace(",", ".")
-        val rx = Regex("(?:convierte\\s+|cu[aá]nto\\s+(?:es|son)\\s+)?(-?[0-9]+(?:\\.[0-9]+)?)\\s*(km|kil[oó]metros?|mi|millas?|m|metros?|ft|pies?|cm|cent[ií]metros?|in|pulgadas?|kg|kilos?|kilogramos?|lb|libras?|c|°c|celsius|f|°f|fahrenheit|l|litros?|ml|mililitros?|gb|mb)\\s+(?:a|en)\\s+(km|kil[oó]metros?|mi|millas?|m|metros?|ft|pies?|cm|cent[ií]metros?|in|pulgadas?|kg|kilos?|kilogramos?|lb|libras?|c|°c|celsius|f|°f|fahrenheit|l|litros?|ml|mililitros?|gb|mb)\\b")
+        val unitToken = "(?:km/h|m/s|mph|km|kil[oó]metros?|mi|millas?|m|metros?|ft|pies?|cm|cent[ií]metros?|in|pulgadas?|kg|kilos?|kilogramos?|g|gramos?|oz|onzas?|lb|libras?|c|°c|celsius|f|°f|fahrenheit|l|litros?|ml|mililitros?|tazas?|tb|gb|mb|kb|d[ií]as?|horas?|hrs?|minutos?|min|segundos?|seg)"
+        val rx = Regex("(?:convierte\\s+|cu[aá]nto\\s+(?:es|son)\\s+)?(-?[0-9]+(?:\\.[0-9]+)?)\\s*($unitToken)\\s+(?:a|en)\\s+($unitToken)(?=\\s|[?.!,;]|$)")
         val m = rx.find(clean) ?: return null
         val value = m.groupValues[1].toDoubleOrNull() ?: return null
         val from = normalizeUnit(m.groupValues[2])
@@ -458,12 +741,34 @@ object StarterLocalAssistant {
             "ft" to "cm" -> "v * 30.48"
             "kg" to "lb" -> "v * 2.20462"
             "lb" to "kg" -> "v / 2.20462"
+            "kg" to "g" -> "v * 1000"
+            "g" to "kg" -> "v / 1000"
+            "oz" to "g" -> "v * 28.3495"
+            "g" to "oz" -> "v / 28.3495"
             "c" to "f" -> "v * 9 / 5 + 32"
             "f" to "c" -> "(v - 32) * 5 / 9"
             "l" to "ml" -> "v * 1000"
             "ml" to "l" -> "v / 1000"
+            "tazas" to "ml" -> "v * 236.588"
+            "ml" to "tazas" -> "v / 236.588"
+            "tb" to "gb" -> "v * 1024"
+            "gb" to "tb" -> "v / 1024"
             "gb" to "mb" -> "v * 1024"
             "mb" to "gb" -> "v / 1024"
+            "mb" to "kb" -> "v * 1024"
+            "kb" to "mb" -> "v / 1024"
+            "dias" to "h" -> "v * 24"
+            "h" to "dias" -> "v / 24"
+            "h" to "min" -> "v * 60"
+            "min" to "h" -> "v / 60"
+            "min" to "s" -> "v * 60"
+            "s" to "min" -> "v / 60"
+            "h" to "s" -> "v * 3600"
+            "s" to "h" -> "v / 3600"
+            "km/h" to "m/s" -> "v / 3.6"
+            "m/s" to "km/h" -> "v * 3.6"
+            "km/h" to "mph" -> "v * 0.621371"
+            "mph" to "km/h" -> "v / 0.621371"
             else -> return null
         }
         if (hasCodeCalc) {
@@ -481,12 +786,34 @@ object StarterLocalAssistant {
             "ft" to "cm" -> value * 30.48
             "kg" to "lb" -> value * 2.20462
             "lb" to "kg" -> value / 2.20462
+            "kg" to "g" -> value * 1000.0
+            "g" to "kg" -> value / 1000.0
+            "oz" to "g" -> value * 28.3495
+            "g" to "oz" -> value / 28.3495
             "c" to "f" -> value * 9.0 / 5.0 + 32.0
             "f" to "c" -> (value - 32.0) * 5.0 / 9.0
             "l" to "ml" -> value * 1000.0
             "ml" to "l" -> value / 1000.0
+            "tazas" to "ml" -> value * 236.588
+            "ml" to "tazas" -> value / 236.588
+            "tb" to "gb" -> value * 1024.0
+            "gb" to "tb" -> value / 1024.0
             "gb" to "mb" -> value * 1024.0
             "mb" to "gb" -> value / 1024.0
+            "mb" to "kb" -> value * 1024.0
+            "kb" to "mb" -> value / 1024.0
+            "dias" to "h" -> value * 24.0
+            "h" to "dias" -> value / 24.0
+            "h" to "min" -> value * 60.0
+            "min" to "h" -> value / 60.0
+            "min" to "s" -> value * 60.0
+            "s" to "min" -> value / 60.0
+            "h" to "s" -> value * 3600.0
+            "s" to "h" -> value / 3600.0
+            "km/h" to "m/s" -> value / 3.6
+            "m/s" to "km/h" -> value * 3.6
+            "km/h" to "mph" -> value * 0.621371
+            "mph" to "km/h" -> value / 0.621371
             else -> return null
         }
         return "**Conversión exacta:**\n• **${fmtNum(value)} $from** = **${fmtNum(result)} $to**"
@@ -539,20 +866,32 @@ object StarterLocalAssistant {
     }
 
     private fun normalizeUnit(raw: String): String = when {
+        raw == "km/h" -> "km/h"
+        raw == "m/s" -> "m/s"
+        raw == "mph" -> "mph"
         raw.startsWith("km") || raw.startsWith("kiló") || (raw.startsWith("kilo") && raw.contains("m")) -> "km"
-        raw.startsWith("mi") && !raw.startsWith("mili") -> "mi"
+        raw == "mi" || raw.startsWith("milla") -> "mi"
         raw == "m" || raw.startsWith("metro") -> "m"
         raw == "ft" || raw.startsWith("pie") -> "ft"
         raw == "cm" || raw.startsWith("cent") -> "cm"
         raw == "in" || raw.startsWith("pulg") -> "in"
         raw == "kg" || raw.startsWith("kilo") -> "kg"
+        raw == "g" || raw.startsWith("gram") -> "g"
+        raw == "oz" || raw.startsWith("onza") -> "oz"
         raw == "lb" || raw.startsWith("libra") -> "lb"
         raw == "c" || raw == "°c" || raw == "celsius" -> "c"
         raw == "f" || raw == "°f" || raw == "fahrenheit" -> "f"
         raw == "l" || raw.startsWith("litro") -> "l"
         raw == "ml" || raw.startsWith("mili") -> "ml"
+        raw.startsWith("taza") -> "tazas"
+        raw == "tb" -> "tb"
         raw == "gb" -> "gb"
         raw == "mb" -> "mb"
+        raw == "kb" -> "kb"
+        raw.startsWith("día") || raw.startsWith("dia") -> "dias"
+        raw.startsWith("hora") || raw.startsWith("hr") -> "h"
+        raw.startsWith("min") -> "min"
+        raw.startsWith("seg") -> "s"
         else -> raw
     }
 
@@ -708,6 +1047,9 @@ object StarterLocalAssistant {
             .trim()
         return when {
             "Imagen generada en" in body -> "¡Listo! Generé tu imagen para \"$userPrompt\".\n$body"
+            "Presentación PDF creada en" in body -> "¡Listo! Creé tu presentación en PDF.\n$body"
+            "Recordatorio programado:" in body -> "¡Listo! $body"
+            body.startsWith("Guardado ") -> "¡Nota guardada en tu teléfono!\n• $body"
             body.isNotBlank() -> body
             else -> "Listo, completé \"$userPrompt\"."
         }

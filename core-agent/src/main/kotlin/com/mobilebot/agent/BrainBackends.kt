@@ -118,16 +118,73 @@ interface LlmBackend {
 
 object ToolCallParser {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-    private val TAG_REGEX = Regex("<tool_call>\\s*(\\{.*?\\})\\s*</tool_call>", setOf(RegexOption.DOT_MATCHES_ALL))
+    private val TAG_REGEX = Regex("<tool_call>\\s*(\\{.*?\\})\\s*</tool_call>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+    private val FENCED_JSON_REGEX = Regex("```(?:json)?\\s*(\\{.*?\\})\\s*```", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
 
     fun extract(text: String): ParsedToolCall? {
-        val match = TAG_REGEX.find(text) ?: return null
-        return runCatching {
-            val obj = json.parseToJsonElement(match.groupValues[1]).jsonObject
-            val name = obj["name"]?.jsonPrimitive?.content ?: return null
-            val args = obj["arguments"]?.jsonObject ?: JsonObject(emptyMap())
-            ParsedToolCall(name, args)
-        }.getOrNull()
+        // 1. Exact <tool_call>{...}</tool_call>
+        TAG_REGEX.find(text)?.let { m ->
+            parsePayload(m.groupValues[1])?.let { return it }
+        }
+        // 2. Unclosed <tool_call>{... (common when small 0.6B-1.7B GGUF models omit the closing tag)
+        val openIdx = text.indexOf("<tool_call>", ignoreCase = true)
+        if (openIdx >= 0) {
+            extractBalancedJsonObject(text, openIdx + "<tool_call>".length)?.let { rawObj ->
+                parsePayload(rawObj)?.let { return it }
+            }
+        }
+        // 3. Fenced ```json {"name":..., "arguments":...} ``` emitted by small models
+        FENCED_JSON_REGEX.find(text)?.let { m ->
+            parsePayload(m.groupValues[1])?.let { return it }
+        }
+        // 4. Bare JSON tool payload when the entire reply is a single JSON object with "name"
+        val trimmed = text.trim()
+        if (trimmed.startsWith("{") && trimmed.endsWith("}") && "\"name\"" in trimmed) {
+            parsePayload(trimmed)?.let { return it }
+        }
+        return null
+    }
+
+    private fun parsePayload(rawJson: String): ParsedToolCall? = runCatching {
+        val obj = json.parseToJsonElement(rawJson.trim()).jsonObject
+        val name = obj["name"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val argsElem = obj["arguments"] ?: obj["args"] ?: obj["parameters"]
+        val args = when (argsElem) {
+            is JsonObject -> argsElem
+            is JsonPrimitive -> runCatching { json.parseToJsonElement(argsElem.content).jsonObject }.getOrDefault(JsonObject(emptyMap()))
+            else -> JsonObject(emptyMap())
+        }
+        ParsedToolCall(name, args)
+    }.getOrNull()
+
+    private fun extractBalancedJsonObject(text: String, startOffset: Int): String? {
+        val braceStart = text.indexOf('{', startOffset)
+        if (braceStart < 0) return null
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (i in braceStart until text.length) {
+            val c = text[i]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (c == '\\') {
+                    escaped = true
+                } else if (c == '"') {
+                    inString = false
+                }
+            } else {
+                when (c) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) return text.substring(braceStart, i + 1)
+                    }
+                }
+            }
+        }
+        return null
     }
 }
 
