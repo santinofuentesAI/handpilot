@@ -11,6 +11,7 @@ Chat OLED minimalista · Estudio de PDFs/EPUBs offline con citas por página · 
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
 [![C++20 NDK](https://img.shields.io/badge/C%2B%2B20-llama.cpp%20%2B%20sd.cpp-00599C?style=for-the-badge&logo=cplusplus&logoColor=white)](https://github.com/ggml-org/llama.cpp)
+[![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/santinofuentesAI/mobilebot?style=for-the-badge&color=10B981&label=Descargar%20APK)](https://github.com/santinofuentesAI/mobilebot/releases/latest)
 
 <br />
@@ -158,8 +159,8 @@ El APK quedará generado en `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Licencia
 
-Proyecto desarrollado por [@santinofuentesAI](https://github.com/santinofuentesAI).  
-Integra [`leejet/stable-diffusion.cpp`](https://github.com/leejet/stable-diffusion.cpp) como submódulo nativo bajo su respectiva licencia MIT.
+Distribuido bajo la [**Licencia MIT**](LICENSE) — Copyright © 2026 [@santinofuentesAI](https://github.com/santinofuentesAI).  
+Integra [`ggml-org/llama.cpp`](https://github.com/ggml-org/llama.cpp) y [`leejet/stable-diffusion.cpp`](https://github.com/leejet/stable-diffusion.cpp) como submódulos nativos bajo sus respectivas licencias MIT.
 
 ---
 
