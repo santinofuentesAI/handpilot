@@ -27,14 +27,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +47,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mobilebot.app.media.BitmapCodec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * MobileBot "Noir Craft" Design System — minimalist OLED dark craft with crisp typography.
@@ -395,4 +404,25 @@ fun MbSegmentedToggle(
             }
         }
     }
+}
+
+/**
+ * Decodes local image files off the UI main thread so Compose lists, chat bubbles,
+ * and preview modals remain jank-free on 4–8 GB devices.
+ */
+@Composable
+fun rememberAsyncImageBitmap(file: File?): ImageBitmap? {
+    val path = file?.absolutePath
+    val modified = file?.lastModified() ?: 0L
+    var bitmap by remember(path, modified) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(path, modified) {
+        bitmap = if (file == null || !file.isFile) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                BitmapCodec.loadBitmap(file)?.asImageBitmap()
+            }
+        }
+    }
+    return bitmap
 }

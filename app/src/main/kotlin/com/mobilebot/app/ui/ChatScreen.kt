@@ -55,10 +55,12 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -73,6 +75,7 @@ import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.DrawerValue
@@ -97,7 +100,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -121,7 +123,6 @@ import com.mobilebot.agent.BrainMode
 import com.mobilebot.agent.ChatThreadSummary
 import com.mobilebot.agent.ThreadMessage
 import com.mobilebot.app.avatar.ProceduralAvatar
-import com.mobilebot.app.media.BitmapCodec
 import com.mobilebot.app.platform.BiometricApprovalHelper
 import com.mobilebot.avatar.BotAvatarTheme
 import com.mobilebot.ecosystem.IndexedBook
@@ -203,6 +204,23 @@ fun ChatScreen(
     var previewImageFile by remember { mutableStateOf<File?>(null) }
     var viewerBook by remember { mutableStateOf<IndexedBook?>(null) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
+    val openAttachmentDoc: (File) -> Unit = { file ->
+        val viewableExts = setOf("pdf", "md", "txt", "json", "csv", "log", "html", "js", "kt", "py")
+        when {
+            !file.exists() -> actionFeedback = "Archivo no encontrado: ${file.name}"
+            file.extension.lowercase() in viewableExts -> {
+                viewerBook = IndexedBook(
+                    id = "att_${file.absolutePath.hashCode()}",
+                    title = file.nameWithoutExtension.ifBlank { file.name },
+                    filePath = file.absolutePath,
+                    format = file.extension.uppercase().ifBlank { "TXT" },
+                    totalPages = 1,
+                    chunkCount = 0,
+                )
+            }
+            else -> actionFeedback = "Guardado: ${file.name} (ver en Ajustes → Más → Terminal → Archivos)"
+        }
+    }
 
     val installedTextModels = remember(installedIds, customModels) {
         (ModelCatalog.defaultModels + customModels).filter {
@@ -824,7 +842,9 @@ fun ChatScreen(
                                             expectedArgHash = fullHash,
                                         )
                                     },
-                                    onDenied = { /* Usuario canceló huella: mantener tarjeta o permitir denegar */ },
+                                    onDenied = { reason ->
+                                        actionFeedback = reason.ifBlank { "Autorización cancelada" }
+                                    },
                                 )
                             },
                             leadingIcon = { Icon(Icons.Rounded.Check, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(16.dp)) },
@@ -844,7 +864,9 @@ fun ChatScreen(
                                                 expectedArgHash = fullHash,
                                             )
                                         },
-                                        onDenied = { /* Usuario canceló huella */ },
+                                        onDenied = { reason ->
+                                            actionFeedback = reason.ifBlank { "Autorización cancelada" }
+                                        },
                                     )
                                 },
                             )
@@ -920,38 +942,56 @@ fun ChatScreen(
                     }
                     item {
                         MbPillChip(
+                            text = "Recordatorio",
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Alarm, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp))
+                            },
+                            onClick = { vm.sendMessage("recuérdame tomar agua en 15 minutos") },
+                        )
+                    }
+                    item {
+                        MbPillChip(
+                            text = "Mi agenda hoy",
+                            leadingIcon = {
+                                Icon(Icons.Rounded.CalendarToday, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp))
+                            },
+                            onClick = { vm.sendMessage("¿qué tengo hoy en mi calendario?") },
+                        )
+                    }
+                    item {
+                        MbPillChip(
+                            text = "Guardar memoria",
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Psychology, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp))
+                            },
+                            onClick = { vm.sendMessage("recuerda que prefiero respuestas breves y claras") },
+                        )
+                    }
+                    item {
+                        MbPillChip(
+                            text = "Auditar enlace",
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Security, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp))
+                            },
+                            onClick = { vm.sendMessage("verifica si este enlace es seguro https://github.com/santinofuentesAI/mobilebot") },
+                        )
+                    }
+                    item {
+                        MbPillChip(
+                            text = "Crear PDF",
+                            leadingIcon = {
+                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp))
+                            },
+                            onClick = { vm.sendMessage("crea una presentación pdf sobre productividad diaria") },
+                        )
+                    }
+                    item {
+                        MbPillChip(
                             text = "Calcular 20% de 450",
                             leadingIcon = {
                                 Icon(Icons.Rounded.Code, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp))
                             },
                             onClick = { vm.sendMessage("calcula 20% de 450") },
-                        )
-                    }
-                    item {
-                        MbPillChip(
-                            text = "Generar imagen",
-                            leadingIcon = {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp))
-                            },
-                            onClick = { vm.sendMessage("genera una imagen de un paisaje futurista nocturno con montañas") },
-                        )
-                    }
-                    item {
-                        MbPillChip(
-                            text = "Plantilla de correo",
-                            onClick = { vm.sendMessage("plantilla de correo") },
-                        )
-                    }
-                    item {
-                        MbPillChip(
-                            text = "Plan de estudio",
-                            onClick = { vm.sendMessage("plan de estudio") },
-                        )
-                    }
-                    item {
-                        MbPillChip(
-                            text = "Ver mis skills",
-                            onClick = { vm.sendMessage("skills") },
                         )
                     }
                     item {
@@ -1011,7 +1051,11 @@ fun ChatScreen(
                                         lineHeight = 22.sp,
                                         color = MbColors.TextPrimary,
                                     )
-                                    MessageAttachments(msg.attachmentPaths, onOpenImage = { previewImageFile = it })
+                                    MessageAttachments(
+                                        paths = msg.attachmentPaths,
+                                        onOpenImage = { previewImageFile = it },
+                                        onOpenDocument = openAttachmentDoc,
+                                    )
                                 }
                                 if (!busy) {
                                     Row(
@@ -1076,7 +1120,11 @@ fun ChatScreen(
                                         actionFeedback = "Bloque de código copiado"
                                     },
                                 )
-                                MessageAttachments(msg.attachmentPaths, onOpenImage = { previewImageFile = it })
+                                MessageAttachments(
+                                    paths = msg.attachmentPaths,
+                                    onOpenImage = { previewImageFile = it },
+                                    onOpenDocument = openAttachmentDoc,
+                                )
                                 if ("Falta descargar el modelo real" in msg.content) {
                                     MbPillChip(
                                         text = "Instalar motor de imágenes",
@@ -1284,7 +1332,7 @@ fun ChatScreen(
                     contentPadding = 10.dp,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val previewBmp = remember(file.absolutePath) { BitmapCodec.loadBitmap(file)?.asImageBitmap() }
+                        val previewBmp = rememberAsyncImageBitmap(file)
                         if (previewBmp != null) {
                             Image(
                                 bitmap = previewBmp,
@@ -1776,29 +1824,48 @@ private fun AnnotatedString.Builder.appendFormattedInline(text: String) {
 private fun MessageAttachments(
     paths: List<String>,
     onOpenImage: ((File) -> Unit)? = null,
+    onOpenDocument: ((File) -> Unit)? = null,
 ) {
     if (paths.isEmpty()) return
+    val imageExtensions = remember { setOf("png", "jpg", "jpeg", "webp", "bmp", "ppm", "gif") }
     for (att in paths) {
         val f = remember(att) { File(att) }
-        val bmp = remember(att, f.lastModified()) { BitmapCodec.loadBitmap(f)?.asImageBitmap() }
-        if (bmp != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(210.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .border(0.75.dp, MbColors.Border, RoundedCornerShape(16.dp))
-                    .mbClickable(pressedScale = 0.98f) { onOpenImage?.invoke(f) },
-            ) {
-                Image(
-                    bitmap = bmp,
-                    contentDescription = f.name,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                )
+        val isImage = remember(att) { f.extension.lowercase() in imageExtensions }
+        if (isImage) {
+            val bmp = rememberAsyncImageBitmap(f)
+            if (bmp != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(210.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(0.75.dp, MbColors.Border, RoundedCornerShape(16.dp))
+                        .mbClickable(pressedScale = 0.98f) { onOpenImage?.invoke(f) },
+                ) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = f.name,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                    )
+                }
+            } else {
+                MbBadge(text = f.name, color = MbColors.TextSecondary)
             }
         } else {
-            MbBadge(text = f.name, color = MbColors.TextSecondary)
+            val isPdf = f.extension.equals("pdf", ignoreCase = true)
+            MbPillChip(
+                text = if (isPdf) "Abrir PDF · ${f.name}" else "Abrir · ${f.name}",
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (isPdf) Icons.Rounded.PictureAsPdf else Icons.Outlined.Description,
+                        contentDescription = null,
+                        tint = MbColors.TextPrimary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                },
+                onClick = { onOpenDocument?.invoke(f) },
+            )
         }
     }
 }

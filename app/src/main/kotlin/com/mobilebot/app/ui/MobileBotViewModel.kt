@@ -730,9 +730,15 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cancelActiveTurn() {
+        val targetBotId = _busyBotId.value ?: currentBot().id
+        val targetBot = bots.value.firstOrNull { it.id == targetBotId } ?: currentBot()
+        val threadId = resolveActiveThreadId(targetBot)
         c.nativeBridge.cancelLlmGeneration()
+        c.approvalBroker.cancelAllForBot(targetBot.id)
         activeTurnJob?.cancel()
         activeTurnJob = null
+        c.checkpointStore.clear(threadId)
+        _interruptedCheckpoints.value = c.checkpointStore.listInterrupted()
         _isBusy.value = false
         _busyBotId.value = null
         AgentForegroundService.stop(getApplication())

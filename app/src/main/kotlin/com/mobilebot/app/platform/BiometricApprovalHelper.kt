@@ -76,24 +76,37 @@ object BiometricApprovalHelper {
             }
         }
 
-        val prompt = builder.build()
         val cancellation = CancellationSignal()
-        prompt.authenticate(
-            cancellation,
-            context.mainExecutor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
-                    onApproved(true)
-                }
+        runCatching {
+            val prompt = builder.build()
+            prompt.authenticate(
+                cancellation,
+                context.mainExecutor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                        onApproved(true)
+                    }
 
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
-                    onDenied(errString?.toString().orEmpty().ifBlank { "Autenticación cancelada" })
-                }
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                        val noBiometricsFallback = errorCode == BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS ||
+                            errorCode == BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT ||
+                            errorCode == BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE ||
+                            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                                errorCode == BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL)
+                        if (noBiometricsFallback) {
+                            onApproved(false)
+                        } else {
+                            onDenied(errString?.toString().orEmpty().ifBlank { "Autenticación cancelada" })
+                        }
+                    }
 
-                override fun onAuthenticationFailed() {
-                    // System prompt keeps listening until max attempts or cancel.
-                }
-            },
-        )
+                    override fun onAuthenticationFailed() {
+                        // System prompt keeps listening until max attempts or cancel.
+                    }
+                },
+            )
+        }.onFailure { err ->
+            onDenied(err.message ?: "Error al abrir verificación biométrica")
+        }
     }
 }

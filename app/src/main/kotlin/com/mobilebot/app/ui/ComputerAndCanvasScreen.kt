@@ -2,6 +2,7 @@ package com.mobilebot.app.ui
 
 import android.content.Intent
 import android.webkit.WebView
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -57,12 +58,11 @@ fun ComputerAndCanvasScreen(vm: MobileBotViewModel) {
     var tab by remember { mutableIntStateOf(0) }
     val tabs = listOf("Presentaciones", "Archivos", "Avanzado")
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().background(MbColors.Bg)) {
         MbSegmentedToggle(
             options = tabs,
             selectedIndex = tab,
             onSelect = { tab = it },
-            accentColor = MbColors.Info,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
         )
         when (tab) {
@@ -76,12 +76,11 @@ fun ComputerAndCanvasScreen(vm: MobileBotViewModel) {
 @Composable
 private fun DeveloperSandboxHub(vm: MobileBotViewModel) {
     var devSection by remember { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(MbColors.Bg)) {
         MbSegmentedToggle(
             options = listOf("Terminal Sandbox / JS", "Navegador WebView"),
             selectedIndex = devSection,
             onSelect = { devSection = it },
-            accentColor = MbColors.Success,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
         )
         when (devSection) {
@@ -346,6 +345,11 @@ private fun LiveBrowserTab(vm: MobileBotViewModel) {
                     vm.c.mobileBrowser.attachWebView(wv)
                     wv.loadUrl(urlInput)
                 }
+            },
+            onRelease = { wv ->
+                vm.c.mobileBrowser.detachWebView(wv)
+                wv.stopLoading()
+                wv.destroy()
             },
             modifier = Modifier.fillMaxWidth().weight(1f),
         )

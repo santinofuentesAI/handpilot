@@ -123,6 +123,12 @@ class AndroidMobileBrowser(
         _snapshot.update { it.copy(isTakeoverActive = active) }
     }
 
+    fun detachWebView(webView: WebView) {
+        if (attachedWebView === webView) {
+            attachedWebView = null
+        }
+    }
+
     private suspend fun captureDomSnapshot(wv: WebView): BrowserViewSnapshot {
         val raw = evalJs(wv, BrowserDomScripts.INDEX_DOM_JS)
         val parsed = runCatching {

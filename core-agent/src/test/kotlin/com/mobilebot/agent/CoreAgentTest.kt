@@ -621,4 +621,57 @@ class CoreAgentTest {
         assertTrue(ask("decodifica base64: aG9sYQ==").contains("hola"))
         assertTrue(ask("mayúsculas: mobilebot").contains("MOBILEBOT"))
     }
+
+    @Test
+    fun `cancelling runTurn during approval resets live streams, avatar state, and clears pending approval`() = runTest {
+        val profiler = testProfiler()
+        val loader = object : NativeModelLoader {
+            override suspend fun load(spec: LocalModelSpec, constraints: RuntimeConstraints): NativeModelHandle =
+                object : LocalLlamaBridge {
+                    override val modelId = spec.id
+                    override val slotType = HeavySlotType.TEXT_LLM
+                    override val estimatedRamMb = spec.estimatedPeakRamMb
+                    override suspend fun saveSnapshotIfSupported() = true
+                    override suspend fun unload() {}
+                    override fun generateTokens(prompt: String, gbnfGrammar: String?, maxTokens: Int, temperature: Float, onToken: (String) -> Unit): String {
+                        onToken("Ejecutando ")
+                        return "<tool_call>{\"name\":\"run_shell\",\"arguments\":{\"query\":\"ls\"}}</tool_call>"
+                    }
+                }
+        }
+        val orch = ModelSlotOrchestrator(profiler, loader)
+        val router = HybridBrainRouter(LocalSlotLlmBackend(orch), HttpApiLlmBackend(), profiler, ModelCalibrator())
+        val audit = AuditTrail()
+        val broker = ApprovalBroker(audit)
+        val journal = FailureJournal()
+        val instincts = InstinctStore(PolicyEngine())
+        val orchestrator = AgentOrchestrator(
+            router = router,
+            toolFilter = ToolFilter(),
+            policyEngine = PolicyEngine(),
+            approvalBroker = broker,
+            auditTrail = audit,
+            instinctStore = instincts,
+            reflectionEngine = IdleReflectionEngine(journal, instincts) { emptyList() },
+            failureJournal = journal,
+            calibrator = ModelCalibrator(),
+            tools = sampleTools(),
+        )
+        val bot = BotProfile("ops-cancel", "Ops", "Sys", "sys", BotBrainConfig(mode = BrainMode.LOCAL_ONLY))
+        val job = launch {
+            orchestrator.runTurn("t-cancel", bot, "ejecuta shell ls", taskCategory = "shell")
+        }
+        while (broker.pendingApprovals.value.isEmpty()) {
+            testScheduler.advanceUntilIdle()
+            kotlinx.coroutines.delay(5)
+        }
+        assertEquals("alerting", orchestrator.botVisualStates.value[bot.id])
+        job.cancel()
+        job.join()
+
+        assertTrue(broker.pendingApprovals.value.isEmpty())
+        assertTrue(orchestrator.liveExecutionSteps.value.isEmpty())
+        assertEquals("", orchestrator.liveStreamingText.value)
+        assertEquals("idle", orchestrator.botVisualStates.value[bot.id])
+    }
 }

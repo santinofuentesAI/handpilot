@@ -6,9 +6,11 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 
 /**
  * Keeps active local agent turns, routines, and diffusion renders alive when the user
@@ -22,7 +24,21 @@ class AgentForegroundService : Service() {
         ensureChannel()
         val statusText = intent?.getStringExtra(EXTRA_STATUS) ?: "Agente trabajando en segundo plano..."
         val notification = buildNotification(statusText)
-        startForeground(NOTIFICATION_ID, notification)
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        } else {
+            0
+        }
+        runCatching {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                notification,
+                fgsType,
+            )
+        }.onFailure {
+            stopSelf()
+        }
         return START_NOT_STICKY
     }
 
@@ -36,7 +52,6 @@ class AgentForegroundService : Service() {
             .build()
 
     private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(CHANNEL_ID, "Ejecución de Agentes", NotificationManager.IMPORTANCE_LOW)
         nm.createNotificationChannel(channel)
@@ -49,15 +64,15 @@ class AgentForegroundService : Service() {
 
         fun start(context: Context, status: String) {
             val intent = Intent(context, AgentForegroundService::class.java).putExtra(EXTRA_STATUS, status)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
                 context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
             }
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, AgentForegroundService::class.java))
+            runCatching {
+                context.stopService(Intent(context, AgentForegroundService::class.java))
+            }
         }
     }
 }

@@ -62,6 +62,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mobilebot.app.ui.BookStudyScreen
 import com.mobilebot.app.ui.BotsAndModelsScreen
 import com.mobilebot.app.ui.ChatScreen
+import com.mobilebot.app.ui.ComputerAndCanvasScreen
 import com.mobilebot.app.ui.ImagineAndVoiceScreen
 import com.mobilebot.app.ui.LearningAndSecurityScreen
 import com.mobilebot.app.ui.MbColors
@@ -284,7 +285,7 @@ private fun AdvancedSettingsHub(
     var advSection by remember(initialMoreSection) { mutableIntStateOf(initialMoreSection) }
     Column(Modifier.fillMaxSize().background(MbColors.Bg)) {
         MbSegmentedToggle(
-            options = listOf("Privacidad", "Skills y Reglas", "Rutinas y Conexiones"),
+            options = listOf("Privacidad", "Skills", "Rutinas", "Terminal"),
             selectedIndex = advSection,
             onSelect = { advSection = it },
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -294,6 +295,7 @@ private fun AdvancedSettingsHub(
                 0 -> LearningAndSecurityScreen(vm)
                 1 -> SkillsAndGuidelinesScreen(vm = vm, onNavigateTab = onNavigateTab)
                 2 -> RoutinesAndConnectorsScreen(vm)
+                3 -> ComputerAndCanvasScreen(vm)
             }
         }
     }

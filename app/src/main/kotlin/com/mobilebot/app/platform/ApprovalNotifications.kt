@@ -115,7 +115,6 @@ class ApprovalNotificationHelper(private val context: Context) {
     }
 
     private fun ensureChannel(nm: NotificationManager) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "Aprobaciones de Seguridad", NotificationManager.IMPORTANCE_HIGH)

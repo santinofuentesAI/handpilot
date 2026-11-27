@@ -33,7 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,7 +40,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.mobilebot.app.media.BitmapCodec
 import java.io.File
 
 /**
@@ -139,9 +137,7 @@ fun MbImagePreviewDialog(
     onDelete: (() -> Unit)? = null,
 ) {
     var askDelete by remember { mutableStateOf(false) }
-    val bmp = remember(file.absolutePath, file.lastModified()) {
-        BitmapCodec.loadBitmap(file)?.asImageBitmap()
-    }
+    val bmp = rememberAsyncImageBitmap(file)
     val sizeKb = remember(file.absolutePath, file.length()) {
         (file.length() / 1024L).coerceAtLeast(1L)
     }

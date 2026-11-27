@@ -75,6 +75,18 @@ object RecentNotificationsStore {
         }
     }
 
+    fun markReplyExpired(packageName: String, title: String) {
+        val cleanTitle = PromptGuard.sanitizeForAudit(title.trim()).take(100)
+        if (cleanTitle.isBlank()) return
+        val key = "${packageName}:${cleanTitle.lowercase()}"
+        synchronized(lock) {
+            replyActions.remove(key)
+            _items.value = _items.value.map { item ->
+                if (item.replyKey == key) item.copy(replyKey = null, canReply = false) else item
+            }
+        }
+    }
+
     fun sendDirectReply(context: Context, recipientQuery: String, message: String): Pair<Boolean, String> {
         val cleanRecipient = recipientQuery.trim()
         val cleanMsg = message.trim()

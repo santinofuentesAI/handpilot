@@ -60,7 +60,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -69,7 +68,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mobilebot.app.avatar.ProceduralAvatar
-import com.mobilebot.app.media.BitmapCodec
 import com.mobilebot.app.voice.VoicePipelinePhase
 import com.mobilebot.avatar.BotAvatarTheme
 import com.mobilebot.runtime.LocalModelSpec
@@ -217,12 +215,8 @@ fun ImagineAndVoiceScreen(
         )
     }
 
-    val generatedBitmap = remember(generatedFile?.absolutePath, generatedFile?.lastModified()) {
-        generatedFile?.let { BitmapCodec.loadBitmap(it)?.asImageBitmap() }
-    }
-    val initBitmap = remember(initImageFile?.absolutePath) {
-        initImageFile?.let { BitmapCodec.loadBitmap(it)?.asImageBitmap() }
-    }
+    val generatedBitmap = rememberAsyncImageBitmap(generatedFile)
+    val initBitmap = rememberAsyncImageBitmap(initImageFile)
 
     Column(
         modifier = Modifier
@@ -419,9 +413,7 @@ fun ImagineAndVoiceScreen(
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(gallery, key = { it.absolutePath }) { imgFile ->
-                            val thumb = remember(imgFile.absolutePath, imgFile.lastModified()) {
-                                BitmapCodec.loadBitmap(imgFile)?.asImageBitmap()
-                            }
+                            val thumb = rememberAsyncImageBitmap(imgFile)
                             if (thumb != null) {
                                 Box(modifier = Modifier.size(76.dp)) {
                                     Image(

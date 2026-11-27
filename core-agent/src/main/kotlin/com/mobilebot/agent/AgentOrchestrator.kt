@@ -18,6 +18,7 @@ import com.mobilebot.selfimprove.FailureKind
 import com.mobilebot.selfimprove.IdleReflectionEngine
 import com.mobilebot.selfimprove.InstinctStore
 import com.mobilebot.selfimprove.ModelCalibrator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -217,6 +218,7 @@ class AgentOrchestrator(
     ): Result<ThreadMessage> {
         setAvatarState(bot.id, "thinking")
         val recordedSteps = mutableListOf<AgentExecutionStep>()
+        var completedNormally = false
         fun pushStep(step: AgentExecutionStep): Int {
             recordedSteps += step
             _liveExecutionSteps.value = recordedSteps.toList()
@@ -229,7 +231,8 @@ class AgentOrchestrator(
             }
         }
 
-        val availableTools = currentTools()
+        try {
+            val availableTools = currentTools()
         val toolsByName = availableTools.associateBy { it.spec.name }
         val selectedTools = toolFilter.selectTopTools(userPrompt, availableTools, bot.allowedTools, maxTools = 6)
         val gbnf = GbnfSchemaGenerator.generateToolOrTextGrammar(selectedTools.map { it.spec })
@@ -338,7 +341,12 @@ class AgentOrchestrator(
                 return Result.failure(failure!!)
             }
 
-            val done = completed!!
+            val done = completed ?: run {
+                updateStep(planIdx) { it.copy(status = "ERROR", durationMs = System.currentTimeMillis() - planStarted) }
+                setAvatarState(bot.id, "failed")
+                checkpointStore.save(TurnCheckpoint(threadId, bot.id, step, userPrompt, transcript.toList(), "FAILED"))
+                return Result.failure(IllegalStateException("El motor no devolvió una respuesta completa."))
+            }
             val toolCall = done.parsedToolCall
             if (step == 0) {
                 updateStep(planIdx) {
@@ -423,6 +431,7 @@ class AgentOrchestrator(
             )
             val started = System.currentTimeMillis()
             val execResult = runCatching { tool.execute(repairedArgs) }.getOrElse { err ->
+                if (err is CancellationException) throw err
                 ToolExecutionResult(tool.spec.name, false, "Error ejecutando ${tool.spec.name}: ${err.message}")
             }
             val elapsed = System.currentTimeMillis() - started
@@ -516,6 +525,7 @@ class AgentOrchestrator(
         _liveStreamingText.value = ""
         checkpointStore.clear(threadId)
         setAvatarState(bot.id, "finished")
+        completedNormally = true
 
         return Result.success(
             ThreadMessage(
@@ -533,6 +543,13 @@ class AgentOrchestrator(
                 executionSteps = finalSteps,
             )
         )
+        } finally {
+            _liveExecutionSteps.value = emptyList()
+            _liveStreamingText.value = ""
+            if (!completedNormally && _botVisualStates.value[bot.id] != "failed") {
+                setAvatarState(bot.id, "idle")
+            }
+        }
     }
 
     private fun humanToolStepTitle(toolName: String): String = when (toolName) {
