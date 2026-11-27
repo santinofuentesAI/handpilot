@@ -28,11 +28,45 @@ class IdleReflectionWorker(
                 app.container.instinctStore.exportCustomRulesMarkdown("mobile_bot"),
             )
         }
+        // Night Shift: build 100% offline Morning Briefing locally without sending anything externally
+        runCatching { generateBriefingNow(app) }
         return Result.success()
     }
 
     companion object {
         private const val WORK_NAME = "mobilebot_idle_reflection"
+
+        fun generateBriefingNow(app: MobileBotApplication): String {
+            val c = app.container
+            val nowFmt = java.text.SimpleDateFormat("EEE d MMM · HH:mm", java.util.Locale.forLanguageTag("es-ES"))
+                .format(java.util.Date())
+            val (_, calendarSummary) = AndroidCalendarReader.readUpcomingEvents(app, daysAhead = 1)
+            val memories = c.personalMemoryStore.memories.value.take(4)
+            val enabledRoutines = c.routineManager.routines.value.count { it.enabled }
+            val recentNotifCount = RecentNotificationsStore.items.value.size
+            val auditReport = c.auditTrail.verifyChain()
+
+            val briefing = buildString {
+                appendLine("Resumen del día ($nowFmt · 100% offline)")
+                appendLine()
+                appendLine("• Seguridad: Cadena SHA-256 ${if (auditReport.valid) "íntegra (${auditReport.verifiedCount} eventos)" else "requiere revisión"}")
+                appendLine("• Rutinas activas: $enabledRoutines · Notificaciones recientes: $recentNotifCount")
+                if (memories.isNotEmpty()) {
+                    appendLine()
+                    appendLine("Recordatorios personales en bóveda:")
+                    memories.forEach { appendLine("• ${it.fact}") }
+                }
+                appendLine()
+                appendLine(calendarSummary)
+            }.trim()
+
+            runCatching { c.workspace.writeText(".memory/MORNING_BRIEFING.md", briefing) }
+            runCatching {
+                c.db.setSetting("latest_morning_briefing", briefing)
+                c.db.setSetting("latest_morning_briefing_ms", System.currentTimeMillis().toString())
+            }
+            return briefing
+        }
 
         fun schedule(context: Context) {
             val constraints = Constraints.Builder()

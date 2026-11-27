@@ -47,6 +47,7 @@ import com.mobilebot.ecosystem.McpHttpClient
 import com.mobilebot.ecosystem.McpServerConfig
 import com.mobilebot.ecosystem.MemoryEngine
 import com.mobilebot.ecosystem.OAuthVault
+import com.mobilebot.ecosystem.PersonalMemoryStore
 import com.mobilebot.ecosystem.RoutineManager
 import com.mobilebot.ecosystem.RoutineSpec
 import com.mobilebot.ecosystem.RoutineTriggerType
@@ -64,6 +65,7 @@ import com.mobilebot.sandbox.TakeoverSessionTracker
 import com.mobilebot.sandbox.TeachTaskRecorder
 import com.mobilebot.sandbox.WorkspaceManager
 import com.mobilebot.security.ApprovalBroker
+import com.mobilebot.security.AuditMacSigner
 import com.mobilebot.security.AuditTrail
 import com.mobilebot.security.NetworkSafetyGuard
 import com.mobilebot.security.PolicyEngine
@@ -108,7 +110,8 @@ class AppContainer(val app: Application) {
 
     private val persistJson = Json { ignoreUnknownKeys = true; prettyPrint = true }
 
-    val db = MobileBotSqliteStores(app)
+    val keystoreVault = AndroidKeystoreOAuthStore(app)
+    val db = MobileBotSqliteStores(app, keystoreVault)
     val checkpointStore = FileBackedCheckpointStore(checkpointsDir)
 
     val hardwareProbe = AndroidHardwareProbe(app)
@@ -124,10 +127,14 @@ class AppContainer(val app: Application) {
 
     val avatarConfig: AvatarConfig by lazy { AvatarRecipeLoader.loadFromResources() }
 
-    val auditTrail = AuditTrail(persistence = db)
+    val auditTrail = AuditTrail(
+        persistence = db,
+        macSigner = AuditMacSigner { entryHash -> keystoreVault.signAuditHash(entryHash) },
+    )
     val policyEngine = PolicyEngine()
     val approvalBroker = ApprovalBroker(auditTrail)
     val approvalNotifier = ApprovalNotificationHelper(app)
+    val personalMemoryStore = PersonalMemoryStore(persistence = db)
 
     val failureJournal = FailureJournal(persistence = db)
     val instinctStore = InstinctStore(policyEngine, persistence = db)
@@ -184,7 +191,7 @@ class AppContainer(val app: Application) {
     val bookRag = BookRagEngine(memoryEngine, pdfExtractor)
     val deepSearch = DeepSearchEngine(memoryEngine)
     val routineManager = RoutineManager(persistence = db)
-    val oauthVault = OAuthVault(AndroidKeystoreOAuthStore(app))
+    val oauthVault = OAuthVault(keystoreVault)
 
     private val _mcpServersFlow = MutableStateFlow(db.loadServers())
     val mcpServersFlow = _mcpServersFlow.asStateFlow()
@@ -644,6 +651,128 @@ class AppContainer(val app: Application) {
                 return ToolExecutionResult(spec.name, true, text, taint = TaintOrigin.UNTRUSTED_EMAIL)
             }
         },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "save_personal_memory",
+                description = "Guarda un hecho personal en memoria cifrada local (sin secretos)",
+                category = ToolCategory.WORKSPACE_WRITE,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") { putJsonObject("fact") { put("type", "string") } }
+                },
+                keywords = listOf("recuerda", "memoria", "dato", "guardar", "anotar"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val fact = args["fact"]?.jsonPrimitive?.content.orEmpty()
+                return personalMemoryStore.remember(fact).fold(
+                    onSuccess = {
+                        ToolExecutionResult(spec.name, true, "Memoria cifrada guardada: \"${it.fact}\"")
+                    },
+                    onFailure = {
+                        ToolExecutionResult(spec.name, false, it.message ?: "No se pudo guardar en memoria personal.")
+                    },
+                )
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "recall_personal_memory",
+                description = "Busca y recuerda datos personales guardados en tu memoria cifrada",
+                category = ToolCategory.SAFE_READ,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") { putJsonObject("query") { put("type", "string") } }
+                },
+                keywords = listOf("recuerdas", "memoria", "recuerdos", "cuándo", "pasaporte", "dato"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val q = args["query"]?.jsonPrimitive?.content.orEmpty()
+                val hits = personalMemoryStore.recall(q, limit = 5)
+                val out = if (hits.isEmpty()) {
+                    "No tengo nada guardado en tu memoria cifrada sobre \"$q\"."
+                } else {
+                    buildString {
+                        appendLine("Memoria cifrada encontrada (${hits.size}):")
+                        hits.forEach { appendLine("• ${it.fact}") }
+                    }.trim()
+                }
+                return ToolExecutionResult(spec.name, true, out)
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "forget_personal_memory",
+                description = "Elimina definitivamente datos de tu memoria personal cifrada",
+                category = ToolCategory.WORKSPACE_WRITE,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") { putJsonObject("query") { put("type", "string") } }
+                },
+                keywords = listOf("olvida", "borra", "eliminar", "memoria"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val q = args["query"]?.jsonPrimitive?.content.orEmpty()
+                val removed = personalMemoryStore.forgetMatching(q)
+                val out = if (removed.isEmpty()) {
+                    "No encontré recuerdos relacionados con \"$q\"."
+                } else {
+                    "Memoria cifrada eliminada (${removed.size}): ${removed.joinToString("; ") { it.fact }}"
+                }
+                return ToolExecutionResult(spec.name, true, out)
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "add_calendar_event",
+                description = "Abre o programa un nuevo evento en el calendario local de Android",
+                category = ToolCategory.WORKSPACE_WRITE,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("title") { put("type", "string") }
+                        putJsonObject("minutes_from_now") { put("type", "integer") }
+                        putJsonObject("duration_minutes") { put("type", "integer") }
+                    }
+                },
+                keywords = listOf("agrega", "agenda", "calendario", "evento", "cita", "reunión"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val title = args["title"]?.jsonPrimitive?.content.orEmpty()
+                val mins = args["minutes_from_now"]?.jsonPrimitive?.content?.toLongOrNull() ?: 60L
+                val startMs = args["start_epoch_ms"]?.jsonPrimitive?.content?.toLongOrNull()
+                    ?: (System.currentTimeMillis() + mins * 60_000L)
+                val duration = args["duration_minutes"]?.jsonPrimitive?.content?.toIntOrNull() ?: 60
+                val whenLabel = args["when_label"]?.jsonPrimitive?.content.orEmpty()
+                val (ok, msg) = AndroidCalendarReader.addEventViaSystemIntentOrCalendar(app, title, startMs, duration, whenLabel)
+                return ToolExecutionResult(spec.name, ok, msg)
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "reply_notification",
+                description = "Responde una notificación activa (WhatsApp, Telegram, SMS) previa aprobación con huella",
+                category = ToolCategory.EXTERNAL_SEND,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("recipient") { put("type", "string") }
+                        putJsonObject("message") { put("type", "string") }
+                    }
+                },
+                keywords = listOf("respóndele", "contéstale", "whatsapp", "telegram", "dile", "mensaje", "responder"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val recipient = args["recipient"]?.jsonPrimitive?.content.orEmpty()
+                val message = args["message"]?.jsonPrimitive?.content.orEmpty()
+                val (ok, msg) = RecentNotificationsStore.sendDirectReply(app, recipient, message)
+                return ToolExecutionResult(spec.name, ok, msg)
+            }
+        },
     )
 
     val customModelRegistry = com.mobilebot.app.data.CustomModelRegistry(
@@ -711,7 +840,10 @@ class AppContainer(val app: Application) {
             updateAndPersistBotState(updatedBots, _themesFlow.value)
         },
         customContextProvider = { botId, prompt ->
-            customSkillsStore.buildActivePromptContext(botId, prompt)
+            listOf(
+                customSkillsStore.buildActivePromptContext(botId, prompt),
+                personalMemoryStore.buildPromptContext(prompt),
+            ).filter { it.isNotBlank() }.joinToString("\n\n")
         },
     )
 

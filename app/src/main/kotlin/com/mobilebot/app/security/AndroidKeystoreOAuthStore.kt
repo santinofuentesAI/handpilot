@@ -5,7 +5,9 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.mobilebot.ecosystem.OAuthSecretStore
+import com.mobilebot.security.SecurityHashes
 import java.security.KeyStore
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -63,6 +65,32 @@ class AndroidKeystoreOAuthStore(context: Context) : OAuthSecretStore {
         return decryptRaw(storedText.removePrefix(ENC_PREFIX)) ?: storedText
     }
 
+    /**
+     * Signs an audit entry SHA-256 hash with a device-bound HMAC key protected by AndroidKeyStore
+     * AES-256-GCM so even full-table SQLite rewrites on disk are detected.
+     */
+    fun signAuditHash(entryHash: String): String {
+        if (entryHash.isBlank()) return ""
+        val keyBytes = getOrCreateAuditHmacKeyBytes()
+        return SecurityHashes.hmacSha256Hex(keyBytes, entryHash)
+    }
+
+    private fun getOrCreateAuditHmacKeyBytes(): ByteArray {
+        synchronized(this) {
+            val existingHex = readSecret(AUDIT_HMAC_SECRET_KEY)
+            if (existingHex != null && existingHex.length >= 64) {
+                return runCatching {
+                    existingHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+                }.getOrNull() ?: ByteArray(0)
+            }
+            val fresh = ByteArray(32)
+            SecureRandom().nextBytes(fresh)
+            val hex = fresh.joinToString("") { "%02x".format(it) }
+            saveSecret(AUDIT_HMAC_SECRET_KEY, hex)
+            return fresh
+        }
+    }
+
     private fun encryptRaw(value: String): String? = runCatching {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
@@ -89,5 +117,6 @@ class AndroidKeystoreOAuthStore(context: Context) : OAuthSecretStore {
 
     companion object {
         private const val ENC_PREFIX = "enc_v1:"
+        private const val AUDIT_HMAC_SECRET_KEY = "mobilebot_audit_hmac_secret_v1"
     }
 }

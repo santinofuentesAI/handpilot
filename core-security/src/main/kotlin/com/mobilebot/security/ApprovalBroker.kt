@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import java.security.MessageDigest
 import java.util.UUID
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 object SecurityHashes {
     fun sha256Hex(raw: String): String {
@@ -15,7 +17,17 @@ object SecurityHashes {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
+    fun hmacSha256Hex(keyBytes: ByteArray, data: String): String {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(keyBytes, "HmacSHA256"))
+        return mac.doFinal(data.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    }
+
     fun shortSha256(raw: String): String = sha256Hex(raw).take(12)
+}
+
+fun interface AuditMacSigner {
+    fun sign(data: String): String
 }
 
 @Serializable
@@ -56,6 +68,8 @@ data class AuditEntry(
     val approvalArgHash: String = "",
     val prevHash: String = "",
     val entryHash: String = "",
+    val biometricVerified: Boolean = false,
+    val entryMac: String = "",
 )
 
 @Serializable
@@ -63,6 +77,7 @@ data class AuditIntegrityReport(
     val valid: Boolean,
     val verifiedCount: Int,
     val legacyUnchainedCount: Int = 0,
+    val macVerifiedCount: Int = 0,
     val brokenAtIndex: Int? = null,
     val headHash: String = GENESIS_HASH,
 ) {
@@ -87,15 +102,17 @@ object AuditChainVerifier {
             append(entry.outcome).append('|')
             append(entry.durationMs).append('|')
             append(entry.approvalArgHash).append('|')
-            append(prevHash)
+            append(prevHash).append('|')
+            append(entry.biometricVerified)
         }
         return SecurityHashes.sha256Hex(canonical)
     }
 
-    fun verify(entries: List<AuditEntry>): AuditIntegrityReport {
+    fun verify(entries: List<AuditEntry>, macSigner: AuditMacSigner? = null): AuditIntegrityReport {
         var expectedPrev = GENESIS_HASH
         var verified = 0
         var legacy = 0
+        var macVerified = 0
         for ((idx, entry) in entries.withIndex()) {
             if (entry.entryHash.isBlank()) {
                 legacy++
@@ -106,6 +123,7 @@ object AuditChainVerifier {
                     valid = false,
                     verifiedCount = verified,
                     legacyUnchainedCount = legacy,
+                    macVerifiedCount = macVerified,
                     brokenAtIndex = idx,
                     headHash = expectedPrev,
                 )
@@ -116,9 +134,24 @@ object AuditChainVerifier {
                     valid = false,
                     verifiedCount = verified,
                     legacyUnchainedCount = legacy,
+                    macVerifiedCount = macVerified,
                     brokenAtIndex = idx,
                     headHash = expectedPrev,
                 )
+            }
+            if (macSigner != null && entry.entryMac.isNotBlank()) {
+                val expectedMac = runCatching { macSigner.sign(entry.entryHash) }.getOrDefault("")
+                if (expectedMac.isBlank() || entry.entryMac != expectedMac) {
+                    return AuditIntegrityReport(
+                        valid = false,
+                        verifiedCount = verified,
+                        legacyUnchainedCount = legacy,
+                        macVerifiedCount = macVerified,
+                        brokenAtIndex = idx,
+                        headHash = expectedPrev,
+                    )
+                }
+                macVerified++
             }
             expectedPrev = entry.entryHash
             verified++
@@ -127,6 +160,7 @@ object AuditChainVerifier {
             valid = true,
             verifiedCount = verified,
             legacyUnchainedCount = legacy,
+            macVerifiedCount = macVerified,
             brokenAtIndex = null,
             headHash = expectedPrev,
         )
@@ -140,17 +174,29 @@ interface AuditPersistence {
 
 class AuditTrail(
     private val persistence: AuditPersistence? = null,
+    private val macSigner: AuditMacSigner? = null,
 ) {
     private val lock = Any()
     private val initial = persistence?.loadEntries()?.takeLast(1000).orEmpty()
     private val _entries = MutableStateFlow(initial)
     val entries: StateFlow<List<AuditEntry>> = _entries.asStateFlow()
 
-    private val _integrity = MutableStateFlow(AuditChainVerifier.verify(initial))
+    private val _integrity = MutableStateFlow(AuditChainVerifier.verify(initial, macSigner))
     val integrity: StateFlow<AuditIntegrityReport> = _integrity.asStateFlow()
 
-    fun verifyChain(): AuditIntegrityReport = AuditChainVerifier.verify(_entries.value).also {
+    fun verifyChain(): AuditIntegrityReport = AuditChainVerifier.verify(_entries.value, macSigner).also {
         _integrity.value = it
+    }
+
+    fun exportVerificationSummary(): String {
+        val report = verifyChain()
+        return buildString {
+            appendLine("MobileBot Audit Verification Report")
+            appendLine("- Status: ${if (report.valid) "INTACT" else "TAMPERED (index=${report.brokenAtIndex})"}")
+            appendLine("- Chained entries verified: ${report.verifiedCount}")
+            appendLine("- Hardware HMAC-SHA256 verified: ${report.macVerifiedCount}")
+            appendLine("- Head hash: ${report.headHash}")
+        }.trim()
     }
 
     fun record(entry: AuditEntry) {
@@ -163,11 +209,14 @@ class AuditTrail(
                 prevHash = prevHash,
             )
             val computedHash = AuditChainVerifier.computeEntryHash(staged, prevHash)
-            val finalized = staged.copy(entryHash = computedHash)
+            val computedMac = macSigner?.let { signer ->
+                runCatching { signer.sign(computedHash) }.getOrDefault("")
+            }.orEmpty()
+            val finalized = staged.copy(entryHash = computedHash, entryMac = computedMac)
             persistence?.saveEntry(finalized)
             val next = (_entries.value + finalized).takeLast(1000)
             _entries.value = next
-            _integrity.value = AuditChainVerifier.verify(next)
+            _integrity.value = AuditChainVerifier.verify(next, macSigner)
         }
     }
 }
@@ -181,23 +230,23 @@ class ApprovalBroker(
     private val _pending = MutableStateFlow<List<ApprovalRequest>>(emptyList())
     val pendingApprovals: StateFlow<List<ApprovalRequest>> = _pending.asStateFlow()
 
-    private val waiters = LinkedHashMap<String, CompletableDeferred<ApprovalResolution>>()
+    private val waiters = LinkedHashMap<String, CompletableDeferred<Pair<ApprovalResolution, Boolean>>>()
 
     suspend fun requestApproval(request: ApprovalRequest): ApprovalResolution {
         val sanitizedReq = request.copy(
             argumentsPreview = PromptGuard.sanitizeForAudit(request.argumentsPreview),
         )
         val argHash = sanitizedReq.argsSha256()
-        val deferred = CompletableDeferred<ApprovalResolution>()
+        val deferred = CompletableDeferred<Pair<ApprovalResolution, Boolean>>()
         synchronized(waiters) {
             waiters[sanitizedReq.id] = deferred
         }
         _pending.update { it + sanitizedReq }
 
-        val resolution = try {
+        val (resolution, biometricVerified) = try {
             deferred.await()
         } catch (t: Throwable) {
-            ApprovalResolution.CANCELLED
+            ApprovalResolution.CANCELLED to false
         } finally {
             synchronized(waiters) { waiters.remove(sanitizedReq.id) }
             _pending.update { list -> list.filterNot { it.id == sanitizedReq.id } }
@@ -214,14 +263,27 @@ class ApprovalBroker(
                 outcome = if (resolution == ApprovalResolution.APPROVED_ONCE || resolution == ApprovalResolution.APPROVED_REMEMBER_BOT) "ALLOWED" else "BLOCKED",
                 durationMs = System.currentTimeMillis() - sanitizedReq.createdAtMs,
                 approvalArgHash = argHash,
+                biometricVerified = biometricVerified,
             )
         )
         return resolution
     }
 
-    fun resolve(requestId: String, resolution: ApprovalResolution): Boolean {
+    fun resolve(requestId: String, resolution: ApprovalResolution): Boolean =
+        resolve(requestId, resolution, biometricVerified = false, expectedArgHash = null)
+
+    fun resolve(
+        requestId: String,
+        resolution: ApprovalResolution,
+        biometricVerified: Boolean,
+        expectedArgHash: String? = null,
+    ): Boolean {
+        if (expectedArgHash != null) {
+            val active = _pending.value.firstOrNull { it.id == requestId } ?: return false
+            if (active.argsSha256() != expectedArgHash) return false
+        }
         val waiter = synchronized(waiters) { waiters[requestId] } ?: return false
-        return waiter.complete(resolution)
+        return waiter.complete(resolution to biometricVerified)
     }
 
     fun cancelAllForBot(botId: String) {

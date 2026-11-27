@@ -22,6 +22,7 @@ import com.mobilebot.app.media.BitmapCodec
 import com.mobilebot.app.media.ChatExporter
 import com.mobilebot.app.platform.AccessibilityScreenBridge
 import com.mobilebot.app.platform.AgentForegroundService
+import com.mobilebot.app.platform.IdleReflectionWorker
 import com.mobilebot.app.platform.RoutineAlarmReceiver
 import com.mobilebot.app.platform.RoutineWorker
 import com.mobilebot.app.platform.StarterModelsInstaller
@@ -332,6 +333,13 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _routineStatus = MutableStateFlow<String?>(null)
     val routineStatus: StateFlow<String?> = _routineStatus.asStateFlow()
+
+    val personalMemories = c.personalMemoryStore.memories
+
+    private val _morningBriefing = MutableStateFlow(
+        c.db.getSetting("latest_morning_briefing", "")
+    )
+    val morningBriefing: StateFlow<String> = _morningBriefing.asStateFlow()
 
     private val _mcpSyncStatus = MutableStateFlow<String?>(null)
     val mcpSyncStatus: StateFlow<String?> = _mcpSyncStatus.asStateFlow()
@@ -947,8 +955,25 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         return relPath
     }
 
-    fun resolveApproval(requestId: String, resolution: ApprovalResolution) {
-        c.approvalBroker.resolve(requestId, resolution)
+    fun resolveApproval(
+        requestId: String,
+        resolution: ApprovalResolution,
+        biometricVerified: Boolean = false,
+        expectedArgHash: String? = null,
+    ) {
+        c.approvalBroker.resolve(requestId, resolution, biometricVerified, expectedArgHash)
+    }
+
+    fun forgetPersonalMemoryById(id: String) {
+        c.personalMemoryStore.forgetById(id)
+    }
+
+    fun refreshMorningBriefingNow() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<com.mobilebot.app.MobileBotApplication>()
+            val briefing = IdleReflectionWorker.generateBriefingNow(app)
+            _morningBriefing.value = briefing
+        }
     }
 
     fun revokeBotToolApproval(botId: String, toolName: String) {

@@ -42,6 +42,13 @@ class PolicyEngine {
         ToolCategory.FILE_DELETE,
     )
 
+    private val neverRememberCategories = setOf(
+        ToolCategory.RULE_PROMOTION,
+        ToolCategory.EXTERNAL_SEND,
+        ToolCategory.OAUTH_WRITE,
+        ToolCategory.FILE_DELETE,
+    )
+
     private val defaultPolicies = mapOf(
         ToolCategory.SAFE_READ to PermissionDecision.ALLOW,
         ToolCategory.WORKSPACE_WRITE to PermissionDecision.ALLOW,
@@ -60,9 +67,12 @@ class PolicyEngine {
         policy: BotPolicyConfig,
         taint: TaintOrigin = TaintOrigin.TRUSTED_USER,
     ): PermissionDecision {
-        // Hard invariant: untrusted external content cannot trigger silent high-risk ops or silent rule promotion.
+        // Hard invariant: untrusted external content cannot trigger silent high-risk ops, workspace writes, or silent rule promotion.
         if (PromptGuard.isUntrusted(taint)) {
-            if (category == ToolCategory.RULE_PROMOTION || category in highRiskCategories) {
+            if (category == ToolCategory.RULE_PROMOTION ||
+                category == ToolCategory.WORKSPACE_WRITE ||
+                category in highRiskCategories
+            ) {
                 return PermissionDecision.ASK_APPROVAL
             }
         }
@@ -71,6 +81,9 @@ class PolicyEngine {
         return override ?: defaultPolicies.getValue(category)
     }
 
+    fun isHighRisk(category: ToolCategory): Boolean =
+        category in highRiskCategories || category == ToolCategory.RULE_PROMOTION
+
     /**
      * Prevents autonomous self-improvement routines from silently relaxing high-risk approval gates.
      */
@@ -78,8 +91,15 @@ class PolicyEngine {
         category !in highRiskCategories && category != ToolCategory.RULE_PROMOTION
 
     /**
-     * Remembers a user-approved tool rule only for trusted turns (`!PromptGuard.isUntrusted(taint)`).
-     * Never remembers `RULE_PROMOTION`.
+     * Only trusted turns for non-irreversible categories can remember a one-click allow rule.
+     * `EXTERNAL_SEND`, `OAUTH_WRITE`, `FILE_DELETE`, and `RULE_PROMOTION` always ask every time.
+     */
+    fun canRememberApproval(category: ToolCategory, taint: TaintOrigin): Boolean =
+        !PromptGuard.isUntrusted(taint) && category !in neverRememberCategories
+
+    /**
+     * Remembers a user-approved tool rule only for trusted turns (`!PromptGuard.isUntrusted(taint)`)
+     * and only when the category is eligible for remembering.
      */
     fun rememberToolApproval(
         policy: BotPolicyConfig,
@@ -87,7 +107,7 @@ class PolicyEngine {
         category: ToolCategory,
         taint: TaintOrigin,
     ): BotPolicyConfig {
-        if (PromptGuard.isUntrusted(taint) || category == ToolCategory.RULE_PROMOTION) {
+        if (!canRememberApproval(category, taint)) {
             return policy
         }
         return policy.copy(

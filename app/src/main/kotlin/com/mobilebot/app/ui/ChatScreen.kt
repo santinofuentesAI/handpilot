@@ -128,6 +128,7 @@ import com.mobilebot.ecosystem.IndexedBook
 import com.mobilebot.runtime.ModelCatalog
 import com.mobilebot.runtime.ModelModality
 import com.mobilebot.security.ApprovalResolution
+import com.mobilebot.security.PromptGuard
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -773,10 +774,15 @@ fun ChatScreen(
                 }
             }
 
-            // Human-in-the-Loop Security Approval Card (Biometric + SHA-256 argument binding)
+            // Human-in-the-Loop Security Approval Card (Biometric + SHA-256 argument binding + Cage guardrails)
             val biometricAvailable = remember { BiometricApprovalHelper.isBiometricGateAvailable(context) }
             for (req in pendingApprovals) {
-                val argHash = remember(req.id) { req.argsSha256().take(12) }
+                val fullHash = remember(req.id, req.argumentsPreview) { req.argsSha256() }
+                val argHash = remember(fullHash) { fullHash.take(12) }
+                val canRemember = remember(req.category, req.taint) {
+                    vm.c.policyEngine.canRememberApproval(req.category, req.taint)
+                }
+                val isUntrustedOrigin = remember(req.taint) { PromptGuard.isUntrusted(req.taint) }
                 MbCard(
                     containerColor = Color(0xFF1A1012),
                     borderColor = MbColors.Danger.copy(alpha = 0.45f),
@@ -795,6 +801,12 @@ fun ChatScreen(
                             color = MbColors.Warning,
                         )
                     }
+                    if (isUntrustedOrigin) {
+                        MbBadge(
+                            text = "Origen externo (${req.taint.name}) · verifica antes de aprobar",
+                            color = MbColors.Danger,
+                        )
+                    }
                     Text("${req.summary} (${req.toolName})", style = MaterialTheme.typography.bodySmall, color = MbColors.TextSecondary)
                     Text(req.argumentsPreview.take(140), style = MaterialTheme.typography.labelSmall, color = MbColors.TextMuted)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -804,23 +816,39 @@ fun ChatScreen(
                                 BiometricApprovalHelper.authenticateForApproval(
                                     context = context,
                                     request = req,
-                                    onApproved = { vm.resolveApproval(req.id, ApprovalResolution.APPROVED_ONCE) },
+                                    onApproved = { usedBio ->
+                                        vm.resolveApproval(
+                                            requestId = req.id,
+                                            resolution = ApprovalResolution.APPROVED_ONCE,
+                                            biometricVerified = usedBio,
+                                            expectedArgHash = fullHash,
+                                        )
+                                    },
                                     onDenied = { /* Usuario canceló huella: mantener tarjeta o permitir denegar */ },
                                 )
                             },
                             leadingIcon = { Icon(Icons.Rounded.Check, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(16.dp)) },
                         )
-                        MbSecondaryButton(
-                            text = "Siempre",
-                            onClick = {
-                                BiometricApprovalHelper.authenticateForApproval(
-                                    context = context,
-                                    request = req,
-                                    onApproved = { vm.resolveApproval(req.id, ApprovalResolution.APPROVED_REMEMBER_BOT) },
-                                    onDenied = { /* Usuario canceló huella */ },
-                                )
-                            },
-                        )
+                        if (canRemember) {
+                            MbSecondaryButton(
+                                text = "Siempre",
+                                onClick = {
+                                    BiometricApprovalHelper.authenticateForApproval(
+                                        context = context,
+                                        request = req,
+                                        onApproved = { usedBio ->
+                                            vm.resolveApproval(
+                                                requestId = req.id,
+                                                resolution = ApprovalResolution.APPROVED_REMEMBER_BOT,
+                                                biometricVerified = usedBio,
+                                                expectedArgHash = fullHash,
+                                            )
+                                        },
+                                        onDenied = { /* Usuario canceló huella */ },
+                                    )
+                                },
+                            )
+                        }
                         MbSecondaryButton(
                             text = "Denegar",
                             onClick = { vm.resolveApproval(req.id, ApprovalResolution.DENIED) },

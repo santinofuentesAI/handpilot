@@ -15,6 +15,7 @@ import com.mobilebot.app.MainActivity
 import com.mobilebot.app.MobileBotApplication
 import com.mobilebot.security.ApprovalRequest
 import com.mobilebot.security.ApprovalResolution
+import com.mobilebot.security.ToolCategory
 
 /**
  * Handles inline push notification Approve Once / Remember Bot / Deny actions directly
@@ -67,21 +68,36 @@ class ApprovalNotificationHelper(private val context: Context) {
             val approveOnce = actionPendingIntent(req.id, ApprovalResolution.APPROVED_ONCE, 1)
             val rememberBot = actionPendingIntent(req.id, ApprovalResolution.APPROVED_REMEMBER_BOT, 2)
             val deny = actionPendingIntent(req.id, ApprovalResolution.DENIED, 3)
+            val isHighRisk = req.category in setOf(
+                ToolCategory.SHELL_EXEC,
+                ToolCategory.EXTERNAL_SEND,
+                ToolCategory.OAUTH_WRITE,
+                ToolCategory.A11Y_INTERACT,
+                ToolCategory.FILE_DELETE,
+                ToolCategory.RULE_PROMOTION,
+            )
+            val shortHash = req.argsSha256().take(12)
 
-            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            val builder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setContentTitle("Aprobación requerida (${req.botName})")
                 .setContentText("${req.toolName}: ${req.summary}")
-                .setStyle(NotificationCompat.BigTextStyle().bigText("${req.toolName} · ${req.argumentsPreview.take(180)}"))
+                .setStyle(NotificationCompat.BigTextStyle().bigText("${req.toolName} · #$shortHash\n${req.argumentsPreview.take(180)}"))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setContentIntent(openAppIntent)
-                .addAction(0, "Aprobar 1x", approveOnce)
-                .addAction(0, "Recordar", rememberBot)
-                .addAction(0, "Denegar", deny)
                 .setAutoCancel(true)
-                .build()
 
-            nm.notify(req.id.hashCode(), notification)
+            if (isHighRisk) {
+                // High-risk actions cannot bypass hardware biometrics from the notification shade
+                builder.addAction(0, "Abrir y autorizar (Huella)", openAppIntent)
+                builder.addAction(0, "Denegar", deny)
+            } else {
+                builder.addAction(0, "Aprobar 1x", approveOnce)
+                builder.addAction(0, "Recordar", rememberBot)
+                builder.addAction(0, "Denegar", deny)
+            }
+
+            nm.notify(req.id.hashCode(), builder.build())
         }
     }
 

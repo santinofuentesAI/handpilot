@@ -13,6 +13,8 @@ import com.mobilebot.ecosystem.McpServerConfig
 import com.mobilebot.ecosystem.McpServerPersistence
 import com.mobilebot.ecosystem.MemoryDocumentChunk
 import com.mobilebot.ecosystem.MemoryPersistence
+import com.mobilebot.ecosystem.PersonalMemoryFact
+import com.mobilebot.ecosystem.PersonalMemoryPersistence
 import com.mobilebot.ecosystem.RoutinePersistence
 import com.mobilebot.ecosystem.RoutineSpec
 import com.mobilebot.security.AuditEntry
@@ -45,7 +47,7 @@ class MobileBotSqliteStores(
     private val atRestCipher: com.mobilebot.app.security.AndroidKeystoreOAuthStore =
         com.mobilebot.app.security.AndroidKeystoreOAuthStore(context),
 ) :
-    SQLiteOpenHelper(context.applicationContext, "mobilebot_core.db", null, 4),
+    SQLiteOpenHelper(context.applicationContext, "mobilebot_core.db", null, 5),
     AuditPersistence,
     FailureJournalPersistence,
     InstinctPersistence,
@@ -54,6 +56,7 @@ class MobileBotSqliteStores(
     MemoryPersistence,
     RoutinePersistence,
     McpServerPersistence,
+    PersonalMemoryPersistence,
     ChatMessagePersistence {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -74,7 +77,9 @@ class MobileBotSqliteStores(
                 duration_ms INTEGER NOT NULL,
                 approval_arg_hash TEXT NOT NULL DEFAULT '',
                 prev_hash TEXT NOT NULL DEFAULT '',
-                entry_hash TEXT NOT NULL DEFAULT ''
+                entry_hash TEXT NOT NULL DEFAULT '',
+                biometric_verified INTEGER NOT NULL DEFAULT 0,
+                entry_mac TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -147,6 +152,7 @@ class MobileBotSqliteStores(
             """.trimIndent()
         )
         ensurePhase4Schema(db)
+        ensurePhase5Schema(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -164,6 +170,24 @@ class MobileBotSqliteStores(
             runCatching { db.execSQL("ALTER TABLE audit_log ADD COLUMN prev_hash TEXT NOT NULL DEFAULT ''") }
             runCatching { db.execSQL("ALTER TABLE audit_log ADD COLUMN entry_hash TEXT NOT NULL DEFAULT ''") }
         }
+        if (oldVersion < 5) {
+            runCatching { db.execSQL("ALTER TABLE audit_log ADD COLUMN biometric_verified INTEGER NOT NULL DEFAULT 0") }
+            runCatching { db.execSQL("ALTER TABLE audit_log ADD COLUMN entry_mac TEXT NOT NULL DEFAULT ''") }
+            ensurePhase5Schema(db)
+        }
+    }
+
+    private fun ensurePhase5Schema(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS personal_memories (
+                id TEXT PRIMARY KEY,
+                fact_encrypted TEXT NOT NULL,
+                tags_json TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     private fun ensurePhase4Schema(db: SQLiteDatabase) {
@@ -221,7 +245,7 @@ class MobileBotSqliteStores(
     override fun loadEntries(): List<AuditEntry> {
         val list = mutableListOf<AuditEntry>()
         readableDatabase.rawQuery(
-            "SELECT id, timestamp_ms, bot_id, tool_name, category, args_sanitized, taint, decision, outcome, duration_ms, approval_arg_hash, prev_hash, entry_hash FROM audit_log ORDER BY timestamp_ms ASC LIMIT 1000",
+            "SELECT id, timestamp_ms, bot_id, tool_name, category, args_sanitized, taint, decision, outcome, duration_ms, approval_arg_hash, prev_hash, entry_hash, biometric_verified, entry_mac FROM audit_log ORDER BY timestamp_ms ASC LIMIT 1000",
             null,
         ).use { c ->
             while (c.moveToNext()) {
@@ -240,6 +264,8 @@ class MobileBotSqliteStores(
                         approvalArgHash = c.getString(10).orEmpty(),
                         prevHash = c.getString(11).orEmpty(),
                         entryHash = c.getString(12).orEmpty(),
+                        biometricVerified = c.getInt(13) != 0,
+                        entryMac = c.getString(14).orEmpty(),
                     )
                 }
             }
@@ -262,6 +288,8 @@ class MobileBotSqliteStores(
             put("approval_arg_hash", entry.approvalArgHash)
             put("prev_hash", entry.prevHash)
             put("entry_hash", entry.entryHash)
+            put("biometric_verified", if (entry.biometricVerified) 1 else 0)
+            put("entry_mac", entry.entryMac)
         }
         writableDatabase.insertWithOnConflict("audit_log", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -656,5 +684,43 @@ class MobileBotSqliteStores(
             put("v", value)
         }
         writableDatabase.insertWithOnConflict("kv_settings", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    // ---- PersonalMemoryPersistence ----
+
+    override fun loadMemories(): List<PersonalMemoryFact> {
+        val out = mutableListOf<PersonalMemoryFact>()
+        readableDatabase.rawQuery(
+            "SELECT id, fact_encrypted, tags_json, created_at_ms FROM personal_memories ORDER BY created_at_ms DESC LIMIT 250",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                runCatching {
+                    val decrypted = atRestCipher.decryptAtRest(c.getString(1))
+                    val tags = runCatching { json.decodeFromString<List<String>>(c.getString(2)) }.getOrDefault(emptyList())
+                    out += PersonalMemoryFact(
+                        id = c.getString(0),
+                        fact = decrypted,
+                        tags = tags,
+                        createdAtMs = c.getLong(3),
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    override fun saveMemory(item: PersonalMemoryFact) {
+        val cv = ContentValues().apply {
+            put("id", item.id)
+            put("fact_encrypted", atRestCipher.encryptAtRest(item.fact))
+            put("tags_json", json.encodeToString(item.tags))
+            put("created_at_ms", item.createdAtMs)
+        }
+        writableDatabase.insertWithOnConflict("personal_memories", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    override fun deleteMemory(id: String) {
+        writableDatabase.delete("personal_memories", "id = ?", arrayOf(id))
     }
 }

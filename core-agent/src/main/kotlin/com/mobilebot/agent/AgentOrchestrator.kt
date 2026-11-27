@@ -377,6 +377,9 @@ class AgentOrchestrator(
                 continue
             }
 
+            // Code validates and repairs small-SLM tool arguments before policy check or approval hash binding
+            val repairedArgs = ToolArgumentGuard.validateAndRepair(tool.spec.name, toolCall.arguments, userPrompt)
+
             // Policy & Approval gate check before running any tool
             val decision = policyEngine.evaluate(tool.spec.name, tool.spec.category, bot.policyConfig, lastTaint)
             if (decision == PermissionDecision.DENY) {
@@ -392,8 +395,8 @@ class AgentOrchestrator(
                         botName = bot.name,
                         toolName = tool.spec.name,
                         category = tool.spec.category,
-                        summary = "Ejecutar ${tool.spec.name}",
-                        argumentsPreview = toolCall.arguments.toString(),
+                        summary = humanToolStepTitle(tool.spec.name),
+                        argumentsPreview = repairedArgs.toString(),
                         taint = lastTaint,
                     )
                 )
@@ -409,7 +412,7 @@ class AgentOrchestrator(
 
             setAvatarState(bot.id, visualStateForTool(tool.spec.name))
             val isCodeTool = tool.spec.name == "code_calc" || tool.spec.name == "shell_exec"
-            val previewDetail = formatToolStepDetail(tool.spec.name, toolCall.arguments)
+            val previewDetail = formatToolStepDetail(tool.spec.name, repairedArgs)
             val toolStepIdx = pushStep(
                 AgentExecutionStep(
                     kind = if (isCodeTool) "CODE" else "TOOL",
@@ -419,7 +422,7 @@ class AgentOrchestrator(
                 )
             )
             val started = System.currentTimeMillis()
-            val execResult = runCatching { tool.execute(toolCall.arguments) }.getOrElse { err ->
+            val execResult = runCatching { tool.execute(repairedArgs) }.getOrElse { err ->
                 ToolExecutionResult(tool.spec.name, false, "Error ejecutando ${tool.spec.name}: ${err.message}")
             }
             val elapsed = System.currentTimeMillis() - started
@@ -437,7 +440,7 @@ class AgentOrchestrator(
                     botId = bot.id,
                     toolName = tool.spec.name,
                     category = tool.spec.category,
-                    argumentsSanitized = toolCall.arguments.toString(),
+                    argumentsSanitized = repairedArgs.toString(),
                     taint = execResult.taint,
                     decision = decision.name,
                     outcome = if (execResult.success) "SUCCESS" else "ERROR",
@@ -466,11 +469,23 @@ class AgentOrchestrator(
             if (PromptGuard.isUntrusted(execResult.taint)) {
                 lastTaint = execResult.taint
             }
+
+            // Trusted local action tools finish deterministically in 1 LLM call (cuts latency & avoids hallucinated confirmations)
+            if (execResult.success &&
+                tool.spec.name in ToolArgumentGuard.DETERMINISTIC_CONFIRMATION_TOOLS &&
+                !PromptGuard.isUntrusted(execResult.taint) &&
+                execResult.output.isNotBlank()
+            ) {
+                finalText = ToolArgumentGuard.formatDeterministicConfirmation(tool.spec.name, execResult.output)
+                calibrator.recordRun(bot.brainConfig.localModelId, taskCategory, succeededFirstTry = step == 0, retriesUsed = step, tokensPerSec = done.tokensPerSec)
+                break
+            }
+
             val observation = PromptGuard.wrapObservation(tool.spec.name, execResult.output, execResult.taint)
             if (observation.injectionRiskScore >= 50) {
                 sawHighRiskUntrusted = true
             }
-            transcript += ChatTurnMessage("assistant", "<tool_call>{\"name\":\"${toolCall.name}\",\"arguments\":${toolCall.arguments}}</tool_call>")
+            transcript += ChatTurnMessage("assistant", "<tool_call>{\"name\":\"${toolCall.name}\",\"arguments\":${repairedArgs}}</tool_call>")
             transcript += ChatTurnMessage("tool", observation.wrappedText)
             setAvatarState(bot.id, "thinking")
         }
@@ -535,12 +550,22 @@ class AgentOrchestrator(
         "ocr_image" -> "Leyendo texto de imagen (OCR)"
         "read_calendar_events" -> "Consultando calendario local"
         "read_recent_notifications" -> "Revisando notificaciones recientes"
+        "save_personal_memory" -> "Guardando en memoria cifrada"
+        "recall_personal_memory" -> "Consultando tu memoria personal"
+        "forget_personal_memory" -> "Olvidando dato de memoria"
+        "add_calendar_event" -> "Agregando evento al calendario"
+        "reply_notification" -> "Enviando respuesta autorizada"
         else -> "Ejecutando $toolName"
     }
 
     private fun formatToolStepDetail(toolName: String, args: JsonObject): String {
         val raw = args["code"]?.toString()?.trim('"')
             ?: args["command"]?.toString()?.trim('"')
+            ?: args["fact"]?.toString()?.trim('"')
+            ?: args["recipient"]?.toString()?.trim('"')?.let { r ->
+                val m = args["message"]?.toString()?.trim('"').orEmpty()
+                if (m.isNotBlank()) "Para $r: $m" else r
+            }
             ?: args["query"]?.toString()?.trim('"')
             ?: args["prompt"]?.toString()?.trim('"')
             ?: args["title"]?.toString()?.trim('"')

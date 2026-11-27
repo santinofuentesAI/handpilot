@@ -143,7 +143,18 @@ class MobileBotNotificationListener : NotificationListenerService() {
         val combined = "$title: $text".trim()
         if (combined.length < 4) return
 
-        RecentNotificationsStore.push(sbn.packageName, title, text)
+        val replyActionPair = notif.actions.orEmpty()
+            .firstNotNullOfOrNull { action ->
+                val ri = action.remoteInputs?.firstOrNull()
+                if (ri != null) action to ri else null
+            }
+        RecentNotificationsStore.push(
+            packageName = sbn.packageName,
+            title = title,
+            text = text,
+            replyAction = replyActionPair?.first,
+            remoteInput = replyActionPair?.second,
+        )
 
         val app = applicationContext as? MobileBotApplication ?: return
         val matches = app.container.routineManager.matchingNotificationRoutines(combined)

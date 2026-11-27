@@ -43,6 +43,15 @@ object StarterLocalAssistant {
         // 0. Active Custom User Skill invocation ("Usa mi skill <nombre>: ...")
         tryCustomSkillInvocation(lastUser, systemText)?.let { return it }
 
+        // 0.5 Reply to incoming notification (WhatsApp / Telegram / SMS) -> EXTERNAL_SEND (requires fingerprint!)
+        tryReplyNotificationToolCall(lastUser, availableTools)?.let { return it }
+
+        // 0.6 Personal Encrypted Memory ("recuerda que...", "qué recuerdas de...", "olvida lo de...")
+        tryPersonalMemoryToolCall(lastUser, availableTools)?.let { return it }
+
+        // 0.7 Add Calendar event ("agrega al calendario mañana a las 7 ...")
+        tryAddCalendarEventToolCall(lastUser, availableTools)?.let { return it }
+
         // 1. Reminders & local alarms -> invoke create_reminder
         if ("create_reminder" in availableTools) {
             tryReminderToolCall(lastUser)?.let { return it }
@@ -408,22 +417,80 @@ object StarterLocalAssistant {
             .joinToString("\n")
     }
 
+    private fun tryReplyNotificationToolCall(text: String, availableTools: Set<String>): String? {
+        if ("reply_notification" !in availableTools) return null
+        val m = Regex(
+            "(?i)^(?:resp[oó]ndele|cont[eé]stale|dile|manda\\s+mensaje|env[ií]a\\s+mensaje)\\s+a\\s+([\\p{L}0-9_ .-]{2,35}?)(?:\\s+(?:por|en)\\s+(?:whatsapp|telegram|sms))?\\s*(?:que|:)\\s*(.+)$",
+            RegexOption.DOT_MATCHES_ALL,
+        ).find(text.trim()) ?: return null
+        val recipient = m.groupValues[1].trim()
+        val message = m.groupValues[2].trim().trim('"', '\'')
+        if (recipient.isBlank() || message.isBlank()) return null
+        return """<tool_call>{"name":"reply_notification","arguments":{"recipient":${jsonString(recipient)},"message":${jsonString(message)}}}</tool_call>"""
+    }
+
+    private fun tryPersonalMemoryToolCall(text: String, availableTools: Set<String>): String? {
+        val trimmed = text.trim()
+        val saveMatch = Regex(
+            "(?i)^(?:por\\s+favor\\s+)?(?:recuerda\\s+que|anota\\s+en\\s+mi\\s+memoria\\s+que|guarda\\s+en\\s+mi\\s+memoria)\\s*:?\\s*(.+)$",
+            RegexOption.DOT_MATCHES_ALL,
+        ).find(trimmed)
+        if (saveMatch != null && "save_personal_memory" in availableTools) {
+            val fact = saveMatch.groupValues[1].trim()
+            if (fact.isNotEmpty()) {
+                return """<tool_call>{"name":"save_personal_memory","arguments":{"fact":${jsonString(fact)}}}</tool_call>"""
+            }
+        }
+        val forgetMatch = Regex(
+            "(?i)^(?:olvida(?:\\s+lo\\s+de|\\s+que)?|borra\\s+de\\s+mi\\s+memoria(?:\\s+lo\\s+de)?)\\s*:?\\s*(.+)$",
+            RegexOption.DOT_MATCHES_ALL,
+        ).find(trimmed)
+        if (forgetMatch != null && "forget_personal_memory" in availableTools) {
+            val query = forgetMatch.groupValues[1].trim().trimEnd('?', '.')
+            if (query.isNotEmpty()) {
+                return """<tool_call>{"name":"forget_personal_memory","arguments":{"query":${jsonString(query)}}}</tool_call>"""
+            }
+        }
+        val recallMatch = Regex(
+            "(?i)^(?:¿)?(?:qu[eé]\\s+recuerdas(?:\\s+de|\\s+sobre)?|mis\\s+recuerdos|busca\\s+en\\s+mi\\s+memoria|cu[aá]ndo\\s+vence(?:\\s+mi)?)\\s*(.*)$",
+            RegexOption.DOT_MATCHES_ALL,
+        ).find(trimmed)
+        if (recallMatch != null && "recall_personal_memory" in availableTools) {
+            val query = recallMatch.groupValues[1].trim().trimEnd('?', '.')
+            return """<tool_call>{"name":"recall_personal_memory","arguments":{"query":${jsonString(query)}}}</tool_call>"""
+        }
+        return null
+    }
+
+    private fun tryAddCalendarEventToolCall(text: String, availableTools: Set<String>): String? {
+        if ("add_calendar_event" !in availableTools) return null
+        val lower = text.lowercase()
+        val hasCalendarCue = listOf("calendario", "agenda una cita", "agenda una reunión", "agenda una reunion", "crea un evento", "agregar evento", "añade un evento", "anade un evento")
+            .any { it in lower }
+        if (!hasCalendarCue) return null
+        val schedule = SpanishDateTimeParser.parseMinutesFromNow(text) ?: return null
+        val cleanTitle = text
+            .replace(Regex("(?i)^(?:por\\s+favor\\s+)?(?:agrega|a[nñ]ade|crea|pon|agenda)(?:\\s+(?:un\\s+evento|una\\s+cita|una\\s+reuni[oó]n))?(?:\\s+(?:en|al)\\s+(?:mi\\s+)?calendario)?\\s*:?\\s*"), "")
+            .replace(schedule.matchedSpan, "")
+            .replace(Regex("(?i)^(?:para|de|sobre|:|\\s)+"), "")
+            .trim()
+            .ifBlank { "Evento MobileBot" }
+        return """<tool_call>{"name":"add_calendar_event","arguments":{"title":${jsonString(cleanTitle)},"minutes_from_now":${schedule.minutesFromNow},"when_label":${jsonString(schedule.humanSummary)}}}</tool_call>"""
+    }
+
     private fun tryReminderToolCall(text: String): String? {
         val clean = text.lowercase()
         if (!listOf("recuérdame", "recuerdame", "recordatorio", "alarma", "avísame", "avisame").any { it in clean }) {
             return null
         }
-        val durationMatch = Regex("(?i)(?:en\\s+)?([0-9]+)\\s*(minutos?|min|horas?|hrs?|h)\\b").find(text) ?: return null
-        val qty = durationMatch.groupValues[1].toIntOrNull()?.coerceAtLeast(1) ?: return null
-        val unit = durationMatch.groupValues[2].lowercase()
-        val minutes = if (unit.startsWith("h")) qty * 60 else qty
+        val schedule = SpanishDateTimeParser.parseMinutesFromNow(text) ?: return null
         val rawTitle = text
             .replace(Regex("(?i)^(?:por\\s+favor\\s+)?(?:recu[eé]rdame|av[ií]same|pon(?:me)?\\s+una?\\s+alarma|crea\\s+un\\s+recordatorio|recordatorio|alarma)\\s*"), "")
-            .replace(durationMatch.value, "")
+            .replace(schedule.matchedSpan, "")
             .replace(Regex("(?i)^(?:para|de|que|:|\\s)+"), "")
             .trim()
             .ifBlank { "Recordatorio MobileBot" }
-        return """<tool_call>{"name":"create_reminder","arguments":{"title":${jsonString(rawTitle)},"minutes":$minutes}}</tool_call>"""
+        return """<tool_call>{"name":"create_reminder","arguments":{"title":${jsonString(rawTitle)},"minutes":${schedule.minutesFromNow}}}</tool_call>"""
     }
 
     private fun tryUrlSafetyToolCall(text: String): String? {
@@ -1068,6 +1135,7 @@ object StarterLocalAssistant {
             "Imagen generada en" in body -> "¡Listo! Generé tu imagen para \"$userPrompt\".\n$body"
             "Presentación PDF creada en" in body -> "¡Listo! Creé tu presentación en PDF.\n$body"
             "Recordatorio programado:" in body -> "¡Listo! $body"
+            "Memoria cifrada" in body || "Respuesta enviada" in body || "Evento listo" in body -> body
             body.startsWith("Guardado ") -> "¡Nota guardada en tu teléfono!\n• $body"
             body.isNotBlank() -> body
             else -> "Listo, completé \"$userPrompt\"."

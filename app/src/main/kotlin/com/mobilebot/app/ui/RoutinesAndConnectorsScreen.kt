@@ -55,6 +55,7 @@ fun RoutinesAndConnectorsScreen(vm: MobileBotViewModel) {
     val oauthFeedback by vm.oauthFeedback.collectAsState()
     val lastOAuthUrl by vm.lastOAuthUrl.collectAsState()
     val a11yNodes by vm.a11yNodes.collectAsState()
+    val morningBriefing by vm.morningBriefing.collectAsState()
 
     var subTab by remember { mutableIntStateOf(0) }
     var routinePendingDelete by remember { mutableStateOf<RoutineSpec?>(null) }
@@ -101,6 +102,25 @@ fun RoutinesAndConnectorsScreen(vm: MobileBotViewModel) {
                     Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    item {
+                        MbCard(containerColor = MbColors.SurfaceElevated, borderColor = MbColors.Success.copy(alpha = 0.35f)) {
+                            MbSectionHeader(
+                                title = "Resumen del día (Night Shift)",
+                                subtitle = "Generado 100% en tu teléfono sin enviar ni publicar nada.",
+                                trailing = { MbBadge(text = "Offline", color = MbColors.Success) },
+                            )
+                            Text(
+                                morningBriefing.ifBlank { "Toca 'Actualizar ahora' para generar tu resumen con agenda, memoria personal y estado de seguridad." },
+                                fontSize = 12.5.sp,
+                                color = MbColors.TextSecondary,
+                            )
+                            MbSecondaryButton(
+                                text = "Actualizar resumen ahora",
+                                onClick = { vm.refreshMorningBriefingNow() },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
                     item {
                         MbCard(containerColor = MbColors.SurfaceElevated) {
                             MbSectionHeader(

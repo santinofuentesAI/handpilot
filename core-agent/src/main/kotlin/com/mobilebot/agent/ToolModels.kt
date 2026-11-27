@@ -67,7 +67,10 @@ class ToolFilter {
                 val workspaceBoost = if (tool.spec.name.startsWith("workspace_") && looksLikeWorkspaceNote(userPrompt)) 5 else 0
                 val calendarBoost = if (tool.spec.name == "read_calendar_events" && looksLikeCalendarRequest(userPrompt)) 8 else 0
                 val notifBoost = if (tool.spec.name == "read_recent_notifications" && looksLikeNotificationsRequest(userPrompt)) 8 else 0
-                tool to (overlap + exactNameBoost + calcBoost + imgBoost + reminderBoost + urlSafetyBoost + slidesBoost + workspaceBoost + calendarBoost + notifBoost)
+                val memoryBoost = if (tool.spec.name in setOf("save_personal_memory", "recall_personal_memory", "forget_personal_memory") && looksLikePersonalMemoryRequest(userPrompt)) 8 else 0
+                val calAddBoost = if (tool.spec.name == "add_calendar_event" && looksLikeCalendarAddRequest(userPrompt)) 8 else 0
+                val replyBoost = if (tool.spec.name == "reply_notification" && looksLikeReplyNotificationRequest(userPrompt)) 8 else 0
+                tool to (overlap + exactNameBoost + calcBoost + imgBoost + reminderBoost + urlSafetyBoost + slidesBoost + workspaceBoost + calendarBoost + notifBoost + memoryBoost + calAddBoost + replyBoost)
             }
             .sortedByDescending { it.second }
             .take(maxTools)
@@ -125,6 +128,28 @@ class ToolFilter {
     private fun looksLikeNotificationsRequest(prompt: String): Boolean {
         val lower = prompt.lowercase()
         val cues = listOf("notificaciones", "notificación", "notificacion", "mensajes recientes", "whatsapp", "telegram", "qué me escribieron", "que me escribieron")
+        return cues.any { it in lower }
+    }
+
+    private fun looksLikePersonalMemoryRequest(prompt: String): Boolean {
+        val lower = prompt.lowercase()
+        val cues = listOf(
+            "recuerda que", "guarda en mi memoria", "anota en mi memoria",
+            "qué recuerdas", "que recuerdas", "mis recuerdos", "busca en mi memoria",
+            "olvida que", "olvida lo de", "borra de mi memoria", "cuándo vence", "cuando vence",
+        )
+        return cues.any { it in lower }
+    }
+
+    private fun looksLikeCalendarAddRequest(prompt: String): Boolean {
+        val lower = prompt.lowercase()
+        val cues = listOf("agrega al calendario", "añade al calendario", "agenda una cita", "agenda una reunión", "crea un evento", "pon en mi calendario", "agregar evento")
+        return cues.any { it in lower }
+    }
+
+    private fun looksLikeReplyNotificationRequest(prompt: String): Boolean {
+        val lower = prompt.lowercase()
+        val cues = listOf("respóndele a", "respondele a", "contéstale a", "contestale a", "dile a ", "manda mensaje a")
         return cues.any { it in lower }
     }
 

@@ -56,6 +56,7 @@ fun LearningAndSecurityScreen(vm: MobileBotViewModel) {
     val skillHistory by vm.c.skillPatcher.history.collectAsState()
     val auditEntries by vm.c.auditTrail.entries.collectAsState()
     val auditIntegrity by vm.c.auditTrail.integrity.collectAsState()
+    val personalMemories by vm.personalMemories.collectAsState()
     val bots by vm.bots.collectAsState()
     val selectedBotId by vm.selectedBotId.collectAsState()
 
@@ -254,6 +255,25 @@ fun LearningAndSecurityScreen(vm: MobileBotViewModel) {
             }
         }
 
+        // Personal Encrypted Memory Vault ("Olvida = borrado real")
+        if (personalMemories.isNotEmpty()) {
+            item {
+                MbSectionHeader(
+                    title = "Memoria personal cifrada (${personalMemories.size})",
+                    subtitle = "Cifrada con AndroidKeyStore AES-GCM en tu dispositivo. Puedes borrar cualquier dato al instante.",
+                )
+            }
+            items(personalMemories, key = { "mem:${it.id}" }) { mem ->
+                MbCard(contentPadding = 12.dp) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(mem.fact, fontSize = 13.5.sp, color = MbColors.TextPrimary, modifier = Modifier.weight(1f))
+                        Spacer(Modifier.width(8.dp))
+                        MbSecondaryButton(text = "Olvidar", onClick = { vm.forgetPersonalMemoryById(mem.id) })
+                    }
+                }
+            }
+        }
+
         // Active Learned Rules
         if (rules.isNotEmpty()) {
             item {
@@ -381,9 +401,9 @@ fun LearningAndSecurityScreen(vm: MobileBotViewModel) {
 
             item {
                 val chainBadgeText = if (auditIntegrity.valid) {
-                    "Cadena SHA-256 verificada (${auditIntegrity.verifiedCount} · ${auditIntegrity.headHash.take(8)})"
+                    "SHA-256 + HMAC Keystore (${auditIntegrity.verifiedCount} · MAC ${auditIntegrity.macVerifiedCount} · ${auditIntegrity.headHash.take(8)})"
                 } else {
-                    "Alerta: cadena rota en índice #${auditIntegrity.brokenAtIndex}"
+                    "Alerta: cadena/MAC alterada en índice #${auditIntegrity.brokenAtIndex}"
                 }
                 MbSectionHeader(
                     title = "Registro de herramientas (${filteredAudit.size})",
@@ -404,12 +424,22 @@ fun LearningAndSecurityScreen(vm: MobileBotViewModel) {
             }
             items(filteredAudit.takeLast(15).reversed(), key = { it.id }) { entry ->
                 MbCard(contentPadding = 12.dp) {
-                    Text(
-                        "${entry.toolName} · ${entry.outcome}",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MbColors.TextPrimary,
-                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${entry.toolName} · ${entry.outcome}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MbColors.TextPrimary,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (entry.biometricVerified) {
+                                MbBadge(text = "Huella ✓", color = MbColors.Success)
+                            }
+                            if (entry.entryMac.isNotBlank()) {
+                                MbBadge(text = "HMAC", color = MbColors.TextSecondary)
+                            }
+                        }
+                    }
                     Text(
                         entry.argumentsSanitized.take(150),
                         fontFamily = FontFamily.Monospace,

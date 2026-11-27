@@ -1,8 +1,12 @@
 package com.mobilebot.app.platform
 
 import android.Manifest
+import android.app.Notification
+import android.app.RemoteInput
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Bundle
 import android.provider.CalendarContract
 import com.mobilebot.security.PromptGuard
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,12 +22,14 @@ data class CapturedNotificationItem(
     val title: String,
     val text: String,
     val timestampMs: Long,
+    val replyKey: String? = null,
+    val canReply: Boolean = false,
 )
 
 /**
  * In-memory bounded ring buffer holding recent Android notifications captured via opt-in
- * [MobileBotNotificationListener]. Never persists raw third-party notification payloads to disk
- * and always strips potential secrets before exposure.
+ * [MobileBotNotificationListener] plus live [RemoteInput] handles so verified user-approved replies
+ * can be sent back into WhatsApp / Telegram / SMS while the notification remains active.
  */
 object RecentNotificationsStore {
     private const val MAX_ITEMS = 25
@@ -31,20 +37,79 @@ object RecentNotificationsStore {
     private val _items = MutableStateFlow<List<CapturedNotificationItem>>(emptyList())
     val items: StateFlow<List<CapturedNotificationItem>> = _items.asStateFlow()
 
-    fun push(packageName: String, title: String, text: String) {
+    private val replyActions = LinkedHashMap<String, Pair<Notification.Action, RemoteInput>>()
+
+    fun push(
+        packageName: String,
+        title: String,
+        text: String,
+        replyAction: Notification.Action? = null,
+        remoteInput: RemoteInput? = null,
+    ) {
         val cleanTitle = PromptGuard.sanitizeForAudit(title.trim()).take(100)
         val cleanText = PromptGuard.sanitizeForAudit(text.trim()).take(280)
         if (cleanTitle.isBlank() && cleanText.isBlank()) return
         val appLabel = friendlyAppLabel(packageName)
+        val replyKey = if (replyAction != null && remoteInput != null) {
+            "${packageName}:${cleanTitle.lowercase()}"
+        } else null
+
         synchronized(lock) {
+            if (replyKey != null && replyAction != null && remoteInput != null) {
+                replyActions[replyKey] = replyAction to remoteInput
+                if (replyActions.size > MAX_ITEMS) {
+                    val oldestKey = replyActions.keys.firstOrNull()
+                    if (oldestKey != null) replyActions.remove(oldestKey)
+                }
+            }
             val next = (_items.value + CapturedNotificationItem(
                 packageName = packageName,
                 appLabel = appLabel,
                 title = cleanTitle,
                 text = cleanText,
                 timestampMs = System.currentTimeMillis(),
+                replyKey = replyKey,
+                canReply = replyKey != null,
             )).takeLast(MAX_ITEMS)
             _items.value = next
+        }
+    }
+
+    fun sendDirectReply(context: Context, recipientQuery: String, message: String): Pair<Boolean, String> {
+        val cleanRecipient = recipientQuery.trim()
+        val cleanMsg = message.trim()
+        if (cleanRecipient.isBlank() || cleanMsg.isBlank()) {
+            return false to "Necesito el nombre del contacto y el mensaje exacto para responder."
+        }
+        val queryLower = cleanRecipient.lowercase()
+        val match = synchronized(lock) {
+            _items.value.lastOrNull { item ->
+                item.canReply && item.replyKey != null && (
+                    queryLower in item.title.lowercase() ||
+                        item.title.lowercase() in queryLower ||
+                        queryLower in item.appLabel.lowercase()
+                    )
+            }?.let { item ->
+                val actionPair = replyActions[item.replyKey]
+                if (actionPair != null) item to actionPair else null
+            }
+        }
+        if (match == null) {
+            return false to "No encontré una notificación activa y respondible de \"$cleanRecipient\". Asegúrate de que siga en la barra de notificaciones y que el permiso de Notificaciones esté activo."
+        }
+
+        val (item, actionPair) = match
+        val (action, remoteInput) = actionPair
+        return runCatching {
+            val intent = Intent()
+            val bundle = Bundle().apply {
+                putCharSequence(remoteInput.resultKey, cleanMsg)
+            }
+            RemoteInput.addResultsToIntent(arrayOf(remoteInput), intent, bundle)
+            action.actionIntent.send(context, 0, intent)
+            true to "Respuesta enviada a **${item.title}** (${item.appLabel}): \"$cleanMsg\""
+        }.getOrElse { err ->
+            false to "No se pudo enviar la respuesta a ${item.title}: ${err.message}"
         }
     }
 
@@ -72,7 +137,8 @@ object RecentNotificationsStore {
             appendLine("Notificaciones recientes en este teléfono (${matched.size}):")
             matched.takeLast(10).reversed().forEach { item ->
                 val time = fmt.format(Date(item.timestampMs))
-                appendLine("• [$time · ${item.appLabel}] ${item.title}: ${item.text}")
+                val replyBadge = if (item.canReply) " · [Respondible]" else ""
+                appendLine("• [$time · ${item.appLabel}$replyBadge] ${item.title}: ${item.text}")
             }
         }.trim()
     }
@@ -87,7 +153,7 @@ object RecentNotificationsStore {
 }
 
 /**
- * Local read-only Android Calendar bridge via [CalendarContract.Instances].
+ * Local read-only Android Calendar bridge + safe [Intent.ACTION_INSERT] launcher.
  */
 object AndroidCalendarReader {
 
@@ -145,6 +211,35 @@ object AndroidCalendarReader {
             }
         }.getOrElse { err ->
             false to "No pude leer el calendario local: ${err.message}"
+        }
+    }
+
+    fun addEventViaSystemIntentOrCalendar(
+        context: Context,
+        title: String,
+        startEpochMs: Long,
+        durationMinutes: Int = 60,
+        whenLabel: String = "",
+    ): Pair<Boolean, String> {
+        val safeTitle = title.trim().ifBlank { "Evento MobileBot" }
+        val safeDuration = durationMinutes.coerceIn(15, 480)
+        val endMs = startEpochMs + safeDuration * 60_000L
+        val displayTime = whenLabel.ifBlank {
+            SimpleDateFormat("EEE d MMM · HH:mm", Locale.forLanguageTag("es-ES")).format(Date(startEpochMs))
+        }
+        return runCatching {
+            val intent = Intent(Intent.ACTION_INSERT).apply {
+                data = CalendarContract.Events.CONTENT_URI
+                putExtra(CalendarContract.Events.TITLE, safeTitle)
+                putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startEpochMs)
+                putExtra(CalendarContract.EXTRA_EVENT_END_TIME, endMs)
+                putExtra(CalendarContract.Events.DESCRIPTION, "Creado desde MobileBot (100% local)")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true to "Evento listo para confirmar en tu Calendario: **\"$safeTitle\"** ($displayTime · $safeDuration min)."
+        }.getOrElse { err ->
+            false to "No encontré una app de Calendario disponible para abrir \"$safeTitle\" ($displayTime): ${err.message}"
         }
     }
 }

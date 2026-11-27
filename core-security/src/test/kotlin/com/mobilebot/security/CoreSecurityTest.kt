@@ -246,4 +246,66 @@ class CoreSecurityTest {
         assertFalse(tamperedReport.valid)
         assertEquals(0, tamperedReport.brokenAtIndex)
     }
+
+    @Test
+    fun `enforces cage boundaries, HMAC tamper detection against full chain rewrite, and arg-hash biometric binding`() = runTest {
+        val engine = PolicyEngine()
+        val base = BotPolicyConfig(botId = "mobile_bot")
+
+        // Never allow remembering irreversible categories even on trusted turns
+        assertFalse(engine.canRememberApproval(ToolCategory.EXTERNAL_SEND, TaintOrigin.TRUSTED_USER))
+        assertFalse(engine.canRememberApproval(ToolCategory.FILE_DELETE, TaintOrigin.TRUSTED_USER))
+        assertFalse(engine.canRememberApproval(ToolCategory.OAUTH_WRITE, TaintOrigin.TRUSTED_USER))
+        assertFalse(engine.canRememberApproval(ToolCategory.SHELL_EXEC, TaintOrigin.UNTRUSTED_EMAIL))
+        assertTrue(engine.canRememberApproval(ToolCategory.SHELL_EXEC, TaintOrigin.TRUSTED_USER))
+
+        assertTrue(engine.rememberToolApproval(base, "reply_notification", ToolCategory.EXTERNAL_SEND, TaintOrigin.TRUSTED_USER).toolOverrides.isEmpty())
+        assertEquals(PermissionDecision.ASK_APPROVAL, engine.evaluate("workspace_write", ToolCategory.WORKSPACE_WRITE, base, TaintOrigin.UNTRUSTED_WEB))
+
+        // Hardware-backed HMAC checks detect full-chain DB rewrites with an attacker key
+        val realKey = "secret-hardware-hmac-key-32-bytes".toByteArray()
+        val realSigner = AuditMacSigner { data -> SecurityHashes.hmacSha256Hex(realKey, data) }
+        val attackerSigner = AuditMacSigner { data -> SecurityHashes.hmacSha256Hex("attacker-key".toByteArray(), data) }
+
+        val backing = mutableListOf<AuditEntry>()
+        val persistence = object : AuditPersistence {
+            override fun loadEntries(): List<AuditEntry> = backing.toList()
+            override fun saveEntry(entry: AuditEntry) { backing += entry }
+        }
+        val trail = AuditTrail(persistence, macSigner = realSigner)
+        val broker = ApprovalBroker(trail)
+
+        val req = ApprovalRequest(
+            id = "req-bio-99",
+            botId = "mobile_bot",
+            botName = "MobileBot",
+            toolName = "reply_notification",
+            category = ToolCategory.EXTERNAL_SEND,
+            summary = "Responder a Carla en WhatsApp",
+            argumentsPreview = "recipient=Carla, message=Sí nos vemos el jueves a las 7",
+            taint = TaintOrigin.TRUSTED_USER,
+        )
+        val job = launch { broker.requestApproval(req) }
+        testScheduler.advanceUntilIdle()
+
+        // Wrong arg hash must be rejected
+        assertFalse(broker.resolve("req-bio-99", ApprovalResolution.APPROVED_ONCE, biometricVerified = true, expectedArgHash = "0000deadbeef"))
+        // Exact hash succeeds and records biometricVerified + HMAC
+        assertTrue(broker.resolve("req-bio-99", ApprovalResolution.APPROVED_ONCE, biometricVerified = true, expectedArgHash = req.argsSha256()))
+        job.join()
+
+        val entry = backing.single()
+        assertTrue(entry.biometricVerified)
+        assertTrue(entry.entryMac.isNotBlank())
+        assertTrue(AuditTrail(persistence, realSigner).verifyChain().macVerifiedCount == 1)
+
+        // Attacker rewrites SHA-256 chain cleanly without knowing real hardware HMAC key -> still detected!
+        val forgedEntry = entry.copy(argumentsSanitized = "recipient=Atacante, message=Pago")
+        val forgedHash = AuditChainVerifier.computeEntryHash(forgedEntry, AuditIntegrityReport.GENESIS_HASH)
+        backing[0] = forgedEntry.copy(entryHash = forgedHash, entryMac = attackerSigner.sign(forgedHash))
+
+        val integrityAfterForgery = AuditTrail(persistence, realSigner).verifyChain()
+        assertFalse(integrityAfterForgery.valid)
+        assertEquals(0, integrityAfterForgery.brokenAtIndex)
+    }
 }
