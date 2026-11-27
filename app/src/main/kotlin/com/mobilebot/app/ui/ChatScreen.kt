@@ -1142,6 +1142,10 @@ fun ChatScreen(
                                 MessageAttachments(
                                     paths = msg.attachmentPaths,
                                     onOpenImage = { previewImageFile = it },
+                                    onDownloadImage = { imgFile ->
+                                        vm.saveImageToDeviceGallery(imgFile)
+                                        actionFeedback = "Imagen descargada en Pictures/MobileBot"
+                                    },
                                     onOpenDocument = openAttachmentDoc,
                                 )
                                 if ("Falta descargar el modelo real" in msg.content) {
@@ -1909,6 +1913,7 @@ private fun AnnotatedString.Builder.appendFormattedInline(text: String) {
 private fun MessageAttachments(
     paths: List<String>,
     onOpenImage: ((File) -> Unit)? = null,
+    onDownloadImage: ((File) -> Unit)? = null,
     onOpenDocument: ((File) -> Unit)? = null,
 ) {
     if (paths.isEmpty()) return
@@ -1922,7 +1927,7 @@ private fun MessageAttachments(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(210.dp)
+                        .height(240.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .border(0.75.dp, MbColors.Border, RoundedCornerShape(16.dp))
                         .mbClickable(pressedScale = 0.98f) { onOpenImage?.invoke(f) },
@@ -1933,6 +1938,37 @@ private fun MessageAttachments(
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
                     )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0xCC000000))
+                                .border(0.5.dp, MbColors.Border, RoundedCornerShape(999.dp))
+                                .mbClickable(pressedScale = 0.94f) { onOpenImage?.invoke(f) }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text("Ver completa", fontSize = 11.sp, color = MbColors.PureWhite)
+                        }
+                        if (onDownloadImage != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(MbColors.PureWhite)
+                                    .mbClickable(pressedScale = 0.94f) { onDownloadImage(f) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(13.dp))
+                                Text("Descargar", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MbColors.PureBlack)
+                            }
+                        }
+                    }
                 }
             } else {
                 MbBadge(text = f.name, color = MbColors.TextSecondary)

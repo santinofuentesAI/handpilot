@@ -113,7 +113,11 @@ fun ImagineAndVoiceScreen(
     val selectedTheme = themes[selectedBot.id] ?: BotAvatarTheme()
 
     val clipboard = LocalClipboardManager.current
-    val diffusionModels = remember { ModelCatalog.defaultModels.filter { it.modality == ModelModality.IMAGE_DIFFUSION } }
+    val diffusionModels = remember {
+        ModelCatalog.defaultModels.filter {
+            it.modality == ModelModality.IMAGE_DIFFUSION && it.id != "bk-sdm-tiny-q40"
+        }
+    }
     var showAdvancedImage by remember { mutableStateOf(false) }
     var showAdvancedVoice by remember { mutableStateOf(false) }
     var studioMode by remember { mutableIntStateOf(0) }
@@ -129,9 +133,9 @@ fun ImagineAndVoiceScreen(
     }
     var modelId by remember { mutableStateOf(defaultDiffSpec.id) }
     var res by remember {
-        mutableIntStateOf((defaultDiffSpec.recommendedResolution ?: 384).coerceAtMost(profile.constraints.maxImageResolution))
+        mutableIntStateOf((defaultDiffSpec.recommendedResolution ?: 512).coerceAtMost(profile.constraints.maxImageResolution))
     }
-    var steps by remember { mutableIntStateOf(defaultDiffSpec.recommendedSteps ?: 2) }
+    var steps by remember { mutableIntStateOf(defaultDiffSpec.recommendedSteps ?: 1) }
     var strength by remember { mutableFloatStateOf(0.65f) }
     var seedText by remember { mutableStateOf("42") }
     var preferApi by remember { mutableStateOf(false) }
@@ -139,14 +143,14 @@ fun ImagineAndVoiceScreen(
     // Auto-select the fastest already-installed diffusion model so users who downloaded one can generate right away
     LaunchedEffect(installedIds) {
         if (modelId !in installedIds) {
-            val speedOrder = listOf("sdxs-512-q80", "sd-turbo-q80", "bk-sdm-tiny-q40", "tiny-sd-q4k", "sd15-q40")
+            val speedOrder = listOf("sdxs-512-q80", "sd-turbo-q80", "tiny-sd-q4k", "sd15-q40")
             val installedFastest = diffusionModels
                 .filter { it.id in installedIds }
                 .minByOrNull { spec -> speedOrder.indexOf(spec.id).let { if (it < 0) 99 else it } }
             if (installedFastest != null) {
                 modelId = installedFastest.id
-                res = (installedFastest.recommendedResolution ?: 384).coerceAtMost(profile.constraints.maxImageResolution)
-                steps = installedFastest.recommendedSteps ?: 4
+                res = (installedFastest.recommendedResolution ?: 512).coerceAtMost(profile.constraints.maxImageResolution)
+                steps = installedFastest.recommendedSteps ?: 1
             }
         }
     }
@@ -407,8 +411,9 @@ fun ImagineAndVoiceScreen(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        MbSecondaryButton(
-                            text = "Guardar",
+                        MbPrimaryButton(
+                            text = "Descargar",
+                            leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(16.dp)) },
                             onClick = { vm.saveImageToDeviceGallery(generatedFile!!) },
                             modifier = Modifier.weight(1f),
                         )
@@ -417,7 +422,7 @@ fun ImagineAndVoiceScreen(
                             onClick = { vm.useGeneratedImageAsImg2Img(generatedFile!!) },
                             modifier = Modifier.weight(1f),
                         )
-                        MbPrimaryButton(
+                        MbSecondaryButton(
                             text = "Al chat",
                             onClick = {
                                 vm.setPendingChatImageFile(generatedFile!!)

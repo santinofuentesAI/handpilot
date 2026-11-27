@@ -137,6 +137,7 @@ fun MbImagePreviewDialog(
     onDelete: (() -> Unit)? = null,
 ) {
     var askDelete by remember { mutableStateOf(false) }
+    var savedFeedback by remember { mutableStateOf(false) }
     val bmp = rememberAsyncImageBitmap(file)
     val sizeKb = remember(file.absolutePath, file.length()) {
         (file.length() / 1024L).coerceAtLeast(1L)
@@ -229,9 +230,12 @@ fun MbImagePreviewDialog(
             ) {
                 if (onSaveToGallery != null) {
                     MbPrimaryButton(
-                        text = "Guardar",
+                        text = if (savedFeedback) "Guardada ✓" else "Descargar",
                         leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(16.dp)) },
-                        onClick = onSaveToGallery,
+                        onClick = {
+                            onSaveToGallery()
+                            savedFeedback = true
+                        },
                         modifier = Modifier.weight(1f),
                     )
                 }

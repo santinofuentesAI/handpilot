@@ -348,16 +348,17 @@ class AppContainer(val app: Application) {
                 var done: ImageGenerationEvent.Completed? = null
                 var failErr: Throwable? = null
                 val tier = profiler.snapshotProfile().constraints.tier
-                val speedOrder = listOf("sdxs-512-q80", "sd-turbo-q80", "bk-sdm-tiny-q40", "tiny-sd-q4k", "sd15-q40")
+                val speedOrder = listOf("sdxs-512-q80", "sd-turbo-q80", "tiny-sd-q4k", "sd15-q40")
                 val downloadedSpec = ModelCatalog.defaultModels
-                    .filter { it.modality == com.mobilebot.runtime.ModelModality.IMAGE_DIFFUSION }
+                    .filter { it.modality == com.mobilebot.runtime.ModelModality.IMAGE_DIFFUSION && it.id != "bk-sdm-tiny-q40" }
                     .filter { com.mobilebot.runtime.ResilientModelDownloader.isInstalled(modelsDir, it) }
                     .minByOrNull { spec -> speedOrder.indexOf(spec.id).let { if (it < 0) 99 else it } }
                     ?: ModelCatalog.recommendedDiffusionModel(tier)
                 val isDistilledFast = downloadedSpec.recommendedCfgScale <= 2.0f
-                val safeSide = (downloadedSpec.recommendedResolution ?: if (isDistilledFast) 384 else 256)
-                    .coerceIn(256, if (isDistilledFast) 384 else 256)
-                val safeSteps = (downloadedSpec.recommendedSteps ?: if (isDistilledFast) 2 else 6)
+                val maxRes = profiler.snapshotProfile().constraints.maxImageResolution
+                val safeSide = (downloadedSpec.recommendedResolution ?: if (isDistilledFast) 512 else 256)
+                    .coerceIn(256, if (isDistilledFast) maxRes.coerceAtMost(512) else 256)
+                val safeSteps = (downloadedSpec.recommendedSteps ?: if (isDistilledFast) 1 else 6)
                     .coerceIn(1, if (isDistilledFast) 4 else 8)
                 imageGenerator.generate(
                     ImageGenerationRequest(

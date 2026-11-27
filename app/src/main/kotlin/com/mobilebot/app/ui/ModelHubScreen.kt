@@ -88,9 +88,10 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
 
     val starterModels = remember { ModelCatalog.defaultModels.filter { it.isBundledStarter } }
     val downloadableModels = remember(customModels) {
-        // Hide unlinked Sherpa-ONNX voice bundles (Android STT/TTS + C++20 VAD runs natively without downloads)
+        // Hide unlinked Sherpa-ONNX voice bundles and incompatible BK-SDM-Tiny (outputs noise in sd.cpp)
         customModels + ModelCatalog.defaultModels.filterNot {
             it.isBundledStarter ||
+                it.id == "bk-sdm-tiny-q40" ||
                 it.modality == ModelModality.AUDIO_STT ||
                 it.modality == ModelModality.AUDIO_TTS ||
                 it.modality == ModelModality.AUDIO_VAD
