@@ -122,6 +122,7 @@ import com.mobilebot.agent.ChatThreadSummary
 import com.mobilebot.agent.ThreadMessage
 import com.mobilebot.app.avatar.ProceduralAvatar
 import com.mobilebot.app.media.BitmapCodec
+import com.mobilebot.app.platform.BiometricApprovalHelper
 import com.mobilebot.avatar.BotAvatarTheme
 import com.mobilebot.ecosystem.IndexedBook
 import com.mobilebot.runtime.ModelCatalog
@@ -772,8 +773,10 @@ fun ChatScreen(
                 }
             }
 
-            // Human-in-the-Loop Security Approval Card
+            // Human-in-the-Loop Security Approval Card (Biometric + SHA-256 argument binding)
+            val biometricAvailable = remember { BiometricApprovalHelper.isBiometricGateAvailable(context) }
             for (req in pendingApprovals) {
+                val argHash = remember(req.id) { req.argsSha256().take(12) }
                 MbCard(
                     containerColor = Color(0xFF1A1012),
                     borderColor = MbColors.Danger.copy(alpha = 0.45f),
@@ -781,18 +784,42 @@ fun ChatScreen(
                     contentPadding = 14.dp,
                     modifier = Modifier.padding(vertical = 4.dp),
                 ) {
-                    Text("${req.botName} solicita permiso", fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("${req.botName} solicita permiso", fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                        MbBadge(
+                            text = if (biometricAvailable) "Huella · #$argHash" else "#$argHash",
+                            color = MbColors.Warning,
+                        )
+                    }
                     Text("${req.summary} (${req.toolName})", style = MaterialTheme.typography.bodySmall, color = MbColors.TextSecondary)
                     Text(req.argumentsPreview.take(140), style = MaterialTheme.typography.labelSmall, color = MbColors.TextMuted)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         MbPrimaryButton(
-                            text = "Permitir 1x",
-                            onClick = { vm.resolveApproval(req.id, ApprovalResolution.APPROVED_ONCE) },
+                            text = if (biometricAvailable) "Autorizar (Huella)" else "Permitir 1x",
+                            onClick = {
+                                BiometricApprovalHelper.authenticateForApproval(
+                                    context = context,
+                                    request = req,
+                                    onApproved = { vm.resolveApproval(req.id, ApprovalResolution.APPROVED_ONCE) },
+                                    onDenied = { /* Usuario canceló huella: mantener tarjeta o permitir denegar */ },
+                                )
+                            },
                             leadingIcon = { Icon(Icons.Rounded.Check, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(16.dp)) },
                         )
                         MbSecondaryButton(
                             text = "Siempre",
-                            onClick = { vm.resolveApproval(req.id, ApprovalResolution.APPROVED_REMEMBER_BOT) },
+                            onClick = {
+                                BiometricApprovalHelper.authenticateForApproval(
+                                    context = context,
+                                    request = req,
+                                    onApproved = { vm.resolveApproval(req.id, ApprovalResolution.APPROVED_REMEMBER_BOT) },
+                                    onDenied = { /* Usuario canceló huella */ },
+                                )
+                            },
                         )
                         MbSecondaryButton(
                             text = "Denegar",

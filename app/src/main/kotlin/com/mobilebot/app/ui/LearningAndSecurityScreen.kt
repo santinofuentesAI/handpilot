@@ -55,6 +55,7 @@ fun LearningAndSecurityScreen(vm: MobileBotViewModel) {
     val lessons by vm.c.reflectionEngine.lessons.collectAsState()
     val skillHistory by vm.c.skillPatcher.history.collectAsState()
     val auditEntries by vm.c.auditTrail.entries.collectAsState()
+    val auditIntegrity by vm.c.auditTrail.integrity.collectAsState()
     val bots by vm.bots.collectAsState()
     val selectedBotId by vm.selectedBotId.collectAsState()
 
@@ -106,16 +107,17 @@ fun LearningAndSecurityScreen(vm: MobileBotViewModel) {
             ) {
                 MbSectionHeader(
                     title = "Escudo de Ciberseguridad",
-                    subtitle = "Tus datos, chats, PDFs y claves viven solo en este celular (sin respaldo en nube).",
-                    trailing = { MbBadge(text = "5/5 Activo", color = MbColors.Success) },
+                    subtitle = "Tus datos, chats, PDFs y claves viven cifrados solo en este celular.",
+                    trailing = { MbBadge(text = "6/6 Activo", color = MbColors.Success) },
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     listOf(
-                        "Almacenamiento 100% local (allowBackup desactivado)",
-                        "Bóveda cifrada AndroidKeyStore AES-GCM para tokens",
+                        "Almacenamiento cifrado local AndroidKeyStore AES-GCM (allowBackup desactivado)",
+                        "Registro de auditoría encadenado con SHA-256 (detecta alteraciones)",
+                        "Bóveda cifrada AndroidKeyStore AES-256 para tokens OAuth",
                         "Defensa anti-Prompt Injection y caracteres Unicode ocultos",
                         "Bloqueo anti-SSRF, HTTP inseguro y enlaces de phishing",
-                        "Confirmación humana obligatoria en acciones de alto riesgo",
+                        "Confirmación biométrica (huella/PIN) ligada al hash de argumentos",
                     ).forEach { check ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -378,7 +380,21 @@ fun LearningAndSecurityScreen(vm: MobileBotViewModel) {
             }
 
             item {
-                MbSectionHeader(title = "Registro de herramientas (${filteredAudit.size})")
+                val chainBadgeText = if (auditIntegrity.valid) {
+                    "Cadena SHA-256 verificada (${auditIntegrity.verifiedCount} · ${auditIntegrity.headHash.take(8)})"
+                } else {
+                    "Alerta: cadena rota en índice #${auditIntegrity.brokenAtIndex}"
+                }
+                MbSectionHeader(
+                    title = "Registro de herramientas (${filteredAudit.size})",
+                    subtitle = chainBadgeText,
+                    trailing = {
+                        MbBadge(
+                            text = if (auditIntegrity.valid) "Íntegra ✓" else "Alterada",
+                            color = if (auditIntegrity.valid) MbColors.Success else MbColors.Danger,
+                        )
+                    },
+                )
                 Spacer(Modifier.height(6.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("ALL" to "Todos", "ALLOWED" to "Permitidos", "BLOCKED" to "Bloqueados", "SUCCESS" to "OK", "ERROR" to "Error").forEach { (code, label) ->

@@ -1,8 +1,11 @@
 package com.mobilebot.app.ui
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,6 +36,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mobilebot.app.platform.AndroidCalendarReader
+import com.mobilebot.app.platform.RecentNotificationsStore
 import com.mobilebot.ecosystem.McpServerConfig
 import com.mobilebot.ecosystem.OAuthProvider
 import com.mobilebot.ecosystem.RoutineSpec
@@ -315,6 +320,13 @@ fun RoutinesAndConnectorsScreen(vm: MobileBotViewModel) {
 
             3 -> {
                 var a11yReport by remember { mutableStateOf("") }
+                var calendarGranted by remember { mutableStateOf(AndroidCalendarReader.hasCalendarPermission(context)) }
+                val recentNotifs by RecentNotificationsStore.items.collectAsState()
+                val calendarPermLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission(),
+                ) { granted ->
+                    calendarGranted = granted
+                }
                 LazyColumn(
                     Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -323,20 +335,20 @@ fun RoutinesAndConnectorsScreen(vm: MobileBotViewModel) {
                         MbCard(containerColor = MbColors.SurfaceElevated) {
                             MbSectionHeader(
                                 title = "Permisos opcionales de Android",
-                                subtitle = "MobileBot solo lee notificaciones o pantalla si tú lo activas. Toda acción sensible exige tu aprobación.",
+                                subtitle = "MobileBot solo lee notificaciones, calendario o pantalla si tú lo activas. Toda acción sensible exige huella o aprobación.",
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 MbPrimaryButton(
-                                    text = "Accesibilidad",
+                                    text = if (calendarGranted) "Calendario ✓" else "Dar Calendario",
                                     onClick = {
-                                        runCatching {
-                                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        if (!calendarGranted) {
+                                            calendarPermLauncher.launch(Manifest.permission.READ_CALENDAR)
                                         }
                                     },
                                     modifier = Modifier.weight(1f),
                                 )
                                 MbSecondaryButton(
-                                    text = "Notificaciones",
+                                    text = "Notificaciones (${recentNotifs.size})",
                                     onClick = {
                                         runCatching {
                                             context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -345,6 +357,15 @@ fun RoutinesAndConnectorsScreen(vm: MobileBotViewModel) {
                                     modifier = Modifier.weight(1f),
                                 )
                             }
+                            MbSecondaryButton(
+                                text = "Accesibilidad (leer pantalla)",
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                             MbSecondaryButton(
                                 text = "Inspeccionar elementos en pantalla",
                                 onClick = { a11yReport = vm.refreshAccessibilityNodes() },

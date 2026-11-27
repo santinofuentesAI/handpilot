@@ -26,11 +26,13 @@ import com.mobilebot.app.media.AndroidPdfSlideExporter
 import com.mobilebot.app.media.AndroidVisionOcr
 import com.mobilebot.app.nativebridge.NativeEngineBridge
 import com.mobilebot.app.platform.AccessibilityScreenBridge
+import com.mobilebot.app.platform.AndroidCalendarReader
 import com.mobilebot.app.platform.AndroidHardwareProbe
 import com.mobilebot.app.platform.AndroidMobileBrowser
 import com.mobilebot.app.platform.AndroidTermuxBridge
 import com.mobilebot.app.platform.ApprovalNotificationHelper
 import com.mobilebot.app.platform.IdleReflectionWorker
+import com.mobilebot.app.platform.RecentNotificationsStore
 import com.mobilebot.app.platform.RoutineAlarmReceiver
 import com.mobilebot.app.platform.RoutineWorker
 import com.mobilebot.app.platform.StarterModelsInstaller
@@ -603,6 +605,43 @@ class AppContainer(val app: Application) {
                 }.getOrElse { err ->
                     ToolExecutionResult(spec.name, false, "No se pudo crear el PDF: ${err.message}")
                 }
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "read_calendar_events",
+                description = "Lee tus próximos eventos del calendario local de Android sin conexión a internet",
+                category = ToolCategory.SAFE_READ,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") { putJsonObject("days") { put("type", "integer") } }
+                },
+                keywords = listOf("calendario", "agenda", "eventos", "citas", "hoy", "mañana", "semana"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val days = args["days"]?.jsonPrimitive?.content?.toIntOrNull() ?: 7
+                val (ok, msg) = AndroidCalendarReader.readUpcomingEvents(app, days)
+                return ToolExecutionResult(spec.name, ok, msg)
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "read_recent_notifications",
+                description = "Consulta y resume mensajes/notificaciones recientes (WhatsApp, correo, SMS) de forma local",
+                category = ToolCategory.SAFE_READ,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") { putJsonObject("app") { put("type", "string") } }
+                },
+                keywords = listOf("notificaciones", "mensajes", "whatsapp", "telegram", "correo", "sms", "pendientes"),
+                taintOutput = TaintOrigin.UNTRUSTED_EMAIL,
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val filter = args["app"]?.jsonPrimitive?.content.orEmpty()
+                val text = RecentNotificationsStore.formatSummary(filter)
+                return ToolExecutionResult(spec.name, true, text, taint = TaintOrigin.UNTRUSTED_EMAIL)
             }
         },
     )

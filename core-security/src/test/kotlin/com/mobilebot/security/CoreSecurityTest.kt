@@ -192,4 +192,58 @@ class CoreSecurityTest {
         assertTrue(okVerdict.isSafe)
         assertEquals("SAFE", okVerdict.level)
     }
+
+    @Test
+    fun `AuditTrail produces verifiable SHA-256 hash chain, binds approval args hash, and detects tampering`() = runTest {
+        val backing = mutableListOf<AuditEntry>()
+        val persistence = object : AuditPersistence {
+            override fun loadEntries(): List<AuditEntry> = backing.toList()
+            override fun saveEntry(entry: AuditEntry) { backing += entry }
+        }
+        val trail = AuditTrail(persistence)
+        val broker = ApprovalBroker(trail)
+
+        val req = ApprovalRequest(
+            id = "req-chain-1",
+            botId = "mobile_bot",
+            botName = "MobileBot",
+            toolName = "shell_exec",
+            category = ToolCategory.SHELL_EXEC,
+            summary = "Listar workspace",
+            argumentsPreview = "command=ls -la",
+            taint = TaintOrigin.TRUSTED_USER,
+        )
+        val job = launch { broker.requestApproval(req) }
+        testScheduler.advanceUntilIdle()
+        assertTrue(broker.resolve("req-chain-1", ApprovalResolution.APPROVED_ONCE))
+        job.join()
+
+        trail.record(
+            AuditEntry(
+                botId = "mobile_bot",
+                toolName = "create_reminder",
+                category = ToolCategory.WORKSPACE_WRITE,
+                argumentsSanitized = "title=Revisión, minutes=15",
+                taint = TaintOrigin.TRUSTED_USER,
+                decision = "ALLOW",
+                outcome = "SUCCESS",
+                durationMs = 4L,
+            )
+        )
+
+        assertEquals(2, backing.size)
+        assertEquals(AuditIntegrityReport.GENESIS_HASH, backing[0].prevHash)
+        assertEquals(backing[0].entryHash, backing[1].prevHash)
+        assertEquals(req.argsSha256(), backing[0].approvalArgHash)
+
+        val validReport = AuditTrail(persistence).verifyChain()
+        assertTrue(validReport.valid)
+        assertEquals(2, validReport.verifiedCount)
+
+        // Tampering any field must immediately fail integrity verification
+        backing[0] = backing[0].copy(outcome = "TAMPERED")
+        val tamperedReport = AuditTrail(persistence).verifyChain()
+        assertFalse(tamperedReport.valid)
+        assertEquals(0, tamperedReport.brokenAtIndex)
+    }
 }

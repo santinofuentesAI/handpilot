@@ -40,8 +40,12 @@ import java.nio.ByteOrder
  * learned instincts, reflection lessons, versioned skill history, companion settings, chat messages,
  * local Book RAG vectors/chunks, routines, and MCP servers.
  */
-class MobileBotSqliteStores(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "mobilebot_core.db", null, 3),
+class MobileBotSqliteStores(
+    context: Context,
+    private val atRestCipher: com.mobilebot.app.security.AndroidKeystoreOAuthStore =
+        com.mobilebot.app.security.AndroidKeystoreOAuthStore(context),
+) :
+    SQLiteOpenHelper(context.applicationContext, "mobilebot_core.db", null, 4),
     AuditPersistence,
     FailureJournalPersistence,
     InstinctPersistence,
@@ -67,7 +71,10 @@ class MobileBotSqliteStores(context: Context) :
                 taint TEXT NOT NULL,
                 decision TEXT NOT NULL,
                 outcome TEXT NOT NULL,
-                duration_ms INTEGER NOT NULL
+                duration_ms INTEGER NOT NULL,
+                approval_arg_hash TEXT NOT NULL DEFAULT '',
+                prev_hash TEXT NOT NULL DEFAULT '',
+                entry_hash TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -152,6 +159,11 @@ class MobileBotSqliteStores(context: Context) :
             }
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_chat_messages_thread ON chat_messages(thread_id, timestamp_ms)")
         }
+        if (oldVersion < 4) {
+            runCatching { db.execSQL("ALTER TABLE audit_log ADD COLUMN approval_arg_hash TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE audit_log ADD COLUMN prev_hash TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE audit_log ADD COLUMN entry_hash TEXT NOT NULL DEFAULT ''") }
+        }
     }
 
     private fun ensurePhase4Schema(db: SQLiteDatabase) {
@@ -209,7 +221,7 @@ class MobileBotSqliteStores(context: Context) :
     override fun loadEntries(): List<AuditEntry> {
         val list = mutableListOf<AuditEntry>()
         readableDatabase.rawQuery(
-            "SELECT id, timestamp_ms, bot_id, tool_name, category, args_sanitized, taint, decision, outcome, duration_ms FROM audit_log ORDER BY timestamp_ms ASC LIMIT 1000",
+            "SELECT id, timestamp_ms, bot_id, tool_name, category, args_sanitized, taint, decision, outcome, duration_ms, approval_arg_hash, prev_hash, entry_hash FROM audit_log ORDER BY timestamp_ms ASC LIMIT 1000",
             null,
         ).use { c ->
             while (c.moveToNext()) {
@@ -220,11 +232,14 @@ class MobileBotSqliteStores(context: Context) :
                         botId = c.getString(2),
                         toolName = c.getString(3),
                         category = ToolCategory.valueOf(c.getString(4)),
-                        argumentsSanitized = c.getString(5),
+                        argumentsSanitized = atRestCipher.decryptAtRest(c.getString(5)),
                         taint = TaintOrigin.valueOf(c.getString(6)),
                         decision = c.getString(7),
                         outcome = c.getString(8),
                         durationMs = c.getLong(9),
+                        approvalArgHash = c.getString(10).orEmpty(),
+                        prevHash = c.getString(11).orEmpty(),
+                        entryHash = c.getString(12).orEmpty(),
                     )
                 }
             }
@@ -239,11 +254,14 @@ class MobileBotSqliteStores(context: Context) :
             put("bot_id", entry.botId)
             put("tool_name", entry.toolName)
             put("category", entry.category.name)
-            put("args_sanitized", entry.argumentsSanitized)
+            put("args_sanitized", atRestCipher.encryptAtRest(entry.argumentsSanitized))
             put("taint", entry.taint.name)
             put("decision", entry.decision)
             put("outcome", entry.outcome)
             put("duration_ms", entry.durationMs)
+            put("approval_arg_hash", entry.approvalArgHash)
+            put("prev_hash", entry.prevHash)
+            put("entry_hash", entry.entryHash)
         }
         writableDatabase.insertWithOnConflict("audit_log", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -587,7 +605,7 @@ class MobileBotSqliteStores(context: Context) :
                         senderId = c.getString(2),
                         senderName = c.getString(3),
                         isUser = c.getInt(4) != 0,
-                        content = c.getString(5),
+                        content = atRestCipher.decryptAtRest(c.getString(5)),
                         cardType = MessageCardType.valueOf(c.getString(6)),
                         attachmentPaths = json.decodeFromString<List<String>>(c.getString(7)),
                         executionSteps = runCatching {
@@ -608,7 +626,7 @@ class MobileBotSqliteStores(context: Context) :
             put("sender_id", msg.senderId)
             put("sender_name", msg.senderName)
             put("is_user", if (msg.isUser) 1 else 0)
-            put("content", msg.content)
+            put("content", atRestCipher.encryptAtRest(msg.content))
             put("card_type", msg.cardType.name)
             put("attachments_json", json.encodeToString(msg.attachmentPaths))
             put("execution_steps_json", json.encodeToString(msg.executionSteps))

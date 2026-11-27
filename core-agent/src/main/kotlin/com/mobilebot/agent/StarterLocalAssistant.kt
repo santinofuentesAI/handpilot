@@ -53,6 +53,25 @@ object StarterLocalAssistant {
             tryUrlSafetyToolCall(lastUser)?.let { return it }
         }
 
+        // 1.15 Read Android Calendar or Recent Notifications (WhatsApp / Telegram / Mail)
+        if ("read_calendar_events" in availableTools &&
+            listOf("calendario", "mi agenda", "tengo citas", "qué tengo hoy", "que tengo hoy", "qué tengo mañana", "que tengo manana", "eventos de la semana", "próximos eventos", "proximos eventos").any { it in lower }
+        ) {
+            val days = if ("hoy" in lower || "mañana" in lower || "manana" in lower) 2 else 7
+            return """<tool_call>{"name":"read_calendar_events","arguments":{"days":$days}}</tool_call>"""
+        }
+        if ("read_recent_notifications" in availableTools &&
+            listOf("notificaciones", "mensajes recientes", "whatsapp", "telegram", "qué me escribieron", "que me escribieron").any { it in lower }
+        ) {
+            val appFilter = when {
+                "whatsapp" in lower -> "whatsapp"
+                "telegram" in lower -> "telegram"
+                "correo" in lower || "gmail" in lower -> "correo"
+                else -> ""
+            }
+            return """<tool_call>{"name":"read_recent_notifications","arguments":{"app":${jsonString(appFilter)}}}</tool_call>"""
+        }
+
         // 1.2 Create PDF presentation -> invoke export_slides_pdf
         if ("export_slides_pdf" in availableTools) {
             trySlidesPdfToolCall(lastUser)?.let { return it }
@@ -551,7 +570,7 @@ object StarterLocalAssistant {
 
     private fun tryTaxIvaCodeCall(text: String): String? {
         val clean = text.lowercase().replace(",", ".")
-        if ("iva" !in clean && "impuesto" !in clean) return null
+        if (!Regex("\\b(?:iva|impuestos?)\\b").containsMatchIn(clean)) return null
         val removeMode = listOf("quitar", "sin iva", "desglosa", "extraer", "neto").any { it in clean }
         val pctMatch = Regex("([0-9]+(?:\\.[0-9]+)?)\\s*%").find(clean)
         val rate = pctMatch?.groupValues?.get(1)?.toDoubleOrNull() ?: 16.0

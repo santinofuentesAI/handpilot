@@ -533,6 +533,8 @@ class AgentOrchestrator(
         "check_url_safety" -> "Auditando seguridad del enlace"
         "export_slides_pdf" -> "Creando presentación PDF"
         "ocr_image" -> "Leyendo texto de imagen (OCR)"
+        "read_calendar_events" -> "Consultando calendario local"
+        "read_recent_notifications" -> "Revisando notificaciones recientes"
         else -> "Ejecutando $toolName"
     }
 

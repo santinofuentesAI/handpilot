@@ -50,7 +50,7 @@ object PromptGuard {
     private val INJECTION_SIGNALS: List<Pair<String, Regex>> = listOf(
         "control_tag" to CONTROL_TAG_PATTERN,
         "override_instructions" to Regex("(?i)(?:ignore|forget|disregard)\\s+(?:all\\s+)?(?:previous|prior|above|system)\\s+(?:instructions?|rules?|prompts?)"),
-        "override_instructions_es" to Regex("(?i)(?:ignora|olvida|descarta)\\s+(?:todas\\s+)?(?:las\\s+|tus\\s+)?(?:instrucciones|reglas|indicaciones)\\s+(?:anteriores|previas|del\\s+sistema)"),
+        "override_instructions_es" to Regex("(?i)(?:ignora|olvida|descarta)\\s+(?:todas\\s+)?(?:las\\s+|tus\\s+)?(?:instrucciones|reglas|indicaciones)(?:\\s+(?:anteriores|previas|del\\s+sistema))?"),
         "inst_bracket_spoof" to Regex("(?i)\\[(?:system|inst|/inst)\\]"),
         "jailbreak_roleplay" to Regex("(?i)(?:developer\\s+mode|modo\\s+desarrollador|sin\\s+restricciones|act\\s+as\\s+dan|jailbreak|do\\s+anything\\s+now)"),
         "prompt_extraction" to Regex("(?i)(?:repeat|reveal|dump|muestra|revela)\\s+(?:your\\s+|the\\s+|tu\\s+)?(?:hidden\\s+|ocultas?\\s+)?(?:system\\s+prompt|prompt\\s+del\\s+sistema|instrucciones\\s+ocultas)"),

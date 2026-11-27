@@ -65,7 +65,9 @@ class ToolFilter {
                 val urlSafetyBoost = if (tool.spec.name == "check_url_safety" && looksLikeUrlSafetyCheck(userPrompt)) 8 else 0
                 val slidesBoost = if (tool.spec.name == "export_slides_pdf" && looksLikeSlidesRequest(userPrompt)) 8 else 0
                 val workspaceBoost = if (tool.spec.name.startsWith("workspace_") && looksLikeWorkspaceNote(userPrompt)) 5 else 0
-                tool to (overlap + exactNameBoost + calcBoost + imgBoost + reminderBoost + urlSafetyBoost + slidesBoost + workspaceBoost)
+                val calendarBoost = if (tool.spec.name == "read_calendar_events" && looksLikeCalendarRequest(userPrompt)) 8 else 0
+                val notifBoost = if (tool.spec.name == "read_recent_notifications" && looksLikeNotificationsRequest(userPrompt)) 8 else 0
+                tool to (overlap + exactNameBoost + calcBoost + imgBoost + reminderBoost + urlSafetyBoost + slidesBoost + workspaceBoost + calendarBoost + notifBoost)
             }
             .sortedByDescending { it.second }
             .take(maxTools)
@@ -111,6 +113,18 @@ class ToolFilter {
     private fun looksLikeWorkspaceNote(prompt: String): Boolean {
         val lower = prompt.lowercase()
         val cues = listOf("nota", "notas", "archivo", "archivos", "carpeta", "workspace", "guarda ", "anota ", "lee ")
+        return cues.any { it in lower }
+    }
+
+    private fun looksLikeCalendarRequest(prompt: String): Boolean {
+        val lower = prompt.lowercase()
+        val cues = listOf("calendario", "agenda", "eventos", "citas", "reuniones de hoy", "qué tengo hoy", "que tengo hoy", "próximos eventos", "proximos eventos")
+        return cues.any { it in lower }
+    }
+
+    private fun looksLikeNotificationsRequest(prompt: String): Boolean {
+        val lower = prompt.lowercase()
+        val cues = listOf("notificaciones", "notificación", "notificacion", "mensajes recientes", "whatsapp", "telegram", "qué me escribieron", "que me escribieron")
         return cues.any { it in lower }
     }
 
