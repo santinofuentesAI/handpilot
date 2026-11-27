@@ -731,9 +731,10 @@ class CoreAgentTest {
         )
         val bot = BotProfile("art", "Art", "Art", "sys", BotBrainConfig(mode = BrainMode.LOCAL_ONLY))
         val reply = orchestrator.runTurn("t-img", bot, "genera una imagen de un gato espacial").getOrThrow()
-        assertEquals(1, llmCalls)
+        assertEquals(0, llmCalls)
         assertEquals(listOf("images/studio_123.png"), reply.attachmentPaths)
         assertTrue("images/studio_123.png" in reply.content)
+        assertEquals(MessageCardType.IMAGE, reply.cardType)
     }
 
     @Test

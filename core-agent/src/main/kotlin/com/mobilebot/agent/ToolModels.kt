@@ -49,7 +49,7 @@ class ToolFilter {
         if (eligible.size <= maxTools) return eligible
 
         val queryTokens = tokenize(userPrompt)
-        return eligible
+        val scored = eligible
             .map { tool ->
                 val haystack = buildString {
                     append(tool.spec.name.replace('_', ' ')).append(' ')
@@ -72,14 +72,43 @@ class ToolFilter {
                 val replyBoost = if (tool.spec.name == "reply_notification" && looksLikeReplyNotificationRequest(userPrompt)) 8 else 0
                 tool to (overlap + exactNameBoost + calcBoost + imgBoost + reminderBoost + urlSafetyBoost + slidesBoost + workspaceBoost + calendarBoost + notifBoost + memoryBoost + calAddBoost + replyBoost)
             }
+            .filter { it.second > 0 }
             .sortedByDescending { it.second }
             .take(maxTools)
             .map { it.first }
+        return scored
+    }
+
+    /**
+     * Extracts the subject when the user explicitly asks to generate/draw an image so
+     * [AgentOrchestrator] can jump straight into diffusion without wasting 10–30s loading the LLM first.
+     */
+    fun extractDirectImagePrompt(userPrompt: String): String? {
+        val trimmed = userPrompt.trim()
+        if (trimmed.length < 6 || trimmed.length > 260) return null
+        val lower = trimmed.lowercase()
+        if (listOf("ocr", "analiza", "qué hay", "que hay", "describe", "explica", "cómo ", "como ").any { it in lower }) {
+            return null
+        }
+        val explicitPrefixes = listOf(
+            Regex("^(?:por favor\\s+)?(?:genera|crea|hazme|haz)\\s+(?:una\\s+)?imagen\\s+(?:de\\s+|sobre\\s+|con\\s+)?(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^(?:por favor\\s+)?(?:dibuja|dibújame|dibujame|ilustra)\\s+(?:un\\s+|una\\s+)?(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^(?:por favor\\s+)?(?:diseña|disena)\\s+(?:un\\s+)?logo\\s+(?:de\\s+|para\\s+)?(.+)$", RegexOption.IGNORE_CASE),
+        )
+        for (rx in explicitPrefixes) {
+            val m = rx.find(trimmed) ?: continue
+            val subject = m.groupValues.getOrNull(1)?.trim().orEmpty()
+            if (subject.length >= 2) {
+                return if ("logo" in lower) "logo minimalista de $subject" else subject
+            }
+        }
+        return null
     }
 
     private fun looksLikeComputeOrVerify(prompt: String): Boolean {
         val lower = prompt.lowercase()
         if (Regex("[0-9]+\\s*[+\\-*/^%()]").containsMatchIn(prompt)) return true
+        if (Regex("\\b\\d+(?:[.,]\\d+)?\\s*(?:km|m|cm|mm|mi|millas|kg|g|lb|lbs|oz|l|ml|c|f|°c|°f|horas?|min(?:utos?)?|seg(?:undos?)?|tb|gb|mb|kb)\\s+(?:a|en|to)\\s+", RegexOption.IGNORE_CASE).containsMatchIn(prompt)) return true
         if (lower.startsWith("js:") || "json" in lower) return true
         val cues = listOf(
             "calcula", "cuanto", "cuánto", "porcentaje", "descuento", "propina", "iva",

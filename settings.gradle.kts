@@ -26,5 +26,6 @@ include(
     ":core-ecosystem",
     ":llama-engine",
     ":llama-engine-v82",
+    ":engines-v82",
     ":app"
 )

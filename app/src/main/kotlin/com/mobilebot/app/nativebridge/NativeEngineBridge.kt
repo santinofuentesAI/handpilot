@@ -38,8 +38,35 @@ class NativeEngineBridge(
 ) : NativeModelLoader, LocalDiffusionBridge {
 
     companion object {
+        private const val TAG = "NativeEngineBridge"
+
+        private fun supportsArm64DotprodFp16(): Boolean {
+            if (!android.os.Build.SUPPORTED_ABIS.firstOrNull().equals("arm64-v8a", ignoreCase = true)) {
+                return false
+            }
+            return runCatching {
+                val cpuInfo = File("/proc/cpuinfo").readText().lowercase()
+                val hasDotprod = Regex("\\basimddp\\b").containsMatchIn(cpuInfo)
+                val hasFp16 = Regex("\\bfphp\\b").containsMatchIn(cpuInfo) &&
+                    Regex("\\basimdhp\\b").containsMatchIn(cpuInfo)
+                hasDotprod && hasFp16
+            }.getOrDefault(false)
+        }
+
         init {
-            System.loadLibrary("mobilebot_engines")
+            val loadedFast = if (supportsArm64DotprodFp16()) {
+                runCatching {
+                    System.loadLibrary("mobilebot_engines_v82")
+                    android.util.Log.i(TAG, "Loaded ARMv8.2-A dotprod+fp16 diffusion/audio engine (mobilebot_engines_v82)")
+                    true
+                }.getOrDefault(false)
+            } else {
+                false
+            }
+            if (!loadedFast) {
+                System.loadLibrary("mobilebot_engines")
+                android.util.Log.i(TAG, "Loaded universal baseline diffusion/audio engine (mobilebot_engines)")
+            }
         }
     }
 

@@ -356,6 +356,7 @@ bool NativeEngineHost::run_diffusion(
     if (sd_opt_set_string(ctx_opt, "model_path", req.model_path.c_str()) != SD_STATUS_OK ||
         sd_opt_set_int(ctx_opt, "n_threads", safe_threads) != SD_STATUS_OK ||
         sd_opt_set_bool(ctx_opt, "enable_mmap", true) != SD_STATUS_OK ||
+        sd_opt_set_bool(ctx_opt, "flash_attn", req.flash_attention) != SD_STATUS_OK ||
         sd_opt_set_bool(ctx_opt, "diffusion_flash_attn", req.flash_attention) != SD_STATUS_OK ||
         sd_ctx_create(ctx_opt, &sd_ctx) != SD_STATUS_OK || !sd_ctx) {
         const char* sd_err = sd_get_last_error();

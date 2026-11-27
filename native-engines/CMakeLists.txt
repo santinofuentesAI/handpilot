@@ -33,18 +33,19 @@ if(MOBILEBOT_WITH_SD_CPP)
 endif()
 
 if(ANDROID)
-    # Baseline ARMv8.0-A compatibility across all arm64-v8a Android devices (no dotprod SIGILL on budget SoCs)
+    set(MOBILEBOT_ENGINES_LIB_NAME "mobilebot_engines" CACHE STRING "Output shared library name")
+    # Baseline ARMv8.0-A by default; engines-v82 passes -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16 for runtime dispatch.
     if(${ANDROID_ABI} STREQUAL "arm64-v8a")
         target_compile_options(mobilebot_core PRIVATE -O3 -ffast-math)
     endif()
 
-    add_library(mobilebot_engines SHARED
+    add_library(${MOBILEBOT_ENGINES_LIB_NAME} SHARED
         src/jni_bridge.cpp
     )
-    target_link_libraries(mobilebot_engines PRIVATE mobilebot_core log android)
+    target_link_libraries(${MOBILEBOT_ENGINES_LIB_NAME} PRIVATE mobilebot_core log android)
     # Hide static stable-diffusion/ggml symbols and enforce 16 KB ELF LOAD alignment
     # required for Android 15+ (API 35) 16 KB page-size devices
-    target_link_options(mobilebot_engines PRIVATE -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384)
+    target_link_options(${MOBILEBOT_ENGINES_LIB_NAME} PRIVATE -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384)
 endif()
 
 if(MOBILEBOT_BUILD_TESTS AND NOT ANDROID)
