@@ -88,7 +88,13 @@ fun ModelHubScreen(vm: MobileBotViewModel) {
 
     val starterModels = remember { ModelCatalog.defaultModels.filter { it.isBundledStarter } }
     val downloadableModels = remember(customModels) {
-        customModels + ModelCatalog.defaultModels.filterNot { it.isBundledStarter }
+        // Hide unlinked Sherpa-ONNX voice bundles (Android STT/TTS + C++20 VAD runs natively without downloads)
+        customModels + ModelCatalog.defaultModels.filterNot {
+            it.isBundledStarter ||
+                it.modality == ModelModality.AUDIO_STT ||
+                it.modality == ModelModality.AUDIO_TTS ||
+                it.modality == ModelModality.AUDIO_VAD
+        }
     }
 
     val ultraLightText = remember {

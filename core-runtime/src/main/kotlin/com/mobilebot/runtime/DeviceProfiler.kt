@@ -125,9 +125,8 @@ class DeviceProfiler(private val probe: HardwareProbe) {
                 .coerceAtMost((memory.availableRamMb - memory.lowMemoryThresholdMb).coerceAtLeast(900L))
 
             val avatarFps = when {
-                thermal >= ThermalStatus.MODERATE -> 24
-                tier == DeviceTier.TIER_ULTRA_LITE -> 30
-                else -> 60
+                thermal >= ThermalStatus.MODERATE -> 20
+                else -> 30
             }
 
             return when (tier) {
@@ -145,25 +144,28 @@ class DeviceProfiler(private val probe: HardwareProbe) {
                 DeviceTier.TIER_BALANCED -> RuntimeConstraints(
                     tier = tier,
                     maxModelRamMb = availableBudgetMb.coerceAtMost(3200L),
-                    defaultContextTokens = 4096,
+                    defaultContextTokens = 2048,
                     maxImageResolution = 512,
                     inferenceThreads = thermalReducedThreads,
                     allowCoResidentAudioAndLlm = false,
                     avatarMaxFps = avatarFps,
-                    avatarRaySamples = 192,
+                    avatarRaySamples = 112,
                     allowAvatarHalo = true,
                 )
                 DeviceTier.TIER_PERFORMANCE -> RuntimeConstraints(
                     tier = tier,
-                    maxModelRamMb = availableBudgetMb.coerceAtMost(5600L),
-                    defaultContextTokens = 8192,
+                    maxModelRamMb = availableBudgetMb.coerceAtMost(5200L),
+                    // 3072 keeps KV-cache footprint low and prompt prefill snappy on 8 GB mid/low-end SoCs.
+                    defaultContextTokens = 3072,
                     maxImageResolution = 512,
-                    inferenceThreads = (cpu.coreCount - 2).coerceIn(4, 6).let {
+                    // Cap at 4 threads on mobile big.LITTLE SoCs so ggml stays on performance cores
+                    // instead of thrashing small efficiency cores (2x-3x faster on budget 8 GB phones).
+                    inferenceThreads = (cpu.coreCount / 2).coerceIn(2, 4).let {
                         if (thermal >= ThermalStatus.SEVERE) 2 else it
                     },
-                    allowCoResidentAudioAndLlm = true,
+                    allowCoResidentAudioAndLlm = false,
                     avatarMaxFps = avatarFps,
-                    avatarRaySamples = 192,
+                    avatarRaySamples = 128,
                     allowAvatarHalo = true,
                 )
             }

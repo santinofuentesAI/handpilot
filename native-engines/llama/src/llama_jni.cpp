@@ -142,17 +142,30 @@ struct LlamaHost {
         }
 
         vocab = llama_model_get_vocab(model);
-        n_ctx = std::clamp<int32_t>(ctx_tokens, 512, 8192);
-        n_threads = std::clamp<int32_t>(threads, 1, 8);
+        n_ctx = std::clamp<int32_t>(ctx_tokens, 512, 4096);
+        // Cap at 4 threads on mobile big.LITTLE SoCs so ggml stays on big/mid cores
+        n_threads = std::clamp<int32_t>(threads, 1, 4);
 
         llama_context_params cparams = llama_context_default_params();
         cparams.n_ctx = static_cast<uint32_t>(n_ctx);
         cparams.n_batch = 512;
-        cparams.n_ubatch = 256;
+        cparams.n_ubatch = 512;
         cparams.n_threads = n_threads;
-        cparams.n_threads_batch = n_threads;
+        cparams.n_threads_batch = std::clamp<int32_t>(threads, 2, 4);
+        cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
+        // Quantized Q8_0 KV cache halves memory bandwidth during decode on budget LPDDR4X phones
+        cparams.type_k = GGML_TYPE_Q8_0;
+        cparams.type_v = GGML_TYPE_Q8_0;
 
         ctx = llama_init_from_model(model, cparams);
+        if (ctx == nullptr) {
+            // Safe fallback if model architecture rejects Q8_0 KV cache or flash attention
+            LOGI("Retrying llama_context with default KV cache types (n_ctx=%d)", n_ctx);
+            cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_AUTO;
+            cparams.type_k = GGML_TYPE_F16;
+            cparams.type_v = GGML_TYPE_F16;
+            ctx = llama_init_from_model(model, cparams);
+        }
         if (ctx == nullptr) {
             LOGE("Failed to create llama_context (n_ctx=%d)", n_ctx);
             unload_locked();
@@ -198,10 +211,7 @@ struct LlamaHost {
             }
         }
 
-        // Clear KV cache for clean turn evaluation
-        llama_memory_clear(llama_get_memory(ctx), true);
-
-        // Tokenize prompt
+        // Tokenize prompt first so we can reuse the shared KV-cache prefix across turns
         int32_t needed = -llama_tokenize(
             vocab,
             prompt.c_str(),
@@ -234,12 +244,43 @@ struct LlamaHost {
             prompt_tokens.erase(prompt_tokens.begin(), prompt_tokens.end() - keep_tail);
         }
 
-        // Evaluate prompt in batches of 512
+        // Reuse matching KV-cache prefix so the system prompt + prior turns are NOT re-evaluated every message!
+        llama_memory_t mem = llama_get_memory(ctx);
+        size_t common_prefix = 0;
+        const size_t max_shared = std::min(last_tokens.size(), prompt_tokens.size());
+        while (common_prefix < max_shared && last_tokens[common_prefix] == prompt_tokens[common_prefix]) {
+            ++common_prefix;
+        }
+        // Always re-evaluate at least the final prompt token so logits are freshly available
+        if (common_prefix >= prompt_tokens.size() && !prompt_tokens.empty()) {
+            common_prefix = prompt_tokens.size() - 1;
+        }
+
+        if (common_prefix > 0) {
+            if (!llama_memory_seq_rm(mem, 0, static_cast<llama_pos>(common_prefix), -1)) {
+                llama_memory_clear(mem, true);
+                common_prefix = 0;
+            }
+        } else {
+            llama_memory_clear(mem, true);
+        }
+
+        LOGI(
+            "Prompt prefill: total=%zu cached_prefix=%zu eval=%zu",
+            prompt_tokens.size(),
+            common_prefix,
+            prompt_tokens.size() - common_prefix);
+
+        // Evaluate only the uncached prompt suffix in batches of 512
         const int32_t batch_cap = 512;
         llama_batch batch = llama_batch_init(batch_cap, 0, 1);
-        int32_t pos = 0;
-        for (size_t offset = 0; offset < prompt_tokens.size(); offset += static_cast<size_t>(batch_cap)) {
-            if (cancel_requested.load()) break;
+        int32_t pos = static_cast<int32_t>(common_prefix);
+        bool prefill_aborted = false;
+        for (size_t offset = common_prefix; offset < prompt_tokens.size(); offset += static_cast<size_t>(batch_cap)) {
+            if (cancel_requested.load()) {
+                prefill_aborted = true;
+                break;
+            }
             const int32_t chunk = static_cast<int32_t>(
                 std::min<size_t>(static_cast<size_t>(batch_cap), prompt_tokens.size() - offset));
             batch.n_tokens = chunk;
@@ -252,24 +293,42 @@ struct LlamaHost {
             }
             if (llama_decode(ctx, batch) != 0) {
                 LOGE("llama_decode failed during prompt prefill at pos=%d", pos);
+                llama_memory_clear(mem, true);
+                last_tokens.clear();
                 llama_batch_free(batch);
                 return "";
             }
             pos += chunk;
         }
+        if (prefill_aborted) {
+            llama_memory_clear(mem, true);
+            last_tokens.clear();
+            llama_batch_free(batch);
+            return "";
+        }
 
-        // Configure sampler chain (optional GBNF + repetition penalty + top-k + top-p + temp)
+        // Configure fast sampler chain:
+        // 1) top-k(40) + top-p(0.90) FIRST so penalties/grammar never scan all 150K-256K vocab tokens!
+        // 2) Lazy GBNF grammar activates ONLY if the model emits "<tool_call>" (0% overhead on normal text).
         llama_sampler_chain_params sparams = llama_sampler_chain_default_params();
         llama_sampler* smpl = llama_sampler_chain_init(sparams);
-        if (!gbnf_grammar.empty()) {
-            llama_sampler* gbnf_smpl = llama_sampler_init_grammar(vocab, gbnf_grammar.c_str(), "root");
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.90f, 1));
+        llama_sampler_chain_add(smpl, llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, 1.12f, 0.0f, 0.0f));
+        if (!gbnf_grammar.empty() && gbnf_grammar.find("<tool_call>") != std::string::npos) {
+            static const char* kToolTriggers[] = { "<tool_call>" };
+            llama_sampler* gbnf_smpl = llama_sampler_init_grammar_lazy_patterns(
+                vocab,
+                gbnf_grammar.c_str(),
+                "root",
+                kToolTriggers,
+                1,
+                nullptr,
+                0);
             if (gbnf_smpl != nullptr) {
                 llama_sampler_chain_add(smpl, gbnf_smpl);
             }
         }
-        llama_sampler_chain_add(smpl, llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, 1.12f, 0.0f, 0.0f));
-        llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
-        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.90f, 1));
         const float safe_temp = std::clamp(temperature, 0.05f, 1.5f);
         llama_sampler_chain_add(smpl, llama_sampler_init_temp(safe_temp));
         llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
@@ -315,8 +374,6 @@ struct LlamaHost {
                 break;
             }
 
-            last_tokens.push_back(next_tok);
-
             batch.n_tokens = 1;
             batch.token[0] = next_tok;
             batch.pos[0] = pos;
@@ -325,9 +382,20 @@ struct LlamaHost {
             batch.logits[0] = 1;
             if (llama_decode(ctx, batch) != 0) {
                 LOGE("llama_decode failed during generation step=%d", step);
+                llama_memory_clear(mem, true);
+                last_tokens.clear();
                 break;
             }
+            last_tokens.push_back(next_tok);
             ++pos;
+        }
+
+        if (!pending_utf8.empty() && token_callback != nullptr && onTokenMethod != nullptr && !env->ExceptionCheck()) {
+            jstring jpiece = safe_new_jstring(env, pending_utf8);
+            if (jpiece != nullptr) {
+                env->CallVoidMethod(token_callback, onTokenMethod, jpiece);
+                env->DeleteLocalRef(jpiece);
+            }
         }
 
         llama_sampler_free(smpl);

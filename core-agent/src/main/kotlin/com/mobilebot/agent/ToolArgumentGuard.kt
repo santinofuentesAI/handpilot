@@ -113,6 +113,7 @@ object ToolArgumentGuard {
         "create_reminder",
         "check_url_safety",
         "export_slides_pdf",
+        "generate_image",
         "save_personal_memory",
         "forget_personal_memory",
         "add_calendar_event",
@@ -140,6 +141,7 @@ object ToolArgumentGuard {
         return when (toolName) {
             "create_reminder" -> if (clean.startsWith("¡")) clean else "¡Listo! $clean"
             "export_slides_pdf" -> if (clean.startsWith("¡")) clean else "¡Listo! $clean"
+            "generate_image" -> if (clean.startsWith("¡")) clean else "¡Listo! Aquí tienes tu imagen.\n$clean"
             else -> clean
         }
     }

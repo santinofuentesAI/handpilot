@@ -234,8 +234,8 @@ class AgentOrchestrator(
         try {
             val availableTools = currentTools()
         val toolsByName = availableTools.associateBy { it.spec.name }
-        val selectedTools = toolFilter.selectTopTools(userPrompt, availableTools, bot.allowedTools, maxTools = 6)
-        val gbnf = GbnfSchemaGenerator.generateToolOrTextGrammar(selectedTools.map { it.spec })
+        val selectedTools = toolFilter.selectTopTools(userPrompt, availableTools, bot.allowedTools, maxTools = 4)
+        val gbnf = if (selectedTools.isNotEmpty()) GbnfSchemaGenerator.generateToolOrTextGrammar(selectedTools.map { it.spec }) else null
 
         val planIdx = pushStep(
             AgentExecutionStep(
@@ -272,10 +272,11 @@ class AgentOrchestrator(
         }
 
         val transcript = mutableListOf(ChatTurnMessage("system", systemBlock))
-        for (h in history.takeLast(6)) {
+        for (h in history.takeLast(4)) {
+            val trimmedContent = if (h.content.length > 600) h.content.take(600) + "…" else h.content
             transcript += ChatTurnMessage(
                 role = if (h.isUser) "user" else "assistant",
-                content = h.content,
+                content = trimmedContent,
                 imagePaths = h.attachmentPaths,
             )
         }

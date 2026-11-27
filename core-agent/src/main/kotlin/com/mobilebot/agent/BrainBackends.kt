@@ -257,7 +257,7 @@ class LocalSlotLlmBackend(
             llama.generateTokens(
                 prompt = prompt,
                 gbnfGrammar = request.gbnfGrammar,
-                maxTokens = request.maxTokens,
+                maxTokens = request.maxTokens.coerceIn(64, 512),
                 temperature = config.temperature.toFloat(),
             ) { token ->
                 tokenCount++
@@ -301,13 +301,23 @@ class LocalSlotLlmBackend(
         return if (lower.startsWith("qwen3")) "${chatMl}<think>\n\n</think>\n" else chatMl
     }
 
+    private fun formatCompactToolLine(t: AgentToolSpec): String {
+        val props = t.parametersSchema["properties"] as? JsonObject
+        val argList = props?.keys?.take(6)?.joinToString(", ").orEmpty()
+        return if (argList.isNotEmpty()) {
+            "- ${t.name}: ${t.description} (args: $argList)"
+        } else {
+            "- ${t.name}: ${t.description}"
+        }
+    }
+
     private fun buildGemmaPrompt(messages: List<ChatTurnMessage>, tools: List<AgentToolSpec>): String = buildString {
         val systemText = buildString {
             messages.filter { it.role == "system" }.forEach { appendLine(it.content) }
             if (tools.isNotEmpty()) {
-                appendLine("\nHerramientas disponibles (responde con <tool_call>{\"name\":...,\"arguments\":{...}}</tool_call> cuando necesites usar una):")
+                appendLine("\nHerramientas (<tool_call>{\"name\":...,\"arguments\":{...}}</tool_call>):")
                 for (t in tools) {
-                    appendLine("- ${t.name}: ${t.description} schema=${t.parametersSchema}")
+                    appendLine(formatCompactToolLine(t))
                 }
             }
         }.trim()
@@ -329,9 +339,9 @@ class LocalSlotLlmBackend(
         for (msg in messages) {
             append("<|im_start|>").append(msg.role).append('\n')
             if (msg.role == "system" && tools.isNotEmpty()) {
-                append(msg.content).append("\n\nHerramientas disponibles (responde con <tool_call>{\"name\":...,\"arguments\":{...}}</tool_call> cuando necesites usar una):\n")
+                append(msg.content).append("\n\nHerramientas (<tool_call>{\"name\":...,\"arguments\":{...}}</tool_call>):\n")
                 for (t in tools) {
-                    append("- ").append(t.name).append(": ").append(t.description).append(" schema=").append(t.parametersSchema).append('\n')
+                    append(formatCompactToolLine(t)).append('\n')
                 }
             } else {
                 append(msg.content)

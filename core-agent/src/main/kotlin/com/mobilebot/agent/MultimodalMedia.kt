@@ -169,6 +169,8 @@ interface LocalDiffusionBridge {
         seed: Long,
         onStep: (Int, Int) -> Unit,
     ): Boolean
+
+    fun lastDiffusionError(): String? = null
 }
 
 data class ImageGenerationRequest(
@@ -261,13 +263,9 @@ class HybridImageGenerator(
             onSuccess = { ok ->
                 if (!ok) {
                     outCandidate.delete()
-                    send(
-                        ImageGenerationEvent.Failed(
-                            IllegalStateException(
-                                "Falta descargar el modelo real ${spec.displayName} (${spec.diskSizeMb} MB) en Modelos o activar API Remota."
-                            )
-                        )
-                    )
+                    val detail = localDiffusion.lastDiffusionError()?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: "Falta descargar el modelo real ${spec.displayName} (${spec.diskSizeMb} MB) en Modelos o activar API Remota."
+                    send(ImageGenerationEvent.Failed(IllegalStateException(detail)))
                 } else {
                     val isAlreadyPng = outCandidate.isFile && outCandidate.length() > 8L &&
                         outCandidate.inputStream().use { ins ->

@@ -40,6 +40,7 @@ import com.mobilebot.avatar.MorphOverlayCompositor
 import com.mobilebot.avatar.MorphPart
 import com.mobilebot.avatar.PokeKind
 import com.mobilebot.avatar.Vec2
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.max
 import kotlin.math.min
@@ -88,23 +89,44 @@ fun ProceduralAvatar(
     }
 
     var frameTick by remember { mutableLongStateOf(0L) }
-    val frameStepNs = (1_000_000_000L / max(1, maxFps))
+    val clampedMaxFps = maxFps.coerceIn(1, 30)
+    val frameStepNs = 1_000_000_000L / clampedMaxFps
+    val isStaticCompact = !interactive && isCompact && (state == "idle" || state == "finished")
 
-    LaunchedEffect(state, theme.shapeName, maxFps) {
+    LaunchedEffect(state, theme.shapeName, clampedMaxFps, isStaticCompact) {
+        if (isStaticCompact) {
+            // Static message badge avatar: advance once to settle geometry, then stay at 0% CPU.
+            stateMachine.advance(0.016)
+            runtime.advance(0.016)
+            frameTick = frameTick + 1L
+            return@LaunchedEffect
+        }
+        val isLowActivityState = state == "idle" || state == "finished"
+        val idleStepMs = if (isLowActivityState) max(66L, 1000L / clampedMaxFps) else 0L
         var lastNs = 0L
         var lastDrawNs = 0L
         while (isActive) {
+            if (isLowActivityState && !runtime.isPlaying) {
+                delay(idleStepMs)
+                val dt = idleStepMs / 1000.0
+                stateMachine.advance(dt)
+                runtime.advance(dt)
+                frameTick = frameTick + 1L
+                lastNs = 0L
+                continue
+            }
             withFrameNanos { nowNs ->
                 if (lastNs == 0L) {
                     lastNs = nowNs
                     lastDrawNs = nowNs
+                    frameTick = nowNs
                     return@withFrameNanos
                 }
                 val dt = ((nowNs - lastNs) / 1_000_000_000.0).coerceIn(0.0, 0.1)
                 lastNs = nowNs
                 stateMachine.advance(dt)
                 runtime.advance(dt)
-                if (nowNs - lastDrawNs >= frameStepNs || !runtime.isPlaying) {
+                if (nowNs - lastDrawNs >= frameStepNs) {
                     lastDrawNs = nowNs
                     frameTick = nowNs
                 }
@@ -160,8 +182,8 @@ fun ProceduralAvatar(
         val model = runtime.buildRenderModel(
             theme = theme,
             sizePx = this.size.minDimension.toDouble(),
-            raySamples = raySamples,
-            includeHalo = includeHalo,
+            raySamples = if (isCompact) min(raySamples, 64) else raySamples,
+            includeHalo = includeHalo && !isCompact,
             voiceAudioLevel = voiceAudioLevel,
             morphCompositor = compositor,
         )

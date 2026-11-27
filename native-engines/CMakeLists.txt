@@ -42,8 +42,9 @@ if(ANDROID)
         src/jni_bridge.cpp
     )
     target_link_libraries(mobilebot_engines PRIVATE mobilebot_core log android)
-    # 16 KB ELF LOAD segment alignment required for Android 15+ (API 35) 16 KB page-size devices
-    target_link_options(mobilebot_engines PRIVATE -Wl,-z,max-page-size=16384)
+    # Hide static stable-diffusion/ggml symbols and enforce 16 KB ELF LOAD alignment
+    # required for Android 15+ (API 35) 16 KB page-size devices
+    target_link_options(mobilebot_engines PRIVATE -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384)
 endif()
 
 if(MOBILEBOT_BUILD_TESTS AND NOT ANDROID)

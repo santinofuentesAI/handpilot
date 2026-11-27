@@ -1,6 +1,8 @@
 package com.mobilebot.app.ui
 
 import android.Manifest
+import android.app.Activity
+import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -112,15 +114,6 @@ fun ImagineAndVoiceScreen(
 
     val clipboard = LocalClipboardManager.current
     val diffusionModels = remember { ModelCatalog.defaultModels.filter { it.modality == ModelModality.IMAGE_DIFFUSION } }
-    val downloadableVoiceModels = remember {
-        ModelCatalog.defaultModels.filter {
-            !it.isBundledStarter && (
-                it.modality == ModelModality.AUDIO_STT ||
-                    it.modality == ModelModality.AUDIO_TTS ||
-                    it.modality == ModelModality.AUDIO_VAD
-                )
-        }
-    }
     var showAdvancedImage by remember { mutableStateOf(false) }
     var showAdvancedVoice by remember { mutableStateOf(false) }
     var studioMode by remember { mutableIntStateOf(0) }
@@ -138,10 +131,25 @@ fun ImagineAndVoiceScreen(
     var res by remember {
         mutableIntStateOf((defaultDiffSpec.recommendedResolution ?: 384).coerceAtMost(profile.constraints.maxImageResolution))
     }
-    var steps by remember { mutableIntStateOf(defaultDiffSpec.recommendedSteps ?: 12) }
+    var steps by remember { mutableIntStateOf(defaultDiffSpec.recommendedSteps ?: 2) }
     var strength by remember { mutableFloatStateOf(0.65f) }
     var seedText by remember { mutableStateOf("42") }
     var preferApi by remember { mutableStateOf(false) }
+
+    // Auto-select the fastest already-installed diffusion model so users who downloaded one can generate right away
+    LaunchedEffect(installedIds) {
+        if (modelId !in installedIds) {
+            val speedOrder = listOf("sdxs-512-q80", "sd-turbo-q80", "bk-sdm-tiny-q40", "tiny-sd-q4k", "sd15-q40")
+            val installedFastest = diffusionModels
+                .filter { it.id in installedIds }
+                .minByOrNull { spec -> speedOrder.indexOf(spec.id).let { if (it < 0) 99 else it } }
+            if (installedFastest != null) {
+                modelId = installedFastest.id
+                res = (installedFastest.recommendedResolution ?: 384).coerceAtMost(profile.constraints.maxImageResolution)
+                steps = installedFastest.recommendedSteps ?: 4
+            }
+        }
+    }
 
     val activeDiffSpec = diffusionModels.firstOrNull { it.id == modelId } ?: diffusionModels.first()
     val isDiffInstalled = activeDiffSpec.id in installedIds
@@ -173,6 +181,18 @@ fun ImagineAndVoiceScreen(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) vm.startVoiceCall()
+    }
+
+    val systemVoiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty().trim()
+            if (spoken.isNotBlank()) {
+                vm.voiceController.applyExternalTranscript(spoken, autoSendToChat = false)
+                voiceFeedback = "Transcripción del sistema lista"
+            }
+        }
     }
 
     // Automatically switch to Modo Llamada view if a call is active
@@ -353,7 +373,11 @@ fun ImagineAndVoiceScreen(
                     )
                 }
                 imagineOut?.let {
-                    Text(it, fontSize = 12.5.sp, color = MbColors.Success)
+                    Text(
+                        it,
+                        fontSize = 12.5.sp,
+                        color = if (it.startsWith("Error:")) MbColors.Danger else MbColors.Success,
+                    )
                 }
 
                 if (generatedBitmap != null && generatedFile != null) {
@@ -1028,7 +1052,7 @@ fun ImagineAndVoiceScreen(
                         }
                     }
 
-                    // Predefined Voice Engine + Downloadable Offline Voice Models underneath
+                    // Active Voice Engine + System Dictation fallback (zero wasted unlinked downloads)
                     MbCard(containerColor = MbColors.Surface) {
                         Row(
                             Modifier.fillMaxWidth(),
@@ -1036,79 +1060,28 @@ fun ImagineAndVoiceScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text("Motor de voz predefinido", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
-                                Text("Voz Android en español + VAD C++20 · listo sin descargas", fontSize = 12.sp, color = MbColors.TextSecondary)
+                                Text("Motor de voz activo", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                                Text("Reconocimiento Android en español + VAD C++20 · sin descargas extra", fontSize = 12.sp, color = MbColors.TextSecondary)
                             }
                             MbBadge("Activo ✓", MbColors.Success)
                         }
-
-                        if (downloadableVoiceModels.isNotEmpty()) {
-                            Text(
-                                "Otros modelos de voz offline disponibles",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MbColors.TextSecondary,
-                            )
-                            downloadableVoiceModels.forEach { vSpec ->
-                                val vProg = downloadProgress[vSpec.id]
-                                val vStatus = downloadStatus[vSpec.id]
-                                val vInstalled = vSpec.id in installedIds
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(MbColors.SurfaceElevated)
-                                        .border(0.5.dp, MbColors.BorderSubtle, RoundedCornerShape(14.dp))
-                                        .padding(12.dp),
-                                ) {
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(vSpec.displayName, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
-                                            Text("${vSpec.diskSizeMb} MB · ${vSpec.quantization}", fontSize = 11.5.sp, color = MbColors.TextMuted)
-                                        }
-                                        when {
-                                            vProg != null -> MbSecondaryButton(
-                                                text = "Cancelar",
-                                                onClick = { vm.cancelModelDownload(vSpec.id) },
-                                            )
-                                            vInstalled -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                MbBadge("Instalado", MbColors.Success)
-                                                Box(
-                                                    contentAlignment = Alignment.Center,
-                                                    modifier = Modifier
-                                                        .size(34.dp)
-                                                        .clip(CircleShape)
-                                                        .background(MbColors.SurfaceSoft)
-                                                        .mbClickable { modelPendingDelete = vSpec },
-                                                ) {
-                                                    Icon(Icons.Outlined.Delete, contentDescription = "Eliminar modelo voz", tint = MbColors.TextSecondary, modifier = Modifier.size(16.dp))
-                                                }
-                                            }
-                                            else -> MbPrimaryButton(
-                                                text = "Descargar",
-                                                onClick = { vm.downloadModel(vSpec) },
-                                            )
-                                        }
-                                    }
-                                    if (vProg != null) {
-                                        LinearProgressIndicator(
-                                            progress = { vProg },
-                                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
-                                            color = MbColors.PureWhite,
-                                            trackColor = MbColors.SurfaceSoft,
-                                        )
-                                        if (!vStatus.isNullOrBlank()) {
-                                            Text(vStatus, fontSize = 11.5.sp, color = MbColors.TextSecondary)
-                                        }
-                                    }
+                        MbSecondaryButton(
+                            text = "Dictado del sistema (alternativo)",
+                            leadingIcon = { Icon(Icons.Rounded.Mic, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                runCatching {
+                                    systemVoiceLauncher.launch(vm.voiceController.buildSystemVoiceDialogIntent("Habla para transcribir"))
+                                }.onFailure {
+                                    voiceFeedback = "No hay app de dictado de voz del sistema instalada."
                                 }
-                            }
-                        }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            "Si el micrófono en segundo plano se pausa en tu teléfono, usa 'Dictado del sistema' para transcripción inmediata y estable.",
+                            fontSize = 11.5.sp,
+                            color = MbColors.TextMuted,
+                        )
                     }
 
                     Row(

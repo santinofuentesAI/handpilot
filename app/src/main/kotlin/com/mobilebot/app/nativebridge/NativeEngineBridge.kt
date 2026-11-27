@@ -47,11 +47,23 @@ class NativeEngineBridge(
     private val llamaEngine = NativeLlamaEngine()
     @Volatile
     private var lastInferenceThreads: Int = 4
+    @Volatile
+    private var lastLocalDiffusionError: String? = null
 
     val isRealLlamaAvailable: Boolean get() = llamaEngine.isAvailable
 
     fun cancelLlmGeneration() {
         llamaEngine.cancel()
+    }
+
+    fun cancelDiffusion() {
+        if (hostPtr != 0L) nativeCancelDiffusion(hostPtr)
+    }
+
+    override fun lastDiffusionError(): String? {
+        val local = lastLocalDiffusionError?.takeIf { it.isNotBlank() }
+        if (local != null) return local
+        return if (hostPtr != 0L) nativeGetLastDiffusionError(hostPtr).takeIf { it.isNotBlank() } else null
     }
 
     private external fun nativeCreateHost(): Long
@@ -81,6 +93,8 @@ class NativeEngineBridge(
         threads: Int,
         stepCallback: DiffusionStepCallback?,
     ): Boolean
+    private external fun nativeCancelDiffusion(ptr: Long)
+    private external fun nativeGetLastDiffusionError(ptr: Long): String
 
     private external fun nativeComputeVadRms(ptr: Long, pcm16: ShortArray, threshold: Float): Float
     private external fun nativeAnalyzeVadFrame(ptr: Long, pcm16: ShortArray, threshold: Float): FloatArray
@@ -218,8 +232,10 @@ class NativeEngineBridge(
         onStep: (Int, Int) -> Unit,
     ): Boolean {
         outputFile.parentFile?.mkdirs()
+        lastLocalDiffusionError = null
         val modelFile = ResilientModelDownloader.resolveInstalledPath(modelsDir, spec)
         if (modelFile == null || !modelFile.isFile || modelFile.length() < 1024L || modelFile.extension == "starter") {
+            lastLocalDiffusionError = "Falta descargar el modelo real ${spec.displayName} (${spec.diskSizeMb} MB) en Modelos."
             return false
         }
         // Enforce strict Single-Heavy-Slot anti-OOM rule: free llama.cpp RAM before allocating sd.cpp

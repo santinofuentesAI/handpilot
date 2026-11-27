@@ -154,6 +154,22 @@ Java_com_mobilebot_app_nativebridge_NativeEngineBridge_nativeRunDiffusion(
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT void JNICALL
+Java_com_mobilebot_app_nativebridge_NativeEngineBridge_nativeCancelDiffusion(
+    JNIEnv*, jobject, jlong ptr) {
+    auto* host = reinterpret_cast<mobilebot::NativeEngineHost*>(ptr);
+    if (host) host->cancel_diffusion();
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_mobilebot_app_nativebridge_NativeEngineBridge_nativeGetLastDiffusionError(
+    JNIEnv* env, jobject, jlong ptr) {
+    auto* host = reinterpret_cast<mobilebot::NativeEngineHost*>(ptr);
+    if (!host) return env->NewStringUTF("");
+    const std::string err = host->last_diffusion_error();
+    return env->NewStringUTF(err.c_str());
+}
+
 JNIEXPORT jfloat JNICALL
 Java_com_mobilebot_app_nativebridge_NativeEngineBridge_nativeComputeVadRms(
     JNIEnv* env, jobject, jlong ptr, jshortArray pcm16, jfloat threshold) {

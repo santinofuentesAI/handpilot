@@ -1,7 +1,9 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -97,6 +99,8 @@ public:
         const DiffusionRequest& req,
         const std::function<void(int, int)>& on_step,
         std::string& out_error);
+    void cancel_diffusion();
+    std::string last_diffusion_error() const;
 
     // Audio VAD + WAV + Sherpa-ONNX STT/TTS hooks
     bool init_audio_pipeline(const AudioPipelineConfig& cfg);
@@ -127,6 +131,10 @@ private:
     VlmLoadOptions current_vlm_opts_{};
     AudioPipelineConfig current_audio_cfg_{};
     EngineMemoryStats stats_{};
+    mutable std::mutex diffusion_mu_;
+    void* active_sd_ctx_ = nullptr;
+    std::atomic<bool> diffusion_cancel_requested_{false};
+    std::string last_diffusion_error_;
 };
 
 } // namespace mobilebot

@@ -734,6 +734,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         val targetBot = bots.value.firstOrNull { it.id == targetBotId } ?: currentBot()
         val threadId = resolveActiveThreadId(targetBot)
         c.nativeBridge.cancelLlmGeneration()
+        c.nativeBridge.cancelDiffusion()
         c.approvalBroker.cancelAllForBot(targetBot.id)
         activeTurnJob?.cancel()
         activeTurnJob = null
@@ -1215,6 +1216,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cancelImagineGeneration() {
+        c.nativeBridge.cancelDiffusion()
         activeImagineJob?.cancel()
         activeImagineJob = null
         _isBusy.value = false

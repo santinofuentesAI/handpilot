@@ -172,24 +172,24 @@ object ModelCatalog {
         ),
         LocalModelSpec(
             id = "bk-sdm-tiny-q40",
-            displayName = "BK-SDM-Tiny (Ultra-Ligero · 654 MB)",
+            displayName = "BK-SDM-Tiny (Ligero · 654 MB)",
             modality = ModelModality.IMAGE_DIFFUSION,
             slotType = HeavySlotType.IMAGE_DIFFUSION,
             quantization = "Q4_0",
             diskSizeMb = 654L,
             estimatedPeakRamMb = 1280L,
             minTier = DeviceTier.TIER_ULTRA_LITE,
-            recommendedSteps = 12,
-            recommendedResolution = 384,
-            recommendedCfgScale = 7.0f,
+            recommendedSteps = 6,
+            recommendedResolution = 256,
+            recommendedCfgScale = 4.5f,
             downloadUrl = "https://huggingface.co/Sashkanik13/bk-sdm-tiny-text2img-gguf/resolve/main/model_q4_0.gguf",
-            notes = "Modelo real de difusión podado (~323M U-Net + CLIP + VAE en un solo GGUF Q4_0) ideal para móviles de 4 GB.",
-            bestForTasks = listOf("Ilustraciones rápidas", "Móviles 4 GB RAM", "Bajo consumo"),
+            notes = "Modelo de difusión podado (~323M U-Net + CLIP + VAE en GGUF Q4_0). Usa 6 pasos y 256px para máxima velocidad; para 5–10× más velocidad elige SDXS-512.",
+            bestForTasks = listOf("Móviles 4 GB RAM", "Bajo consumo"),
             reliabilityNote = "Difusión real local (stable-diffusion.cpp)",
         ),
         LocalModelSpec(
             id = "sdxs-512-q80",
-            displayName = "SDXS-512 Distilled (1-2 pasos · 651 MB)",
+            displayName = "SDXS-512 Ultra Rápido (1-2 pasos · 651 MB)",
             modality = ModelModality.IMAGE_DIFFUSION,
             slotType = HeavySlotType.IMAGE_DIFFUSION,
             quantization = "Q8_0",
@@ -197,12 +197,12 @@ object ModelCatalog {
             estimatedPeakRamMb = 1420L,
             minTier = DeviceTier.TIER_ULTRA_LITE,
             recommendedSteps = 2,
-            recommendedResolution = 512,
+            recommendedResolution = 384,
             recommendedCfgScale = 1.0f,
             downloadUrl = "https://huggingface.co/concedo/sdxs-512-tinySDdistilled-GGUF/resolve/main/sdxs-512-tinySDdistilled_Q8_0.gguf",
-            notes = "Difusión real ultra rápida destilada a 1–2 pasos (CFG 1.0, 512px) en un único archivo GGUF Q8_0.",
-            bestForTasks = listOf("Máxima velocidad (1–2 pasos)", "Bocetos y arte 512px"),
-            reliabilityNote = "Difusión real 1-step (stable-diffusion.cpp)",
+            notes = "Recomendado para móviles: el archivo más ligero y 10× más rápido (destilado a 1–2 pasos, CFG 1.0 sin doble pasada).",
+            bestForTasks = listOf("Máxima velocidad (1–2 pasos)", "Gama baja / media 4–8 GB", "Bocetos y arte rápidos"),
+            reliabilityNote = "Recomendado · 1–2 pasos reales (stable-diffusion.cpp)",
         ),
         LocalModelSpec(
             id = "tiny-sd-q4k",
@@ -399,17 +399,19 @@ object ModelCatalog {
 
     fun recommendedTextModel(tier: DeviceTier): LocalModelSpec = when (tier) {
         DeviceTier.TIER_ULTRA_LITE -> defaultModels.first { it.id == "qwen3-0.6b-q4km" }
-        DeviceTier.TIER_BALANCED -> defaultModels.first { it.id == "qwen3-1.7b-q4km" }
-        DeviceTier.TIER_PERFORMANCE -> defaultModels.first { it.id == "gemma-3n-e2b-q4km" }
+        DeviceTier.TIER_BALANCED -> defaultModels.first { it.id == "qwen3-0.6b-q4km" }
+        // Qwen3 1.7B runs 3-4x faster than Gemma 3n E2B (2.89 GB) on budget 8 GB CPUs while staying sharp.
+        DeviceTier.TIER_PERFORMANCE -> defaultModels.first { it.id == "qwen3-1.7b-q4km" }
     }
 
     fun starterTextModel(): LocalModelSpec =
         defaultModels.first { it.id == "starter-mini-chat" }
 
     fun recommendedDiffusionModel(tier: DeviceTier): LocalModelSpec = when (tier) {
-        DeviceTier.TIER_ULTRA_LITE -> defaultModels.first { it.id == "bk-sdm-tiny-q40" }
-        DeviceTier.TIER_BALANCED -> defaultModels.first { it.id == "sdxs-512-q80" }
-        DeviceTier.TIER_PERFORMANCE -> defaultModels.first { it.id == "sd15-q40" }
+        // SDXS-512 (651 MB, 2 steps, CFG 1.0) is both the smallest file and 10-20x faster than multi-step SD 1.5!
+        DeviceTier.TIER_ULTRA_LITE,
+        DeviceTier.TIER_BALANCED,
+        DeviceTier.TIER_PERFORMANCE -> defaultModels.first { it.id == "sdxs-512-q80" }
     }
 
     fun recommendedVisionModel(): LocalModelSpec =

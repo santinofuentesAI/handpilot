@@ -674,4 +674,110 @@ class CoreAgentTest {
         assertEquals("", orchestrator.liveStreamingText.value)
         assertEquals("idle", orchestrator.botVisualStates.value[bot.id])
     }
+
+    @Test
+    fun `generate_image finishes in single LLM step without reloading model and preserves attachment`() = runTest {
+        val profiler = testProfiler()
+        var llmCalls = 0
+        val loader = object : NativeModelLoader {
+            override suspend fun load(spec: LocalModelSpec, constraints: RuntimeConstraints): NativeModelHandle =
+                object : LocalLlamaBridge {
+                    override val modelId = spec.id
+                    override val slotType = HeavySlotType.TEXT_LLM
+                    override val estimatedRamMb = spec.estimatedPeakRamMb
+                    override suspend fun saveSnapshotIfSupported() = true
+                    override suspend fun unload() {}
+                    override fun generateTokens(prompt: String, gbnfGrammar: String?, maxTokens: Int, temperature: Float, onToken: (String) -> Unit): String {
+                        llmCalls++
+                        return "<tool_call>{\"name\":\"generate_image\",\"arguments\":{\"prompt\":\"gato espacial\"}}</tool_call>"
+                    }
+                }
+        }
+        val imageTool = object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "generate_image",
+                description = "Genera una imagen offline",
+                category = ToolCategory.WORKSPACE_WRITE,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") { putJsonObject("prompt") { put("type", "string") } }
+                },
+                keywords = listOf("imagen", "genera", "dibuja"),
+            )
+            override suspend fun execute(args: JsonObject): ToolExecutionResult =
+                ToolExecutionResult(
+                    toolName = spec.name,
+                    success = true,
+                    output = "Imagen generada en images/studio_123.png (384x384).",
+                    artifactsProduced = listOf("images/studio_123.png"),
+                )
+        }
+        val orch = ModelSlotOrchestrator(profiler, loader)
+        val router = HybridBrainRouter(LocalSlotLlmBackend(orch), HttpApiLlmBackend(), profiler, ModelCalibrator())
+        val audit = AuditTrail()
+        val journal = FailureJournal()
+        val instincts = InstinctStore(PolicyEngine())
+        val orchestrator = AgentOrchestrator(
+            router = router,
+            toolFilter = ToolFilter(),
+            policyEngine = PolicyEngine(),
+            approvalBroker = ApprovalBroker(audit),
+            auditTrail = audit,
+            instinctStore = instincts,
+            reflectionEngine = IdleReflectionEngine(journal, instincts) { emptyList() },
+            failureJournal = journal,
+            calibrator = ModelCalibrator(),
+            tools = listOf(imageTool),
+        )
+        val bot = BotProfile("art", "Art", "Art", "sys", BotBrainConfig(mode = BrainMode.LOCAL_ONLY))
+        val reply = orchestrator.runTurn("t-img", bot, "genera una imagen de un gato espacial").getOrThrow()
+        assertEquals(1, llmCalls)
+        assertEquals(listOf("images/studio_123.png"), reply.attachmentPaths)
+        assertTrue("images/studio_123.png" in reply.content)
+    }
+
+    @Test
+    fun `hybrid image generator surfaces native diffusion error instead of generic missing model message`() = runTest {
+        val tempDir = createTempDirectory("img_err_test").toFile()
+        try {
+            val loader = object : NativeModelLoader {
+                override suspend fun load(spec: LocalModelSpec, constraints: RuntimeConstraints): NativeModelHandle =
+                    object : NativeModelHandle {
+                        override val modelId = spec.id
+                        override val slotType = spec.slotType
+                        override val estimatedRamMb = spec.estimatedPeakRamMb
+                        override suspend fun saveSnapshotIfSupported() = false
+                        override suspend fun unload() {}
+                    }
+            }
+            val failingBridge = object : LocalDiffusionBridge {
+                override fun generateImage(
+                    spec: LocalModelSpec,
+                    prompt: String,
+                    negativePrompt: String,
+                    initImagePath: String?,
+                    outputFile: File,
+                    width: Int,
+                    height: Int,
+                    steps: Int,
+                    cfgScale: Float,
+                    strength: Float,
+                    seed: Long,
+                    onStep: (Int, Int) -> Unit,
+                ): Boolean = false
+
+                override fun lastDiffusionError(): String = "Error en motor de difusión: OOM al asignar UNet"
+            }
+            val orch = ModelSlotOrchestrator(testProfiler(), loader)
+            val imgGen = HybridImageGenerator(failingBridge, orch, testProfiler(), tempDir)
+            var failed: ImageGenerationEvent.Failed? = null
+            imgGen.generate(ImageGenerationRequest(prompt = "bosque", width = 256, height = 256, steps = 2)).collect { ev ->
+                if (ev is ImageGenerationEvent.Failed) failed = ev
+            }
+            assertTrue(failed != null)
+            assertTrue(failed!!.error.message!!.contains("OOM al asignar UNet"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

@@ -7,6 +7,10 @@
 #include <fstream>
 #include <sstream>
 
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
+
 #ifdef MOBILEBOT_WITH_LLAMA_CPP
 #include "llama.h"
 #endif
@@ -251,20 +255,62 @@ void on_sd_generation_progress(const sd_generation_progress_t* progress, void* d
 }
 #endif
 
+#ifdef MOBILEBOT_WITH_SD_CPP
+static void on_sd_log(enum sd_log_level_t level, const char* text, void*) {
+#ifdef __ANDROID__
+    if (!text) return;
+    int prio = ANDROID_LOG_INFO;
+    if (level == SD_LOG_ERROR) prio = ANDROID_LOG_ERROR;
+    else if (level == SD_LOG_WARN) prio = ANDROID_LOG_WARN;
+    else if (level == SD_LOG_DEBUG || level == SD_LOG_VERBOSE) return;
+    __android_log_print(prio, "MobileBotSD", "%s", text);
+#else
+    (void)level;
+    (void)text;
+#endif
+}
+#endif
+
+void NativeEngineHost::cancel_diffusion() {
+    diffusion_cancel_requested_.store(true);
+#ifdef MOBILEBOT_WITH_SD_CPP
+    std::lock_guard<std::mutex> lock(diffusion_mu_);
+    if (active_sd_ctx_ != nullptr) {
+        sd_cancel_generation(static_cast<sd_ctx_t*>(active_sd_ctx_), SD_CANCEL_ALL);
+    }
+#endif
+}
+
+std::string NativeEngineHost::last_diffusion_error() const {
+    std::lock_guard<std::mutex> lock(diffusion_mu_);
+    return last_diffusion_error_;
+}
+
 bool NativeEngineHost::run_diffusion(
     const DiffusionRequest& req,
     const std::function<void(int, int)>& on_step,
     std::string& out_error) {
+    auto record_error = [&](const std::string& msg) {
+        out_error = msg;
+        std::lock_guard<std::mutex> lock(diffusion_mu_);
+        last_diffusion_error_ = msg;
+    };
+    {
+        std::lock_guard<std::mutex> lock(diffusion_mu_);
+        last_diffusion_error_.clear();
+    }
+    diffusion_cancel_requested_.store(false);
+
     if (req.width <= 0 || req.height <= 0 || req.steps <= 0) {
-        out_error = "invalid diffusion dimensions or steps";
+        record_error("Dimensiones o pasos de difusión inválidos.");
         return false;
     }
     if (req.model_path.empty() || !verify_gguf_magic(req.model_path)) {
-        out_error = "missing or invalid GGUF diffusion model file (descarga BK-SDM-Tiny / SDXS-512 / Tiny-SD)";
+        record_error("Falta descargar o el archivo GGUF de difusión está incompleto (SDXS-512 / BK-SDM-Tiny).");
         return false;
     }
     if (req.output_png_or_ppm_path.empty()) {
-        out_error = "output image path is empty";
+        record_error("Ruta de salida de imagen vacía.");
         return false;
     }
     unload_heavy_generative_slots();
@@ -276,10 +322,15 @@ bool NativeEngineHost::run_diffusion(
     stats_.peak_rss_bytes = std::max(stats_.peak_rss_bytes, stats_.active_diffusion_bytes + stats_.active_audio_bytes);
 
 #ifdef MOBILEBOT_WITH_SD_CPP
+    static std::once_flag sd_log_once;
+    std::call_once(sd_log_once, []() {
+        sd_set_log_callback(on_sd_log, nullptr);
+    });
+
     sd_ctx_opt_t* ctx_opt = sd_ctx_opt_create();
     if (!ctx_opt) {
         stats_.active_diffusion_bytes = 0;
-        out_error = "out of memory allocating sd_ctx_opt";
+        record_error("Sin memoria suficiente para inicializar el motor de difusión.");
         return false;
     }
     sd_ctx_t* sd_ctx = nullptr;
@@ -289,6 +340,10 @@ bool NativeEngineHost::run_diffusion(
     bool success = false;
 
     auto cleanup = [&]() {
+        {
+            std::lock_guard<std::mutex> lock(diffusion_mu_);
+            if (active_sd_ctx_ == sd_ctx) active_sd_ctx_ = nullptr;
+        }
         if (init_tensor) sd_tensor_free(init_tensor);
         if (result) sd_result_free(result);
         if (img_opt) sd_opt_free(img_opt);
@@ -297,15 +352,24 @@ bool NativeEngineHost::run_diffusion(
         stats_.active_diffusion_bytes = 0;
     };
 
+    const int safe_threads = std::clamp(req.threads, 1, 4);
     if (sd_opt_set_string(ctx_opt, "model_path", req.model_path.c_str()) != SD_STATUS_OK ||
-        sd_opt_set_int(ctx_opt, "n_threads", std::max(1, req.threads)) != SD_STATUS_OK ||
+        sd_opt_set_int(ctx_opt, "n_threads", safe_threads) != SD_STATUS_OK ||
         sd_opt_set_bool(ctx_opt, "enable_mmap", true) != SD_STATUS_OK ||
         sd_opt_set_bool(ctx_opt, "diffusion_flash_attn", req.flash_attention) != SD_STATUS_OK ||
         sd_ctx_create(ctx_opt, &sd_ctx) != SD_STATUS_OK || !sd_ctx) {
         const char* sd_err = sd_get_last_error();
-        out_error = (sd_err && sd_err[0]) ? sd_err : "failed to load GGUF diffusion context";
+        record_error((sd_err && sd_err[0]) ? std::string("Error cargando modelo de difusión: ") + sd_err : "No se pudo cargar el modelo GGUF de difusión (memoria insuficiente o archivo incompatible).");
         cleanup();
         return false;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(diffusion_mu_);
+        active_sd_ctx_ = sd_ctx;
+        if (diffusion_cancel_requested_.load()) {
+            sd_cancel_generation(sd_ctx, SD_CANCEL_ALL);
+        }
     }
 
     DiffusionProgressBridge bridge{&on_step, -1};
@@ -313,12 +377,14 @@ bool NativeEngineHost::run_diffusion(
 
     img_opt = sd_img_gen_opt_create();
     if (!img_opt) {
-        out_error = "out of memory allocating sd_img_gen_opt";
+        record_error("Sin memoria para opciones de generación de imagen.");
         cleanup();
         return false;
     }
 
     const double safe_cfg = std::clamp(static_cast<double>(req.cfg_scale), 1.0, 20.0);
+    // Euler is the fastest 1st-order sampler on mobile CPUs and matches SDXS/SD-Turbo/BK-SDM-Tiny.
+    sd_opt_set_string(img_opt, "sample.method", "euler");
     if (sd_opt_set_string(img_opt, "prompt", req.prompt.c_str()) != SD_STATUS_OK ||
         sd_opt_set_int(img_opt, "width", req.width) != SD_STATUS_OK ||
         sd_opt_set_int(img_opt, "height", req.height) != SD_STATUS_OK ||
@@ -327,7 +393,7 @@ bool NativeEngineHost::run_diffusion(
         sd_opt_set_float(img_opt, "sample.guidance.txt_cfg", safe_cfg) != SD_STATUS_OK ||
         sd_opt_set_bool(img_opt, "vae_tiling.enabled", req.vae_tiling) != SD_STATUS_OK) {
         const char* sd_err = sd_get_last_error();
-        out_error = (sd_err && sd_err[0]) ? sd_err : "invalid diffusion image generation options";
+        record_error((sd_err && sd_err[0]) ? std::string("Opciones inválidas de difusión: ") + sd_err : "Opciones inválidas de generación.");
         cleanup();
         return false;
     }
@@ -358,8 +424,12 @@ bool NativeEngineHost::run_diffusion(
     }
 
     if (sd_generate_image(sd_ctx, img_opt, &result) != SD_STATUS_OK || !result || sd_result_get_image_count(result) == 0) {
-        const char* sd_err = sd_get_last_error();
-        out_error = (sd_err && sd_err[0]) ? sd_err : "stable-diffusion.cpp generation failed";
+        if (diffusion_cancel_requested_.load()) {
+            record_error("Generación de imagen cancelada.");
+        } else {
+            const char* sd_err = sd_get_last_error();
+            record_error((sd_err && sd_err[0]) ? std::string("Error en motor de difusión: ") + sd_err : "El motor de difusión no pudo generar la imagen (prueba SDXS-512 2 pasos o 256px).");
+        }
         cleanup();
         return false;
     }
@@ -370,7 +440,7 @@ bool NativeEngineHost::run_diffusion(
     const int64_t h = sd_tensor_dim(out_img, 2);
     const auto* pixels = static_cast<const uint8_t*>(sd_tensor_data(out_img));
     if (!pixels || c != 3 || w <= 0 || h <= 0) {
-        out_error = "unexpected output tensor geometry from stable-diffusion.cpp";
+        record_error("Tensor de imagen inesperado desde stable-diffusion.cpp.");
         cleanup();
         return false;
     }
@@ -388,13 +458,13 @@ bool NativeEngineHost::run_diffusion(
         success = write_ppm_rgb(req.output_png_or_ppm_path, static_cast<int>(w), static_cast<int>(h), buf);
     }
     if (!success) {
-        out_error = "failed to write generated image: " + req.output_png_or_ppm_path;
+        record_error("No se pudo guardar la imagen generada en: " + req.output_png_or_ppm_path);
     }
     cleanup();
     return success;
 #else
     stats_.active_diffusion_bytes = 0;
-    out_error = "stable-diffusion.cpp not linked (MOBILEBOT_WITH_SD_CPP=OFF)";
+    record_error("stable-diffusion.cpp no enlazado (MOBILEBOT_WITH_SD_CPP=OFF)");
     return false;
 #endif
 }

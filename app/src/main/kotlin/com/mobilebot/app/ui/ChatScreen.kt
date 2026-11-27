@@ -1,7 +1,10 @@
 package com.mobilebot.app.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -124,6 +127,7 @@ import com.mobilebot.agent.ChatThreadSummary
 import com.mobilebot.agent.ThreadMessage
 import com.mobilebot.app.avatar.ProceduralAvatar
 import com.mobilebot.app.platform.BiometricApprovalHelper
+import com.mobilebot.app.voice.VoicePipelinePhase
 import com.mobilebot.avatar.BotAvatarTheme
 import com.mobilebot.ecosystem.IndexedBook
 import com.mobilebot.runtime.ModelCatalog
@@ -168,6 +172,10 @@ fun ChatScreen(
     val pendingImage by vm.pendingChatImage.collectAsState()
     val activeChatDocument by vm.activeChatDocument.collectAsState()
     val interruptedCheckpoints by vm.interruptedCheckpoints.collectAsState()
+    val voiceTelemetry by vm.voiceController.telemetry.collectAsState()
+    val isChatVoiceActive = voiceTelemetry.phase == VoicePipelinePhase.LISTENING ||
+        voiceTelemetry.phase == VoicePipelinePhase.SPEECH_ACTIVE ||
+        voiceTelemetry.phase == VoicePipelinePhase.TRANSCRIBING
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -185,6 +193,17 @@ fun ChatScreen(
         documentPicker.launch(
             arrayOf("application/pdf", "application/epub+zip", "text/plain", "text/markdown", "*/*")
         )
+    }
+
+    val systemSpeechLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty().trim()
+            if (spoken.isNotBlank()) {
+                vm.voiceController.applyExternalTranscript(spoken, autoSendToChat = true)
+            }
+        }
     }
 
     val micPermLauncher = rememberLauncherForActivityResult(
@@ -1454,6 +1473,47 @@ fun ChatScreen(
                 }
             }
 
+            AnimatedVisibility(
+                visible = isChatVoiceActive,
+                enter = expandVertically(tween(160)) + fadeIn(tween(140)),
+                exit = shrinkVertically(tween(140)) + fadeOut(tween(120)),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MbColors.SurfaceElevated,
+                    border = BorderStroke(0.75.dp, MbColors.Danger.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(MbColors.Danger),
+                        )
+                        Text(
+                            voiceTelemetry.partialTranscript.ifBlank { voiceTelemetry.statusText },
+                            fontSize = 12.5.sp,
+                            color = MbColors.TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "Detener",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MbColors.Danger,
+                            modifier = Modifier.clickable { vm.stopVoiceMic() },
+                        )
+                    }
+                }
+            }
+
             Spacer(Modifier.height(8.dp))
 
             val canSend = !busy && (input.isNotBlank() || pendingImage != null)
@@ -1542,14 +1602,39 @@ fun ChatScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            ComposerCircleIcon(
-                                contentDescription = "Dictar",
-                                onClick = {
-                                    if (vm.voiceController.hasMicPermission()) vm.triggerVoiceDictation()
-                                    else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                },
-                            ) {
-                                Icon(Icons.Rounded.Mic, contentDescription = null, tint = MbColors.TextSecondary, modifier = Modifier.size(18.dp))
+                            if (isChatVoiceActive) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(MbColors.Danger)
+                                        .mbClickable(pressedScale = 0.92f) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            vm.stopVoiceMic()
+                                        },
+                                ) {
+                                    Icon(Icons.Rounded.Stop, contentDescription = "Detener micrófono", tint = MbColors.PureWhite, modifier = Modifier.size(17.dp))
+                                }
+                            } else {
+                                ComposerCircleIcon(
+                                    contentDescription = "Dictar",
+                                    onClick = {
+                                        if (!vm.voiceController.hasMicPermission()) {
+                                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        } else if (SpeechRecognizer.isRecognitionAvailable(context)) {
+                                            vm.triggerVoiceDictation()
+                                        } else {
+                                            runCatching {
+                                                systemSpeechLauncher.launch(vm.voiceController.buildSystemVoiceDialogIntent("Habla para preguntar"))
+                                            }.onFailure {
+                                                actionFeedback = "Dictado por voz no disponible en este dispositivo."
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Rounded.Mic, contentDescription = null, tint = MbColors.TextSecondary, modifier = Modifier.size(18.dp))
+                                }
                             }
                             if (isCurrentBotBusy) {
                                 Box(

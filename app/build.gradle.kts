@@ -111,6 +111,7 @@ dependencies {
     implementation(project(":core-sandbox"))
     implementation(project(":core-ecosystem"))
     implementation(project(":llama-engine"))
+    implementation(project(":llama-engine-v82"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

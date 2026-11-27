@@ -28,6 +28,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.sin
 
 enum class VoicePipelinePhase {
@@ -70,6 +71,10 @@ class VoicePipelineController(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var captureJob: Job? = null
     private var speakingWaveJob: Job? = null
+    private var recognizerWatchdogJob: Job? = null
+    private val activeSessionToken = AtomicInteger(0)
+    @Volatile
+    private var pendingAutoSendToChat: Boolean = false
     private var tts: TextToSpeech? = null
     private var ttsInitialized = false
     private var speechRecognizer: SpeechRecognizer? = null
@@ -267,20 +272,80 @@ class VoicePipelineController(
         return true
     }
 
+    private fun destroyRecognizerOnMain() {
+        runCatching { speechRecognizer?.stopListening() }
+        runCatching { speechRecognizer?.cancel() }
+        runCatching { speechRecognizer?.destroy() }
+        speechRecognizer = null
+    }
+
+    private fun armRecognizerWatchdog(
+        sessionId: Int,
+        timeoutMs: Long,
+        onTimeout: (() -> Unit)? = null,
+    ) {
+        recognizerWatchdogJob?.cancel()
+        recognizerWatchdogJob = scope.launch {
+            delay(timeoutMs)
+            if (activeSessionToken.get() != sessionId) return@launch
+            activeSessionToken.incrementAndGet()
+            val salvaged = _telemetry.value.partialTranscript.trim()
+            val shouldSend = pendingAutoSendToChat
+            pendingAutoSendToChat = false
+            mainHandler.post { destroyRecognizerOnMain() }
+            if (salvaged.isNotEmpty()) {
+                val previous = _telemetry.value.lastTranscript.trim()
+                val combined = when {
+                    shouldSend || previous.isBlank() -> salvaged
+                    else -> "$previous $salvaged"
+                }
+                _telemetry.value = _telemetry.value.copy(
+                    phase = VoicePipelinePhase.IDLE,
+                    waveLevel = 0.0,
+                    lastTranscript = combined,
+                    partialTranscript = "",
+                    statusText = "Transcripción capturada.",
+                )
+                if (shouldSend) onRecognizedCommand(salvaged)
+            } else {
+                _telemetry.value = _telemetry.value.copy(
+                    phase = VoicePipelinePhase.IDLE,
+                    waveLevel = 0.0,
+                    partialTranscript = "",
+                    statusText = "Tiempo de espera agotado. Toca el micrófono o usa 'Dictado del sistema'.",
+                )
+            }
+            onTimeout?.invoke()
+        }
+    }
+
     fun stopListening() {
+        activeSessionToken.incrementAndGet()
+        recognizerWatchdogJob?.cancel()
+        recognizerWatchdogJob = null
         captureJob?.cancel()
         captureJob = null
-        mainHandler.post {
-            runCatching { speechRecognizer?.stopListening() }
-            runCatching { speechRecognizer?.cancel() }
-        }
+        val salvaged = _telemetry.value.partialTranscript.trim()
+        val shouldSend = pendingAutoSendToChat
+        pendingAutoSendToChat = false
+        mainHandler.post { destroyRecognizerOnMain() }
         if (_telemetry.value.phase != VoicePipelinePhase.SPEAKING) {
+            val previous = _telemetry.value.lastTranscript.trim()
+            val combined = when {
+                salvaged.isBlank() -> previous
+                shouldSend || previous.isBlank() -> salvaged
+                else -> "$previous $salvaged"
+            }
             _telemetry.value = _telemetry.value.copy(
                 phase = VoicePipelinePhase.IDLE,
                 waveLevel = 0.0,
+                lastTranscript = combined,
                 partialTranscript = "",
-                statusText = "Escucha detenida.",
+                statusText = if (salvaged.isNotBlank()) "Transcripción guardada." else "Escucha detenida.",
             )
+            if (shouldSend && salvaged.isNotBlank()) {
+                onRecognizedCommand(salvaged)
+            }
         }
     }
 
@@ -374,8 +439,20 @@ class VoicePipelineController(
             onError(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS, "Permiso de micrófono requerido.")
             return
         }
+        val sessionId = activeSessionToken.incrementAndGet()
+        pendingAutoSendToChat = false
+        _telemetry.value = _telemetry.value.copy(
+            phase = VoicePipelinePhase.LISTENING,
+            partialTranscript = "",
+            statusText = "Preparando micrófono de llamada...",
+        )
+        armRecognizerWatchdog(sessionId, timeoutMs = 14_000L) {
+            onError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT, "Sin respuesta del micrófono.")
+        }
         mainHandler.post {
+            if (activeSessionToken.get() != sessionId) return@post
             if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+                recognizerWatchdogJob?.cancel()
                 val msg = "Reconocimiento de voz Android no disponible en este dispositivo."
                 _telemetry.value = _telemetry.value.copy(
                     phase = VoicePipelinePhase.IDLE,
@@ -388,89 +465,137 @@ class VoicePipelineController(
             captureJob = null
             stopSpeakingWaveAnimation()
             runCatching { tts?.stop() }
-            runCatching { speechRecognizer?.destroy() }
+            destroyRecognizerOnMain()
 
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
-                setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        _telemetry.value = _telemetry.value.copy(
-                            phase = VoicePipelinePhase.LISTENING,
-                            partialTranscript = "",
-                            statusText = "En llamada · te escucho en español...",
-                        )
-                    }
-
-                    override fun onBeginningOfSpeech() {
-                        _telemetry.value = _telemetry.value.copy(
-                            phase = VoicePipelinePhase.SPEECH_ACTIVE,
-                            waveLevel = 0.72,
-                            statusText = "Escuchando tu voz...",
-                        )
-                    }
-
-                    override fun onRmsChanged(rmsdB: Float) {
-                        val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f).toDouble()
-                        _telemetry.value = _telemetry.value.copy(waveLevel = norm)
-                    }
-
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-
-                    override fun onEndOfSpeech() {
-                        _telemetry.value = _telemetry.value.copy(
-                            phase = VoicePipelinePhase.TRANSCRIBING,
-                            waveLevel = 0.15,
-                            statusText = "Captando tu mensaje...",
-                        )
-                    }
-
-                    override fun onError(error: Int) {
-                        val msg = when (error) {
-                            SpeechRecognizer.ERROR_NO_MATCH -> "No alcancé a escuchar bien."
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Sin voz detectada."
-                            SpeechRecognizer.ERROR_AUDIO -> "El micrófono está ocupado o no disponible."
-                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                                "Activa el paquete offline de español en Android o verifica tu conexión."
-                            else -> "Pausa en el micrófono (código $error)."
+            val startedOk = runCatching {
+                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
+                    setRecognitionListener(object : RecognitionListener {
+                        override fun onReadyForSpeech(params: Bundle?) {
+                            if (activeSessionToken.get() != sessionId) return
+                            armRecognizerWatchdog(sessionId, timeoutMs = 14_000L) {
+                                onError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT, "Sin voz detectada.")
+                            }
+                            _telemetry.value = _telemetry.value.copy(
+                                phase = VoicePipelinePhase.LISTENING,
+                                partialTranscript = "",
+                                statusText = "En llamada · te escucho en español...",
+                            )
                         }
-                        _telemetry.value = _telemetry.value.copy(
-                            phase = VoicePipelinePhase.IDLE,
-                            waveLevel = 0.0,
-                            partialTranscript = "",
-                            statusText = msg,
-                        )
-                        onError(error, msg)
-                    }
 
-                    override fun onResults(results: Bundle?) {
-                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
-                        _telemetry.value = _telemetry.value.copy(
-                            phase = VoicePipelinePhase.IDLE,
-                            waveLevel = 0.0,
-                            partialTranscript = "",
-                            statusText = if (spoken.isNotBlank()) "Mensaje captado · pensando respuesta..." else "Sin voz detectada.",
-                        )
-                        if (spoken.isNotBlank()) {
-                            onFinalSpeech(spoken)
-                        } else {
-                            onError(SpeechRecognizer.ERROR_NO_MATCH, "No alcancé a escuchar palabras.")
-                        }
-                    }
-
-                    override fun onPartialResults(partialResults: Bundle?) {
-                        val part = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
-                        if (part.isNotBlank()) {
+                        override fun onBeginningOfSpeech() {
+                            if (activeSessionToken.get() != sessionId) return
+                            armRecognizerWatchdog(sessionId, timeoutMs = 18_000L) {
+                                onError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT, "Tiempo de espera agotado.")
+                            }
                             _telemetry.value = _telemetry.value.copy(
                                 phase = VoicePipelinePhase.SPEECH_ACTIVE,
-                                partialTranscript = part,
-                                statusText = "Escuchando en vivo...",
+                                waveLevel = 0.72,
+                                statusText = "Escuchando tu voz...",
                             )
-                            onPartialSpeech(part)
                         }
-                    }
 
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
-                startListening(buildSpanishRecognizerIntent())
+                        override fun onRmsChanged(rmsdB: Float) {
+                            if (activeSessionToken.get() != sessionId) return
+                            val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f).toDouble()
+                            _telemetry.value = _telemetry.value.copy(waveLevel = norm)
+                        }
+
+                        override fun onBufferReceived(buffer: ByteArray?) {}
+
+                        override fun onEndOfSpeech() {
+                            if (activeSessionToken.get() != sessionId) return
+                            armRecognizerWatchdog(sessionId, timeoutMs = 7_000L) {
+                                onError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT, "Finalización agotada.")
+                            }
+                            _telemetry.value = _telemetry.value.copy(
+                                phase = VoicePipelinePhase.TRANSCRIBING,
+                                waveLevel = 0.15,
+                                statusText = "Captando tu mensaje...",
+                            )
+                        }
+
+                        override fun onError(error: Int) {
+                            if (activeSessionToken.get() != sessionId) return
+                            recognizerWatchdogJob?.cancel()
+                            val salvaged = _telemetry.value.partialTranscript.trim()
+                            destroyRecognizerOnMain()
+                            if (salvaged.isNotEmpty()) {
+                                _telemetry.value = _telemetry.value.copy(
+                                    phase = VoicePipelinePhase.IDLE,
+                                    waveLevel = 0.0,
+                                    partialTranscript = "",
+                                    statusText = "Mensaje captado · pensando respuesta...",
+                                )
+                                onFinalSpeech(salvaged)
+                                return
+                            }
+                            val msg = when (error) {
+                                SpeechRecognizer.ERROR_NO_MATCH -> "No alcancé a escuchar bien."
+                                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Sin voz detectada."
+                                SpeechRecognizer.ERROR_AUDIO -> "El micrófono está ocupado o no disponible."
+                                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Micrófono reiniciándose, intenta de nuevo."
+                                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                                    "Verifica tu conexión o instala el idioma español offline en Ajustes de Google."
+                                else -> "Pausa en el micrófono (código $error)."
+                            }
+                            _telemetry.value = _telemetry.value.copy(
+                                phase = VoicePipelinePhase.IDLE,
+                                waveLevel = 0.0,
+                                partialTranscript = "",
+                                statusText = msg,
+                            )
+                            onError(error, msg)
+                        }
+
+                        override fun onResults(results: Bundle?) {
+                            if (activeSessionToken.get() != sessionId) return
+                            recognizerWatchdogJob?.cancel()
+                            val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                                .ifBlank { _telemetry.value.partialTranscript.trim() }
+                            destroyRecognizerOnMain()
+                            _telemetry.value = _telemetry.value.copy(
+                                phase = VoicePipelinePhase.IDLE,
+                                waveLevel = 0.0,
+                                partialTranscript = "",
+                                statusText = if (spoken.isNotBlank()) "Mensaje captado · pensando respuesta..." else "Sin voz detectada.",
+                            )
+                            if (spoken.isNotBlank()) {
+                                onFinalSpeech(spoken)
+                            } else {
+                                onError(SpeechRecognizer.ERROR_NO_MATCH, "No alcancé a escuchar palabras.")
+                            }
+                        }
+
+                        override fun onPartialResults(partialResults: Bundle?) {
+                            if (activeSessionToken.get() != sessionId) return
+                            val part = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                            if (part.isNotBlank()) {
+                                armRecognizerWatchdog(sessionId, timeoutMs = 15_000L)
+                                _telemetry.value = _telemetry.value.copy(
+                                    phase = VoicePipelinePhase.SPEECH_ACTIVE,
+                                    partialTranscript = part,
+                                    statusText = "Escuchando en vivo...",
+                                )
+                                onPartialSpeech(part)
+                            }
+                        }
+
+                        override fun onEvent(eventType: Int, params: Bundle?) {}
+                    })
+                    startListening(buildSpanishRecognizerIntent())
+                }
+            }
+            if (startedOk.isFailure) {
+                recognizerWatchdogJob?.cancel()
+                destroyRecognizerOnMain()
+                val msg = "No se pudo abrir el micrófono: ${startedOk.exceptionOrNull()?.message ?: "error del sistema"}"
+                _telemetry.value = _telemetry.value.copy(
+                    phase = VoicePipelinePhase.IDLE,
+                    waveLevel = 0.0,
+                    partialTranscript = "",
+                    statusText = msg,
+                )
+                onError(-1, msg)
             }
         }
     }
@@ -488,94 +613,186 @@ class VoicePipelineController(
             )
             return
         }
+        val sessionId = activeSessionToken.incrementAndGet()
+        pendingAutoSendToChat = autoSendToChat
+        _telemetry.value = _telemetry.value.copy(
+            phase = VoicePipelinePhase.LISTENING,
+            waveLevel = 0.12,
+            partialTranscript = "",
+            statusText = "Preparando micrófono... habla en español",
+        )
+        armRecognizerWatchdog(sessionId, timeoutMs = 12_000L)
+
         mainHandler.post {
+            if (activeSessionToken.get() != sessionId) return@post
             if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+                recognizerWatchdogJob?.cancel()
+                pendingAutoSendToChat = false
                 _telemetry.value = _telemetry.value.copy(
                     phase = VoicePipelinePhase.IDLE,
-                    statusText = "Reconocimiento de voz Android no disponible; descarga un modelo de voz offline abajo.",
+                    waveLevel = 0.0,
+                    statusText = "Dictado en segundo plano no disponible; usa 'Dictado del sistema'.",
                 )
                 return@post
             }
             captureJob?.cancel()
             captureJob = null
-            runCatching { speechRecognizer?.destroy() }
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
-                setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        _telemetry.value = _telemetry.value.copy(
-                            phase = VoicePipelinePhase.LISTENING,
-                            partialTranscript = "",
-                            statusText = "Escuchando en tiempo real... habla ahora",
-                        )
-                    }
-                    override fun onBeginningOfSpeech() {
-                        _telemetry.value = _telemetry.value.copy(
-                            phase = VoicePipelinePhase.SPEECH_ACTIVE,
-                            waveLevel = 0.72,
-                            statusText = "Transcribiendo en vivo...",
-                        )
-                    }
-                    override fun onRmsChanged(rmsdB: Float) {
-                        val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f).toDouble()
-                        _telemetry.value = _telemetry.value.copy(waveLevel = norm)
-                    }
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {
-                        _telemetry.value = _telemetry.value.copy(
-                            phase = VoicePipelinePhase.TRANSCRIBING,
-                            waveLevel = 0.15,
-                            statusText = "Finalizando transcripción...",
-                        )
-                    }
-                    override fun onError(error: Int) {
-                        val msg = when (error) {
-                            SpeechRecognizer.ERROR_NO_MATCH -> "No entendí lo que dijiste. Toca el micrófono e intenta de nuevo."
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No se detectó voz. Toca el micrófono cuando estés listo."
-                            SpeechRecognizer.ERROR_AUDIO -> "Error de micrófono. Verifica que otra app no lo esté usando."
-                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                                "Sin conexión para STT del sistema. Descarga un modelo de voz offline abajo."
-                            else -> "Dictado pausado (código $error)."
+            stopSpeakingWaveAnimation()
+            runCatching { tts?.stop() }
+            destroyRecognizerOnMain()
+
+            val startedOk = runCatching {
+                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
+                    setRecognitionListener(object : RecognitionListener {
+                        override fun onReadyForSpeech(params: Bundle?) {
+                            if (activeSessionToken.get() != sessionId) return
+                            armRecognizerWatchdog(sessionId, timeoutMs = 14_000L)
+                            _telemetry.value = _telemetry.value.copy(
+                                phase = VoicePipelinePhase.LISTENING,
+                                partialTranscript = "",
+                                statusText = "Escuchando en tiempo real... habla ahora",
+                            )
                         }
-                        _telemetry.value = _telemetry.value.copy(
-                            phase = VoicePipelinePhase.IDLE,
-                            waveLevel = 0.0,
-                            partialTranscript = "",
-                            statusText = msg,
-                        )
-                    }
-                    override fun onResults(results: Bundle?) {
-                        val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
-                        val previous = _telemetry.value.lastTranscript.trim()
-                        val combined = when {
-                            spoken.isBlank() -> previous
-                            autoSendToChat || previous.isBlank() -> spoken
-                            else -> "$previous $spoken"
-                        }
-                        _telemetry.value = _telemetry.value.copy(
-                            phase = VoicePipelinePhase.IDLE,
-                            waveLevel = 0.0,
-                            lastTranscript = combined,
-                            partialTranscript = "",
-                            statusText = if (spoken.isNotBlank()) "Listo · puedes copiar, editar o enviar al chat" else "Sin transcripción.",
-                        )
-                        if (autoSendToChat && spoken.isNotBlank()) {
-                            onRecognizedCommand(spoken)
-                        }
-                    }
-                    override fun onPartialResults(partialResults: Bundle?) {
-                        val part = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
-                        if (part.isNotBlank()) {
+                        override fun onBeginningOfSpeech() {
+                            if (activeSessionToken.get() != sessionId) return
+                            armRecognizerWatchdog(sessionId, timeoutMs = 20_000L)
                             _telemetry.value = _telemetry.value.copy(
                                 phase = VoicePipelinePhase.SPEECH_ACTIVE,
-                                partialTranscript = part,
+                                waveLevel = 0.72,
                                 statusText = "Transcribiendo en vivo...",
                             )
                         }
-                    }
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
-                startListening(buildSpanishRecognizerIntent())
+                        override fun onRmsChanged(rmsdB: Float) {
+                            if (activeSessionToken.get() != sessionId) return
+                            val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f).toDouble()
+                            _telemetry.value = _telemetry.value.copy(waveLevel = norm)
+                        }
+                        override fun onBufferReceived(buffer: ByteArray?) {}
+                        override fun onEndOfSpeech() {
+                            if (activeSessionToken.get() != sessionId) return
+                            armRecognizerWatchdog(sessionId, timeoutMs = 7_000L)
+                            _telemetry.value = _telemetry.value.copy(
+                                phase = VoicePipelinePhase.TRANSCRIBING,
+                                waveLevel = 0.15,
+                                statusText = "Finalizando transcripción...",
+                            )
+                        }
+                        override fun onError(error: Int) {
+                            if (activeSessionToken.get() != sessionId) return
+                            recognizerWatchdogJob?.cancel()
+                            val salvaged = _telemetry.value.partialTranscript.trim()
+                            pendingAutoSendToChat = false
+                            destroyRecognizerOnMain()
+                            if (salvaged.isNotEmpty()) {
+                                val previous = _telemetry.value.lastTranscript.trim()
+                                val combined = when {
+                                    autoSendToChat || previous.isBlank() -> salvaged
+                                    else -> "$previous $salvaged"
+                                }
+                                _telemetry.value = _telemetry.value.copy(
+                                    phase = VoicePipelinePhase.IDLE,
+                                    waveLevel = 0.0,
+                                    lastTranscript = combined,
+                                    partialTranscript = "",
+                                    statusText = "Listo · puedes copiar, editar o enviar al chat",
+                                )
+                                if (autoSendToChat) onRecognizedCommand(salvaged)
+                                return
+                            }
+                            val msg = when (error) {
+                                SpeechRecognizer.ERROR_NO_MATCH -> "No se detectaron palabras claras. Habla más cerca o usa 'Dictado del sistema'."
+                                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No se detectó voz. Toca el micrófono cuando estés listo."
+                                SpeechRecognizer.ERROR_AUDIO -> "Error de micrófono. Verifica que otra app no lo esté usando."
+                                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Micrófono reiniciado. Toca de nuevo para hablar."
+                                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                                    "Sin conexión para voz del sistema. Activa Wi-Fi/datos o descarga español en Ajustes de Google."
+                                else -> "Dictado pausado (código $error). Prueba 'Dictado del sistema'."
+                            }
+                            _telemetry.value = _telemetry.value.copy(
+                                phase = VoicePipelinePhase.IDLE,
+                                waveLevel = 0.0,
+                                partialTranscript = "",
+                                statusText = msg,
+                            )
+                        }
+                        override fun onResults(results: Bundle?) {
+                            if (activeSessionToken.get() != sessionId) return
+                            recognizerWatchdogJob?.cancel()
+                            pendingAutoSendToChat = false
+                            val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                                .ifBlank { _telemetry.value.partialTranscript.trim() }
+                            destroyRecognizerOnMain()
+                            val previous = _telemetry.value.lastTranscript.trim()
+                            val combined = when {
+                                spoken.isBlank() -> previous
+                                autoSendToChat || previous.isBlank() -> spoken
+                                else -> "$previous $spoken"
+                            }
+                            _telemetry.value = _telemetry.value.copy(
+                                phase = VoicePipelinePhase.IDLE,
+                                waveLevel = 0.0,
+                                lastTranscript = combined,
+                                partialTranscript = "",
+                                statusText = if (spoken.isNotBlank()) "Listo · puedes copiar, editar o enviar al chat" else "Sin transcripción. Intenta de nuevo.",
+                            )
+                            if (autoSendToChat && spoken.isNotBlank()) {
+                                onRecognizedCommand(spoken)
+                            }
+                        }
+                        override fun onPartialResults(partialResults: Bundle?) {
+                            if (activeSessionToken.get() != sessionId) return
+                            val part = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                            if (part.isNotBlank()) {
+                                armRecognizerWatchdog(sessionId, timeoutMs = 15_000L)
+                                _telemetry.value = _telemetry.value.copy(
+                                    phase = VoicePipelinePhase.SPEECH_ACTIVE,
+                                    partialTranscript = part,
+                                    statusText = "Transcribiendo en vivo...",
+                                )
+                            }
+                        }
+                        override fun onEvent(eventType: Int, params: Bundle?) {}
+                    })
+                    startListening(buildSpanishRecognizerIntent())
+                }
             }
+            if (startedOk.isFailure) {
+                recognizerWatchdogJob?.cancel()
+                pendingAutoSendToChat = false
+                destroyRecognizerOnMain()
+                _telemetry.value = _telemetry.value.copy(
+                    phase = VoicePipelinePhase.IDLE,
+                    waveLevel = 0.0,
+                    partialTranscript = "",
+                    statusText = "No se pudo iniciar el micrófono. Prueba 'Dictado del sistema'.",
+                )
+            }
+        }
+    }
+
+    /**
+     * System modal speech recognition intent — works reliably across budget OEMs (MIUI, OneUI Core,
+     * Motorola, Tecno/Infinix) even when background SpeechRecognizer is restricted.
+     */
+    fun buildSystemVoiceDialogIntent(promptText: String = "Habla en español"): Intent =
+        buildSpanishRecognizerIntent().apply {
+            putExtra(RecognizerIntent.EXTRA_PROMPT, promptText)
+        }
+
+    fun applyExternalTranscript(spoken: String, autoSendToChat: Boolean = false) {
+        val clean = spoken.trim()
+        if (clean.isEmpty()) return
+        val previous = _telemetry.value.lastTranscript.trim()
+        val combined = if (autoSendToChat || previous.isBlank()) clean else "$previous $clean"
+        _telemetry.value = _telemetry.value.copy(
+            phase = VoicePipelinePhase.IDLE,
+            waveLevel = 0.0,
+            lastTranscript = combined,
+            partialTranscript = "",
+            statusText = "Listo · transcripción capturada",
+        )
+        if (autoSendToChat) {
+            onRecognizedCommand(clean)
         }
     }
 
@@ -585,8 +802,10 @@ class VoicePipelineController(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, esTag)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, esTag)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            // Do NOT force EXTRA_PREFER_OFFLINE=true: Android automatically uses offline Spanish
+            // when installed, and falls back gracefully instead of returning empty/ERROR_NETWORK.
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
         }
@@ -635,7 +854,7 @@ class VoicePipelineController(
             _telemetry.value = _telemetry.value.copy(
                 phase = if (captureJob?.isActive == true) VoicePipelinePhase.LISTENING else VoicePipelinePhase.IDLE,
                 lastWavPath = wavFile.name,
-                statusText = "WAV guardado (${wavFile.name}). Instala Moonshine/SenseVoice ONNX en Modelos o usa 'Transcribir'.",
+                statusText = "Audio WAV guardado (${wavFile.name}). Para transcribir a texto usa el micrófono principal.",
             )
         }
     }

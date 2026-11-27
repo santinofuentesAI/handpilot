@@ -1,5 +1,9 @@
 package com.mobilebot.llama
 
+import android.os.Build
+import android.util.Log
+import java.io.File
+
 fun interface LlamaTokenCallback {
     fun onToken(piece: String)
 }
@@ -68,9 +72,35 @@ class NativeLlamaEngine {
     ): String
 
     companion object {
-        private val libraryLoaded: Boolean = runCatching {
-            System.loadLibrary("mobilebot_llama")
-            true
-        }.getOrDefault(false)
+        private const val TAG = "NativeLlamaEngine"
+
+        private fun supportsArm64DotprodFp16(): Boolean {
+            if (!Build.SUPPORTED_ABIS.firstOrNull().equals("arm64-v8a", ignoreCase = true)) {
+                return false
+            }
+            return runCatching {
+                val cpuInfo = File("/proc/cpuinfo").readText().lowercase()
+                val hasDotprod = Regex("\\basimddp\\b").containsMatchIn(cpuInfo)
+                val hasFp16 = Regex("\\bfphp\\b").containsMatchIn(cpuInfo) &&
+                    Regex("\\basimdhp\\b").containsMatchIn(cpuInfo)
+                hasDotprod && hasFp16
+            }.getOrDefault(false)
+        }
+
+        private val libraryLoaded: Boolean = run {
+            if (supportsArm64DotprodFp16()) {
+                val fastLoaded = runCatching {
+                    System.loadLibrary("mobilebot_llama_v82")
+                    Log.i(TAG, "Loaded ARMv8.2-A dotprod+fp16 llama backend (mobilebot_llama_v82)")
+                    true
+                }.getOrDefault(false)
+                if (fastLoaded) return@run true
+            }
+            runCatching {
+                System.loadLibrary("mobilebot_llama")
+                Log.i(TAG, "Loaded universal baseline llama backend (mobilebot_llama)")
+                true
+            }.getOrDefault(false)
+        }
     }
 }

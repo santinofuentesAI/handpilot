@@ -25,5 +25,6 @@ include(
     ":core-sandbox",
     ":core-ecosystem",
     ":llama-engine",
+    ":llama-engine-v82",
     ":app"
 )
