@@ -28,9 +28,7 @@ add_library(mobilebot_llama SHARED
     src/llama_jni.cpp
 )
 
-if(ANDROID AND ${ANDROID_ABI} STREQUAL "arm64-v8a")
-    target_compile_options(mobilebot_llama PRIVATE -O3 -march=armv8.2-a+dotprod)
-else()
+if(ANDROID)
     target_compile_options(mobilebot_llama PRIVATE -O3)
 endif()
 

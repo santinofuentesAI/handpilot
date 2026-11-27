@@ -33,9 +33,9 @@ if(MOBILEBOT_WITH_SD_CPP)
 endif()
 
 if(ANDROID)
-    # Optimize for ARMv8.2-A / dotprod when targeting arm64-v8a
+    # Baseline ARMv8.0-A compatibility across all arm64-v8a Android devices (no dotprod SIGILL on budget SoCs)
     if(${ANDROID_ABI} STREQUAL "arm64-v8a")
-        target_compile_options(mobilebot_core PRIVATE -O3 -ffast-math -march=armv8.2-a+dotprod)
+        target_compile_options(mobilebot_core PRIVATE -O3 -ffast-math)
     endif()
 
     add_library(mobilebot_engines SHARED
