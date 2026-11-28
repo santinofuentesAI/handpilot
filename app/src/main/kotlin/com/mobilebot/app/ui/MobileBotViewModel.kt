@@ -108,6 +108,8 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
 
     private val sessionManager = BotSessionManager(c.db)
     private val threadJson = Json { ignoreUnknownKeys = true }
+    private val threadsByBotCache = java.util.concurrent.ConcurrentHashMap<String, List<ChatThreadSummary>>()
+    private val threadDbLock = Any()
     private val activeThreadIdByBot = mutableMapOf<String, String>()
     private val pendingChatImageByBot = mutableMapOf<String, File>()
     private val activeChatDocumentByBot = mutableMapOf<String, IndexedBook>()
@@ -399,41 +401,53 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.first()
 
     private fun loadThreadsForBot(bot: BotProfile): List<ChatThreadSummary> {
-        val raw = c.db.getSetting("bot_threads_${bot.id}", "")
-        val parsed = if (raw.isNotBlank()) {
-            runCatching { threadJson.decodeFromString<List<ChatThreadSummary>>(raw) }.getOrDefault(emptyList())
-        } else {
-            emptyList()
+        threadsByBotCache[bot.id]?.let { return it }
+        val resolved = synchronized(threadDbLock) {
+            val raw = c.db.getSetting("bot_threads_${bot.id}", "")
+            val parsed = if (raw.isNotBlank()) {
+                runCatching { threadJson.decodeFromString<List<ChatThreadSummary>>(raw) }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            if (parsed.isNotEmpty()) {
+                parsed.sortedByDescending { it.updatedAtMs }
+            } else {
+                val defaultId = BotSessionManager.threadIdForBot(bot.id)
+                val count = sessionManager.conversationMessageCount(bot, defaultId)
+                val firstUserLine = sessionManager.messagesForThread(bot, defaultId)
+                    .firstOrNull { it.isUser }?.content?.trim()?.replace("\n", " ")?.take(42)
+                listOf(
+                    ChatThreadSummary(
+                        threadId = defaultId,
+                        botId = bot.id,
+                        title = firstUserLine ?: "Chat principal",
+                        messageCount = count,
+                        updatedAtMs = System.currentTimeMillis(),
+                    )
+                )
+            }
         }
-        if (parsed.isNotEmpty()) return parsed.sortedByDescending { it.updatedAtMs }
-        val defaultId = BotSessionManager.threadIdForBot(bot.id)
-        val count = sessionManager.conversationMessageCount(bot, defaultId)
-        val firstUserLine = sessionManager.messagesForThread(bot, defaultId)
-            .firstOrNull { it.isUser }?.content?.trim()?.replace("\n", " ")?.take(42)
-        return listOf(
-            ChatThreadSummary(
-                threadId = defaultId,
-                botId = bot.id,
-                title = firstUserLine ?: "Chat principal",
-                messageCount = count,
-                updatedAtMs = System.currentTimeMillis(),
-            )
-        )
+        threadsByBotCache[bot.id] = resolved
+        return resolved
     }
 
     private fun persistThreadsForBot(botId: String, threads: List<ChatThreadSummary>) {
+        threadsByBotCache[botId] = threads
         if (_selectedBotId.value == botId) {
             _botThreads.value = threads
         }
+        val encoded = threadJson.encodeToString(threads)
         viewModelScope.launch(Dispatchers.IO) {
-            c.db.setSetting("bot_threads_$botId", threadJson.encodeToString(threads))
+            synchronized(threadDbLock) {
+                c.db.setSetting("bot_threads_$botId", encoded)
+            }
         }
     }
 
     private fun resolveActiveThreadId(bot: BotProfile): String {
-        activeThreadIdByBot[bot.id]?.let { return it }
         val threads = loadThreadsForBot(bot)
-        val saved = c.db.getSetting("active_thread_${bot.id}", "")
+        activeThreadIdByBot[bot.id]?.takeIf { cachedId -> threads.any { it.threadId == cachedId } }?.let { return it }
+        val saved = synchronized(threadDbLock) { c.db.getSetting("active_thread_${bot.id}", "") }
         val chosen = if (saved.isNotBlank() && threads.any { it.threadId == saved }) saved else threads.first().threadId
         activeThreadIdByBot[bot.id] = chosen
         return chosen
@@ -459,8 +473,20 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun createNewChatThread() {
+    fun createNewChatThread(): Boolean {
         val bot = currentBot()
+        // If current active thread is already blank, simply keep/reset it cleanly without stacking empty chats
+        val currentId = resolveActiveThreadId(bot)
+        val existingThreads = loadThreadsForBot(bot)
+        if (_messages.value.none { it.isUser } && existingThreads.isNotEmpty()) {
+            val freshMsgs = sessionManager.clearThread(bot, currentId, persistNow = false)
+            _messages.value = freshMsgs
+            _pendingChatImage.value = null
+            _activeChatDocument.value = null
+            pendingChatImageByBot.remove(bot.id)
+            activeChatDocumentByBot.remove(bot.id)
+            return false
+        }
         val newThreadId = "bot_${bot.id}_${System.currentTimeMillis()}"
         val summary = ChatThreadSummary(
             threadId = newThreadId,
@@ -469,10 +495,9 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
             messageCount = 0,
             updatedAtMs = System.currentTimeMillis(),
         )
-        val nextThreads = (listOf(summary) + loadThreadsForBot(bot)).distinctBy { it.threadId }.take(30)
+        val nextThreads = (listOf(summary) + existingThreads).distinctBy { it.threadId }.take(30)
         activeThreadIdByBot[bot.id] = newThreadId
         _activeThreadId.value = newThreadId
-        _botThreads.value = nextThreads
         _pendingChatImage.value = null
         _activeChatDocument.value = null
         pendingChatImageByBot.remove(bot.id)
@@ -480,8 +505,11 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         _messages.value = sessionManager.messagesForThread(bot, newThreadId)
         persistThreadsForBot(bot.id, nextThreads)
         viewModelScope.launch(Dispatchers.IO) {
-            c.db.setSetting("active_thread_${bot.id}", newThreadId)
+            synchronized(threadDbLock) {
+                c.db.setSetting("active_thread_${bot.id}", newThreadId)
+            }
         }
+        return true
     }
 
     fun selectChatThread(threadId: String) {
@@ -492,25 +520,97 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         _activeThreadId.value = threadId
         _messages.value = sessionManager.messagesForThread(bot, threadId)
         viewModelScope.launch(Dispatchers.IO) {
-            c.db.setSetting("active_thread_${bot.id}", threadId)
+            synchronized(threadDbLock) {
+                c.db.setSetting("active_thread_${bot.id}", threadId)
+            }
         }
     }
 
     fun deleteChatThreadById(threadId: String) {
         val bot = currentBot()
+        val remaining = loadThreadsForBot(bot).filterNot { it.threadId == threadId }
         sessionManager.deleteThread(threadId, persistNow = false)
         c.checkpointStore.clear(threadId)
         _interruptedCheckpoints.value = c.checkpointStore.listInterrupted()
-        viewModelScope.launch(Dispatchers.IO) {
-            c.db.deleteChatThread(threadId)
-        }
-        val remaining = loadThreadsForBot(bot).filterNot { it.threadId == threadId }
         if (remaining.isEmpty()) {
-            createNewChatThread()
+            val freshId = "bot_${bot.id}_${System.currentTimeMillis()}"
+            val freshSummary = ChatThreadSummary(
+                threadId = freshId,
+                botId = bot.id,
+                title = "Nueva conversación",
+                messageCount = 0,
+                updatedAtMs = System.currentTimeMillis(),
+            )
+            activeThreadIdByBot[bot.id] = freshId
+            _activeThreadId.value = freshId
+            activeChatDocumentByBot.remove(bot.id)
+            pendingChatImageByBot.remove(bot.id)
+            _activeChatDocument.value = null
+            _pendingChatImage.value = null
+            _messages.value = sessionManager.messagesForThread(bot, freshId)
+            val freshList = listOf(freshSummary)
+            threadsByBotCache[bot.id] = freshList
+            _botThreads.value = freshList
+            val encoded = threadJson.encodeToString(freshList)
+            viewModelScope.launch(Dispatchers.IO) {
+                synchronized(threadDbLock) {
+                    c.db.deleteChatThread(threadId)
+                    c.db.setSetting("bot_threads_${bot.id}", encoded)
+                    c.db.setSetting("active_thread_${bot.id}", freshId)
+                }
+            }
         } else {
-            persistThreadsForBot(bot.id, remaining)
+            threadsByBotCache[bot.id] = remaining
+            _botThreads.value = remaining
+            val nextActiveId = if (_activeThreadId.value == threadId) remaining.first().threadId else _activeThreadId.value
             if (_activeThreadId.value == threadId) {
-                selectChatThread(remaining.first().threadId)
+                activeThreadIdByBot[bot.id] = nextActiveId
+                _activeThreadId.value = nextActiveId
+                _messages.value = sessionManager.messagesForThread(bot, nextActiveId)
+            }
+            val encoded = threadJson.encodeToString(remaining)
+            viewModelScope.launch(Dispatchers.IO) {
+                synchronized(threadDbLock) {
+                    c.db.deleteChatThread(threadId)
+                    c.db.setSetting("bot_threads_${bot.id}", encoded)
+                    c.db.setSetting("active_thread_${bot.id}", nextActiveId)
+                }
+            }
+        }
+    }
+
+    fun deleteAllChatThreadsForCurrentBot() {
+        val bot = currentBot()
+        val idsToDelete = (loadThreadsForBot(bot).map { it.threadId } + BotSessionManager.threadIdForBot(bot.id)).distinct()
+        idsToDelete.forEach { tid ->
+            sessionManager.deleteThread(tid, persistNow = false)
+            c.checkpointStore.clear(tid)
+        }
+        _interruptedCheckpoints.value = c.checkpointStore.listInterrupted()
+        val freshId = "bot_${bot.id}_${System.currentTimeMillis()}"
+        val freshSummary = ChatThreadSummary(
+            threadId = freshId,
+            botId = bot.id,
+            title = "Nueva conversación",
+            messageCount = 0,
+            updatedAtMs = System.currentTimeMillis(),
+        )
+        val freshList = listOf(freshSummary)
+        activeThreadIdByBot[bot.id] = freshId
+        _activeThreadId.value = freshId
+        activeChatDocumentByBot.remove(bot.id)
+        pendingChatImageByBot.remove(bot.id)
+        _activeChatDocument.value = null
+        _pendingChatImage.value = null
+        _messages.value = sessionManager.messagesForThread(bot, freshId)
+        threadsByBotCache[bot.id] = freshList
+        _botThreads.value = freshList
+        val encoded = threadJson.encodeToString(freshList)
+        viewModelScope.launch(Dispatchers.IO) {
+            synchronized(threadDbLock) {
+                idsToDelete.forEach { c.db.deleteChatThread(it) }
+                c.db.setSetting("bot_threads_${bot.id}", encoded)
+                c.db.setSetting("active_thread_${bot.id}", freshId)
             }
         }
     }
@@ -845,7 +945,11 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         )
         val nextThreads = (listOf(updatedSummary) + existingThreads.filterNot { it.threadId == threadId }).take(30)
         persistThreadsForBot(sessionBot.id, nextThreads)
-        viewModelScope.launch(Dispatchers.IO) { c.db.saveChatMessage(normalized) }
+        viewModelScope.launch(Dispatchers.IO) {
+            synchronized(threadDbLock) {
+                c.db.saveChatMessage(normalized)
+            }
+        }
     }
 
     fun deleteChatMessage(messageId: String) {
@@ -853,8 +957,15 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         val threadId = resolveActiveThreadId(activeBot)
         val updated = sessionManager.deleteMessageInThread(activeBot, threadId, messageId, persistNow = false)
         _messages.value = updated
+        val realCount = sessionManager.conversationMessageCount(activeBot, threadId)
+        val nextThreads = loadThreadsForBot(activeBot).map {
+            if (it.threadId == threadId) it.copy(messageCount = realCount) else it
+        }
+        persistThreadsForBot(activeBot.id, nextThreads)
         viewModelScope.launch(Dispatchers.IO) {
-            c.db.deleteChatMessage(messageId)
+            synchronized(threadDbLock) {
+                c.db.deleteChatMessage(messageId)
+            }
         }
     }
 
@@ -946,7 +1057,9 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         }
         persistThreadsForBot(activeBot.id, nextThreads)
         viewModelScope.launch(Dispatchers.IO) {
-            c.db.deleteChatThread(threadId)
+            synchronized(threadDbLock) {
+                c.db.deleteChatThread(threadId)
+            }
         }
     }
 

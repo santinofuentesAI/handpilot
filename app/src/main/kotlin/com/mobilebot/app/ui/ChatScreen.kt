@@ -222,6 +222,7 @@ fun ChatScreen(
     var threadPendingDelete by remember { mutableStateOf<ChatThreadSummary?>(null) }
     var showCreateBotDialog by remember { mutableStateOf(false) }
     var confirmClearChat by remember { mutableStateOf(false) }
+    var confirmDeleteAllThreads by remember { mutableStateOf(false) }
     var previewImageFile by remember { mutableStateOf<File?>(null) }
     var viewerBook by remember { mutableStateOf<IndexedBook?>(null) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
@@ -293,14 +294,27 @@ fun ChatScreen(
 
     if (confirmClearChat) {
         MbConfirmDialog(
-            title = "Reiniciar conversación",
-            message = "¿Borrar el historial actual de ${selectedBot.name}? Tus otros bots conservarán sus chats intactos.",
+            title = "Eliminar chat actual",
+            message = "¿Borrar esta conversación de ${selectedBot.name} de tu historial y empezar una nueva?",
             confirmText = "Borrar chat",
             onConfirm = {
-                vm.clearChatThread()
-                actionFeedback = "Conversación reiniciada"
+                vm.deleteChatThreadById(activeThreadId)
+                actionFeedback = "Conversación eliminada"
             },
             onDismiss = { confirmClearChat = false },
+        )
+    }
+
+    if (confirmDeleteAllThreads) {
+        MbConfirmDialog(
+            title = "Borrar todos los chats",
+            message = "¿Eliminar todas las conversaciones guardadas de ${selectedBot.name}? Esta acción no se puede deshacer.",
+            confirmText = "Borrar todo",
+            onConfirm = {
+                vm.deleteAllChatThreadsForCurrentBot()
+                actionFeedback = "Historial de chats borrado"
+            },
+            onDismiss = { confirmDeleteAllThreads = false },
         )
     }
 
@@ -363,13 +377,34 @@ fun ChatScreen(
                     Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        "Bots",
-                        fontSize = 20.sp,
-                        letterSpacing = (-0.4).sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MbColors.TextPrimary,
-                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Mis Bots",
+                            fontSize = 20.sp,
+                            letterSpacing = (-0.4).sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MbColors.TextPrimary,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(MbColors.SurfaceSoft)
+                                .border(0.5.dp, MbColors.Border, RoundedCornerShape(999.dp))
+                                .mbClickable(pressedScale = 0.94f) {
+                                    showCreateBotDialog = true
+                                }
+                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp))
+                            Text("Nuevo bot", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = MbColors.TextPrimary)
+                        }
+                    }
                     HorizontalDivider(thickness = 0.5.dp, color = MbColors.BorderSubtle)
 
                     LazyColumn(modifier = Modifier.weight(0.48f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -455,70 +490,93 @@ fun ChatScreen(
                     ) {
                         Text(
                             "Chats de ${selectedBot.name}",
-                            fontSize = 13.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MbColors.TextSecondary,
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(MbColors.SurfaceSoft)
-                                .border(0.5.dp, MbColors.Border, RoundedCornerShape(999.dp))
-                                .mbClickable(pressedScale = 0.94f) {
-                                    vm.createNewChatThread()
-                                    actionFeedback = "Nuevo chat creado"
-                                    scope.launch { drawerState.close() }
-                                }
-                                .padding(horizontal = 9.dp, vertical = 4.dp),
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(13.dp))
-                            Text("Nuevo", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = MbColors.TextPrimary)
+                        if (botThreads.size > 1 || messages.size > 1) {
+                            Text(
+                                "Borrar todos",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MbColors.Danger,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .mbClickable(pressedScale = 0.94f) { confirmDeleteAllThreads = true }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
                         }
                     }
 
-                    LazyColumn(modifier = Modifier.weight(0.52f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MbColors.PureWhite)
+                            .mbClickable(pressedScale = 0.97f) {
+                                val created = vm.createNewChatThread()
+                                actionFeedback = if (created) "Nueva conversación iniciada" else "Chat listo para empezar"
+                                scope.launch { drawerState.close() }
+                            },
+                    ) {
+                        Icon(Icons.Outlined.Edit, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text("Nueva conversación", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MbColors.PureBlack)
+                    }
+
+                    LazyColumn(modifier = Modifier.weight(0.52f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(botThreads, key = { it.threadId }) { thr ->
                             val activeThr = thr.threadId == activeThreadId
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(if (activeThr) MbColors.SurfaceElevated else Color.Transparent)
                                     .border(
-                                        width = if (activeThr) 0.5.dp else 0.dp,
+                                        width = if (activeThr) 0.75.dp else 0.dp,
                                         color = if (activeThr) MbColors.Border else Color.Transparent,
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                     )
-                                    .mbClickable(pressedScale = 0.98f) {
-                                        vm.selectChatThread(thr.threadId)
-                                        scope.launch { drawerState.close() }
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                             ) {
-                                Column(Modifier.weight(1f)) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .mbClickable(pressedScale = 0.98f) {
+                                            vm.selectChatThread(thr.threadId)
+                                            scope.launch { drawerState.close() }
+                                        }
+                                        .padding(vertical = 7.dp),
+                                ) {
                                     Text(
                                         thr.title,
-                                        fontSize = 13.sp,
+                                        fontSize = 14.sp,
                                         fontWeight = if (activeThr) FontWeight.SemiBold else FontWeight.Normal,
                                         color = if (activeThr) MbColors.TextPrimary else MbColors.TextSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (thr.messageCount > 0) {
-                                        Text("${thr.messageCount} mensajes", fontSize = 10.5.sp, color = MbColors.TextMuted)
-                                    }
+                                    Text(
+                                        if (thr.messageCount > 0) "${thr.messageCount} mensajes" else "Chat vacío",
+                                        fontSize = 11.5.sp,
+                                        color = MbColors.TextMuted,
+                                    )
                                 }
-                                Icon(
-                                    Icons.Outlined.Delete,
-                                    contentDescription = "Borrar conversación",
-                                    tint = MbColors.TextMuted,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .mbClickable(pressedScale = 0.88f) { threadPendingDelete = thr },
-                                )
+                                IconButton(
+                                    onClick = { threadPendingDelete = thr },
+                                    modifier = Modifier.size(44.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Delete,
+                                        contentDescription = "Borrar conversación",
+                                        tint = MbColors.TextSecondary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -695,9 +753,31 @@ fun ChatScreen(
                             modifier = Modifier.size(22.dp),
                         )
                     }
+                    IconButton(onClick = { confirmClearChat = true }) {
+                        Icon(
+                            Icons.Outlined.Delete,
+                            contentDescription = "Borrar chat actual",
+                            tint = MbColors.TextSecondary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
                 }
-                IconButton(onClick = { showCreateBotDialog = true }) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Crear Bot", tint = MbColors.TextPrimary, modifier = Modifier.size(24.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MbColors.SurfaceElevated)
+                        .border(0.75.dp, MbColors.BorderSubtle, RoundedCornerShape(999.dp))
+                        .mbClickable(pressedScale = 0.95f) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val created = vm.createNewChatThread()
+                            actionFeedback = if (created) "Nueva conversación iniciada" else "Ya estás en un chat nuevo"
+                        }
+                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                ) {
+                    Icon(Icons.Outlined.Edit, contentDescription = null, tint = MbColors.PureWhite, modifier = Modifier.size(16.dp))
+                    Text("Nuevo", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = MbColors.PureWhite)
                 }
             }
 
@@ -1358,8 +1438,8 @@ fun ChatScreen(
                                     MbPillChip(
                                         text = "Nueva conversación",
                                         onClick = {
-                                            if (messages.size > 1) confirmClearChat = true
-                                            else vm.clearChatThread()
+                                            val created = vm.createNewChatThread()
+                                            actionFeedback = if (created) "Nueva conversación iniciada" else "Ya estás en un chat nuevo"
                                         },
                                     )
                                 }
