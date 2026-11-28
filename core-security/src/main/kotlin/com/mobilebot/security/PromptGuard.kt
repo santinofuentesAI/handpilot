@@ -7,6 +7,7 @@ import java.security.SecureRandom
 enum class TaintOrigin {
     TRUSTED_USER,
     BOT_INTERNAL,
+    UNTRUSTED_BOT_INPUT,
     UNTRUSTED_WEB,
     UNTRUSTED_EMAIL,
     UNTRUSTED_A11Y,
@@ -75,11 +76,16 @@ object PromptGuard {
 
     fun isUntrusted(taint: TaintOrigin): Boolean = when (taint) {
         TaintOrigin.TRUSTED_USER, TaintOrigin.BOT_INTERNAL -> false
+        TaintOrigin.UNTRUSTED_BOT_INPUT,
         TaintOrigin.UNTRUSTED_WEB,
         TaintOrigin.UNTRUSTED_EMAIL,
         TaintOrigin.UNTRUSTED_A11Y,
         TaintOrigin.UNTRUSTED_MCP -> true
     }
+
+    /** Wraps peer-bot messages as untrusted input so one bot cannot hijack another bot's privileges. */
+    fun wrapBotInput(sourceBotName: String, content: String): TaggedObservation =
+        wrapObservation(source = "bot:$sourceBotName", rawContent = content, taint = TaintOrigin.UNTRUSTED_BOT_INPUT)
 
     /** Strips invisible zero-width and bidi-spoofing characters before security matching. */
     fun normalizeForSecurityScan(rawContent: String): String =

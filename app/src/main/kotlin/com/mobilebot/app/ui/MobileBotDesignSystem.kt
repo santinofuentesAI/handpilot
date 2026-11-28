@@ -120,8 +120,8 @@ fun MbCard(
     modifier: Modifier = Modifier,
     containerColor: Color = MbColors.Surface,
     borderColor: Color = MbColors.Border,
-    cornerRadius: Dp = 22.dp,
-    contentPadding: Dp = 16.dp,
+    cornerRadius: Dp = 24.dp,
+    contentPadding: Dp = 18.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
@@ -132,7 +132,7 @@ fun MbCard(
     ) {
         Column(
             modifier = Modifier.padding(contentPadding),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content,
         )
     }
@@ -153,17 +153,17 @@ fun MbSectionHeader(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 16.sp,
-                    letterSpacing = (-0.2).sp,
+                    fontSize = 18.sp,
+                    letterSpacing = (-0.25).sp,
                 ),
                 fontWeight = FontWeight.SemiBold,
                 color = MbColors.TextPrimary,
             )
             if (!subtitle.isNullOrBlank()) {
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp, lineHeight = 19.sp),
                     color = MbColors.TextSecondary,
                 )
             }
@@ -193,12 +193,12 @@ fun MbBadge(
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
             fontWeight = FontWeight.Medium,
             color = fg,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
         )
     }
 }
@@ -218,19 +218,19 @@ fun MbPrimaryButton(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .defaultMinSize(minHeight = 44.dp)
+            .defaultMinSize(minHeight = 50.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(if (enabled) MbColors.PureWhite else MbColors.SurfaceSoft)
             .mbClickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
     ) {
         if (leadingIcon != null) {
             leadingIcon()
-            Spacer(Modifier.width(7.dp))
+            Spacer(Modifier.width(8.dp))
         }
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp),
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.5.sp),
             fontWeight = FontWeight.SemiBold,
             color = if (enabled) MbColors.PureBlack else MbColors.TextMuted,
             maxLines = 1,
@@ -254,20 +254,20 @@ fun MbSecondaryButton(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .defaultMinSize(minHeight = 42.dp)
+            .defaultMinSize(minHeight = 48.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(MbColors.SurfaceElevated)
             .border(0.75.dp, MbColors.Border, RoundedCornerShape(999.dp))
             .mbClickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+            .padding(horizontal = 18.dp, vertical = 11.dp),
     ) {
         if (leadingIcon != null) {
             leadingIcon()
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(7.dp))
         }
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp),
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.5.sp),
             fontWeight = FontWeight.Medium,
             color = MbColors.TextPrimary,
             maxLines = 1,
@@ -296,19 +296,20 @@ fun MbPillChip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
         modifier = modifier
+            .defaultMinSize(minHeight = 40.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
             .border(0.75.dp, border, RoundedCornerShape(999.dp))
             .mbClickable(enabled = enabled, pressedScale = 0.96f, onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 7.dp),
+            .padding(horizontal = 15.dp, vertical = 9.dp),
     ) {
         if (leadingIcon != null) {
             leadingIcon()
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(7.dp))
         }
         Text(
             text = text,
-            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.5.sp),
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = fg,
             maxLines = 1,
@@ -336,12 +337,12 @@ fun MbTextField(
             .clip(RoundedCornerShape(16.dp))
             .background(MbColors.SurfaceElevated)
             .border(0.75.dp, MbColors.Border, RoundedCornerShape(16.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         if (value.isEmpty()) {
             Text(
                 text = placeholder,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
                 color = MbColors.TextMuted,
             )
         }
@@ -353,8 +354,8 @@ fun MbTextField(
             maxLines = maxLines,
             textStyle = TextStyle(
                 color = MbColors.TextPrimary,
-                fontSize = 15.sp,
-                lineHeight = 21.sp,
+                fontSize = 16.sp,
+                lineHeight = 23.sp,
             ),
             cursorBrush = SolidColor(MbColors.PureWhite),
             modifier = Modifier.fillMaxWidth(),
@@ -376,11 +377,11 @@ fun MbSegmentedToggle(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(MbColors.Surface)
-            .border(0.75.dp, MbColors.Border, RoundedCornerShape(14.dp))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+            .border(0.75.dp, MbColors.Border, RoundedCornerShape(16.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         options.forEachIndexed { idx, label ->
             val selected = idx == selectedIndex
@@ -388,14 +389,14 @@ fun MbSegmentedToggle(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(11.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(if (selected) MbColors.PureWhite else Color.Transparent)
                     .mbClickable(pressedScale = 0.98f) { onSelect(idx) }
-                    .padding(vertical = 8.dp, horizontal = 6.dp),
+                    .padding(vertical = 10.dp, horizontal = 8.dp),
             ) {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.5.sp),
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (selected) MbColors.PureBlack else MbColors.TextSecondary,
                     maxLines = 1,

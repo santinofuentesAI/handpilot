@@ -215,6 +215,7 @@ class AgentOrchestrator(
         taskCategory: String = "general",
         maxSteps: Int = 6,
         attachmentPaths: List<String> = emptyList(),
+        initialTaint: TaintOrigin = TaintOrigin.TRUSTED_USER,
     ): Result<ThreadMessage> {
         setAvatarState(bot.id, "thinking")
         val recordedSteps = mutableListOf<AgentExecutionStep>()
@@ -352,9 +353,14 @@ class AgentOrchestrator(
                 imagePaths = h.attachmentPaths,
             )
         }
-        transcript += ChatTurnMessage("user", userPrompt, imagePaths = attachmentPaths)
+        val effectiveUserPrompt = if (PromptGuard.isUntrusted(initialTaint)) {
+            PromptGuard.wrapObservation("peer_input", userPrompt, initialTaint).wrappedText
+        } else {
+            userPrompt
+        }
+        transcript += ChatTurnMessage("user", effectiveUserPrompt, imagePaths = attachmentPaths)
 
-        var lastTaint = TaintOrigin.TRUSTED_USER
+        var lastTaint = initialTaint
         var finalText = ""
         var lastToolOutput = ""
         var sawHighRiskUntrusted = false

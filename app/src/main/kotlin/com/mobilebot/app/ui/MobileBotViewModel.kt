@@ -759,14 +759,21 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val botMap = bots.value.associateBy { it.id }
                 val targets = GroupCoordinator(botMap).resolveTargetBots(promptToSend, sessionBot.id)
-                for (bot in targets) {
+                targets.forEachIndexed { idx, bot ->
                     val sessionHistory = sessionManager.messagesForThread(sessionBot, threadId)
+                    // Isolate peer-bot handoffs (Hermit botInput taint) whenever another bot responds later in a group chain
+                    val turnTaint = if (idx > 0 || (bot.id != sessionBot.id && targets.size > 1)) {
+                        com.mobilebot.security.TaintOrigin.UNTRUSTED_BOT_INPUT
+                    } else {
+                        com.mobilebot.security.TaintOrigin.TRUSTED_USER
+                    }
                     val res = c.agentOrchestrator.runTurn(
                         threadId = threadId,
                         bot = bot,
                         userPrompt = promptToSend,
                         history = sessionHistory,
                         attachmentPaths = attachments,
+                        initialTaint = turnTaint,
                     )
                     res.fold(
                         onSuccess = { reply ->
@@ -981,6 +988,58 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
             val briefing = IdleReflectionWorker.generateBriefingNow(app)
             _morningBriefing.value = briefing
         }
+    }
+
+    fun showMorningBriefingInChat() {
+        val bot = currentBot()
+        val threadId = resolveActiveThreadId(bot)
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<com.mobilebot.app.MobileBotApplication>()
+            val briefing = IdleReflectionWorker.generateBriefingNow(app)
+            _morningBriefing.value = briefing
+            appendPersistedMessage(
+                bot,
+                ThreadMessage(
+                    threadId = threadId,
+                    senderId = "user",
+                    senderName = "Tú",
+                    isUser = true,
+                    content = "Dame el resumen de mi día",
+                ),
+            )
+            appendPersistedMessage(
+                bot,
+                ThreadMessage(
+                    threadId = threadId,
+                    senderId = bot.id,
+                    senderName = bot.name,
+                    isUser = false,
+                    content = briefing,
+                ),
+            )
+        }
+    }
+
+    fun exportBotAgentCardJson(botId: String): String {
+        val bot = bots.value.firstOrNull { it.id == botId } ?: currentBot()
+        val toolSpecs = c.allTools.map { it.spec }
+        return com.mobilebot.agent.AgentCardGenerator.toA2a1Json(bot, toolSpecs)
+    }
+
+    fun buildDeviceDiagnosticReport(): String {
+        val p = _deviceProfile.value
+        val activeBot = currentBot()
+        val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "desconocida"
+        val tps = lastTokensPerSec.value
+        return buildString {
+            appendLine("MobileBot Diagnóstico Rápido")
+            appendLine("• Dispositivo: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} (Android ${android.os.Build.VERSION.RELEASE})")
+            appendLine("• Procesador ABI: $abi · Núcleos: ${p.cpu.coreCount} · ARM dotprod: ${if (p.cpu.hasArmDotProd) "Sí (acelerado ✓)" else "Estándar"}")
+            appendLine("• Memoria RAM: ${p.memory.totalRamMb} MB total (${p.memory.availableRamMb} MB libres) · Nivel: ${p.constraints.tier.name}")
+            appendLine("• Bot activo: ${activeBot.name} · Modelo: ${activeBot.brainConfig.localModelId}")
+            appendLine("• Modelos instalados: ${installedModelIds.value.size} · Última velocidad: ${if (tps > 0.2) "%.1f tok/s".format(tps) else "sin medir aún"}")
+            appendLine("• Privacidad: 100% local · Telemetría: 0")
+        }.trim()
     }
 
     fun revokeBotToolApproval(botId: String, toolName: String) {

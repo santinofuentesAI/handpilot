@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -32,6 +33,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -59,12 +62,15 @@ fun LearningAndSecurityScreen(vm: MobileBotViewModel) {
     val personalMemories by vm.personalMemories.collectAsState()
     val bots by vm.bots.collectAsState()
     val selectedBotId by vm.selectedBotId.collectAsState()
+    val profile by vm.deviceProfile.collectAsState()
+    val clipboard = LocalClipboardManager.current
 
     val activeBot = bots.firstOrNull { it.id == selectedBotId } ?: bots.first()
     val pendingFailures = journalEntries.count { !it.reflected }
 
     var feedbackText by remember { mutableStateOf("") }
     var feedbackSavedNotice by remember { mutableStateOf<String?>(null) }
+    var diagnosticCopiedNotice by remember { mutableStateOf(false) }
     var injectionTestInput by remember { mutableStateOf("") }
     var urlCheckInput by remember { mutableStateOf("") }
     var auditFilter by remember { mutableStateOf("ALL") }
@@ -109,9 +115,9 @@ fun LearningAndSecurityScreen(vm: MobileBotViewModel) {
                 MbSectionHeader(
                     title = "Escudo de Ciberseguridad",
                     subtitle = "Tus datos, chats, PDFs y claves viven cifrados solo en este celular.",
-                    trailing = { MbBadge(text = "6/6 Activo", color = MbColors.Success) },
+                    trailing = { MbBadge(text = "7/7 Activo", color = MbColors.Success) },
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     listOf(
                         "Almacenamiento cifrado local AndroidKeyStore AES-GCM (allowBackup desactivado)",
                         "Registro de auditoría encadenado con SHA-256 (detecta alteraciones)",
@@ -119,16 +125,73 @@ fun LearningAndSecurityScreen(vm: MobileBotViewModel) {
                         "Defensa anti-Prompt Injection y caracteres Unicode ocultos",
                         "Bloqueo anti-SSRF, HTTP inseguro y enlaces de phishing",
                         "Confirmación biométrica (huella/PIN) ligada al hash de argumentos",
+                        "Aislamiento entre bots: un bot externo no puede activar acciones sin tu permiso",
                     ).forEach { check ->
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
                         ) {
-                            Icon(Icons.Rounded.Check, contentDescription = null, tint = MbColors.Success, modifier = Modifier.size(14.dp))
-                            Text(check, fontSize = 12.sp, color = MbColors.TextSecondary)
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = MbColors.Success, modifier = Modifier.padding(top = 2.dp).size(16.dp))
+                            Text(check, fontSize = 13.5.sp, lineHeight = 19.sp, color = MbColors.TextSecondary)
                         }
                     }
                 }
+            }
+        }
+
+        // Beginner-friendly Hardware Check Card (hermit doctor style)
+        item {
+            val totalGb = "%.1f".format(profile.memory.totalRamMb / 1024f)
+            val freeMb = profile.memory.availableRamMb
+            val accelLabel = if (profile.cpu.hasArmDotProd) "Acelerada ✓" else "Estándar"
+            val speedBadgeColor = if (freeMb >= 1800L) MbColors.Success else MbColors.Warning
+            val plainTip = when {
+                freeMb >= 2200L -> "Tienes buena memoria libre para chatear rápido o crear imágenes sin cerrar otras apps."
+                freeMb >= 1200L -> "Ideal para respuestas rápidas con modelos ligeros (Bonsai 1.7B o Qwen 0.8B)."
+                else -> "Memoria justa en este momento: cierra apps pesadas o usa un modelo ultra ligero para más fluidez."
+            }
+            MbCard {
+                MbSectionHeader(
+                    title = "Comprobar mi teléfono",
+                    subtitle = "Estado fácil de entender para saber qué modelos corren mejor en tu equipo.",
+                    trailing = { MbBadge(text = "${freeMb} MB libres", color = speedBadgeColor) },
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "• Memoria del equipo: $totalGb GB totales · $freeMb MB disponibles ahora",
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
+                        color = MbColors.TextPrimary,
+                    )
+                    Text(
+                        "• Velocidad de procesador ARM64: $accelLabel",
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
+                        color = MbColors.TextSecondary,
+                    )
+                    Text(
+                        plainTip,
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
+                        color = MbColors.TextSecondary,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                MbSecondaryButton(
+                    text = if (diagnosticCopiedNotice) "Diagnóstico copiado al portapapeles ✓" else "Copiar diagnóstico",
+                    leadingIcon = {
+                        Icon(
+                            Icons.Outlined.ContentCopy,
+                            contentDescription = null,
+                            tint = MbColors.TextPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    onClick = {
+                        clipboard.setText(AnnotatedString(vm.buildDeviceDiagnosticReport()))
+                        diagnosticCopiedNotice = true
+                    },
+                )
             }
         }
 

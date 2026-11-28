@@ -40,6 +40,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,6 +77,8 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
 
     val selectedBot = bots.firstOrNull { it.id == selectedId } ?: bots.first()
     val selectedTheme = themes[selectedBot.id] ?: BotAvatarTheme()
+    val clipboard = LocalClipboardManager.current
+    var shareFeedback by remember { mutableStateOf<String?>(null) }
 
     var showAdvancedBot by remember { mutableStateOf(false) }
     var confirmDeleteBot by remember { mutableStateOf(false) }
@@ -198,28 +202,40 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     MbSecondaryButton(
-                        text = "Colores y forma",
-                        leadingIcon = { Icon(Icons.Rounded.Palette, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp)) },
+                        text = "Apariencia",
+                        leadingIcon = { Icon(Icons.Rounded.Palette, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(17.dp)) },
                         onClick = { openAvatarStudio = true },
                         modifier = Modifier.weight(1f),
                     )
                     MbSecondaryButton(
                         text = "Duplicar",
-                        leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
+                        leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp)) },
                         onClick = { vm.duplicateBot(selectedBot.id) },
                     )
                     if (selectedBot.id != "mobile_bot" && bots.size > 1) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
                                 .background(MbColors.SurfaceSoft)
                                 .mbClickable { confirmDeleteBot = true },
                         ) {
-                            Icon(Icons.Outlined.Delete, contentDescription = "Eliminar", tint = MbColors.TextSecondary, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.Delete, contentDescription = "Eliminar", tint = MbColors.TextSecondary, modifier = Modifier.size(20.dp))
                         }
                     }
+                }
+                MbSecondaryButton(
+                    text = "Compartir ficha del asistente (A2A)",
+                    leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp)) },
+                    onClick = {
+                        clipboard.setText(AnnotatedString(vm.exportBotAgentCardJson(selectedBot.id)))
+                        shareFeedback = "Ficha de ${selectedBot.name} copiada al portapapeles (sin claves ni datos privados)"
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                shareFeedback?.let { msg ->
+                    Text(msg, fontSize = 13.sp, color = MbColors.Success)
                 }
 
                 Text("Estilo rápido", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = MbColors.TextSecondary)

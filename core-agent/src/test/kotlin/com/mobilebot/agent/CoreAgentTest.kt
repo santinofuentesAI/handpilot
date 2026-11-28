@@ -816,5 +816,21 @@ class CoreAgentTest {
         // Simple general questions must select 0 tools so the LLM responds directly without GBNF/tool overhead
         val filtered = ToolFilter().selectTopTools("qué es Costa Rica?", sampleTools(), allowedToolNames = null, maxTools = 3)
         assertTrue(filtered.isEmpty())
+
+        // A2A 1.0 Agent Card generation preserves identity, capabilities & tool grants
+        val sampleBot = BotProfile(
+            id = "asistente",
+            name = "Mi Asistente",
+            role = "Ayuda diaria offline",
+            systemPrompt = "sys",
+            brainConfig = BotBrainConfig(mode = BrainMode.LOCAL_ONLY, localModelId = "bonsai-1.7b-q1_0"),
+            allowedTools = setOf("web_search"),
+        )
+        val a2aJson = AgentCardGenerator.toA2a1Json(sampleBot, sampleTools().map { it.spec })
+        assertTrue("\"protocolVersion\": \"1.0\"" in a2aJson)
+        assertTrue("\"onDeviceOnly\": true" in a2aJson)
+        assertTrue("\"botInputTaintIsolation\": true" in a2aJson)
+        assertTrue("\"web_search\"" in a2aJson)
+        assertTrue("\"run_shell\"" !in a2aJson)
     }
 }

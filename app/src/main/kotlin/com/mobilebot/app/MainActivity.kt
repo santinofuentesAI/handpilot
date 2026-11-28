@@ -157,7 +157,7 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(60.dp)
+                        .height(68.dp)
                         .padding(horizontal = 10.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
@@ -176,12 +176,12 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                                         selectedTab = idx
                                     }
                                 }
-                                .padding(vertical = 5.dp),
+                                .padding(vertical = 6.dp),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .width(18.dp)
-                                    .height(2.5.dp)
+                                    .width(24.dp)
+                                    .height(3.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(if (active) MbColors.PureWhite else Color.Transparent),
                             )
@@ -190,12 +190,12 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                                 imageVector = if (active) tab.selectedIcon else tab.unselectedIcon,
                                 contentDescription = tab.label,
                                 tint = if (active) MbColors.PureWhite else MbColors.TextMuted,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(24.dp),
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(
                                 text = tab.label,
-                                fontSize = 11.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (active) MbColors.PureWhite else MbColors.TextMuted,
                                 maxLines = 1,
