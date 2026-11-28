@@ -812,5 +812,9 @@ class CoreAgentTest {
         assertTrue(com.mobilebot.runtime.ModelCatalog.defaultModels.any { it.id == "qwen3.5-0.8b-q4km" })
         assertTrue(com.mobilebot.runtime.ModelCatalog.defaultModels.any { it.id == "llama-3.2-1b-q4km" })
         assertTrue(llama3Prompt.backendName == "local_llama_cpp")
+
+        // Simple general questions must select 0 tools so the LLM responds directly without GBNF/tool overhead
+        val filtered = ToolFilter().selectTopTools("qué es Costa Rica?", sampleTools(), allowedToolNames = null, maxTools = 3)
+        assertTrue(filtered.isEmpty())
     }
 }

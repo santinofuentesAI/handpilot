@@ -46,9 +46,11 @@ class ToolFilter {
         maxTools: Int = 5,
     ): List<AgentTool> {
         val eligible = if (allowedToolNames == null) allTools else allTools.filter { it.spec.name in allowedToolNames }
+        if (isPureGeneralOrChatPrompt(userPrompt)) return emptyList()
         if (eligible.size <= maxTools) return eligible
 
         val queryTokens = tokenize(userPrompt)
+        val lowerPrompt = userPrompt.lowercase().trim()
         val scored = eligible
             .map { tool ->
                 val haystack = buildString {
@@ -57,9 +59,10 @@ class ToolFilter {
                     append(tool.spec.keywords.joinToString(" "))
                 }
                 val docTokens = tokenize(haystack)
-                val overlap = queryTokens.count { q -> docTokens.any { d -> d.startsWith(q) || q.startsWith(d) } }
-                val exactNameBoost = if (tool.spec.name.lowercase() in userPrompt.lowercase()) 4 else 0
+                val overlap = queryTokens.count { q -> docTokens.any { d -> d == q || (q.length >= 4 && d.startsWith(q)) || (d.length >= 4 && q.startsWith(d)) } }
+                val exactNameBoost = if (tool.spec.name.lowercase() in lowerPrompt) 4 else 0
                 val calcBoost = if (tool.spec.name == "code_calc" && looksLikeComputeOrVerify(userPrompt)) 6 else 0
+                val shellBoost = if (tool.spec.name == "shell_exec" && (lowerPrompt == "ls" || lowerPrompt == "pwd" || lowerPrompt.startsWith("ls ") || lowerPrompt.startsWith("cat "))) 6 else 0
                 val imgBoost = if (tool.spec.name == "generate_image" && looksLikeImageGen(userPrompt)) 7 else 0
                 val reminderBoost = if (tool.spec.name == "create_reminder" && looksLikeReminder(userPrompt)) 8 else 0
                 val urlSafetyBoost = if (tool.spec.name == "check_url_safety" && looksLikeUrlSafetyCheck(userPrompt)) 8 else 0
@@ -70,13 +73,42 @@ class ToolFilter {
                 val memoryBoost = if (tool.spec.name in setOf("save_personal_memory", "recall_personal_memory", "forget_personal_memory") && looksLikePersonalMemoryRequest(userPrompt)) 8 else 0
                 val calAddBoost = if (tool.spec.name == "add_calendar_event" && looksLikeCalendarAddRequest(userPrompt)) 8 else 0
                 val replyBoost = if (tool.spec.name == "reply_notification" && looksLikeReplyNotificationRequest(userPrompt)) 8 else 0
-                tool to (overlap + exactNameBoost + calcBoost + imgBoost + reminderBoost + urlSafetyBoost + slidesBoost + workspaceBoost + calendarBoost + notifBoost + memoryBoost + calAddBoost + replyBoost)
+                val totalScore = overlap + exactNameBoost + calcBoost + shellBoost + imgBoost + reminderBoost + urlSafetyBoost + slidesBoost + workspaceBoost + calendarBoost + notifBoost + memoryBoost + calAddBoost + replyBoost
+                tool to totalScore
             }
-            .filter { it.second > 0 }
+            .filter { it.second >= 2 }
             .sortedByDescending { it.second }
             .take(maxTools)
             .map { it.first }
         return scored
+    }
+
+    private fun isPureGeneralOrChatPrompt(prompt: String): Boolean {
+        val lower = prompt.lowercase().trim()
+        if (lower.isBlank()) return true
+        val toolActionCues = listOf(
+            "pdf", "libro", "epub", "apunte", "archivo", "carpeta", "nota", "workspace",
+            "calendario", "agenda", "evento", "cita", "recordatorio", "recuérdame", "recuerdame", "alarma",
+            "notificacion", "notificación", "whatsapp", "telegram", "respóndele", "respondele",
+            "imagen", "dibuja", "ilustra", "logo", "presentación", "presentacion", "diapositiva",
+            "recuerda que", "qué recuerdas", "que recuerdas", "olvida ", "memoria",
+            "http://", "https://", "www.", "busca en internet", "deepsearch",
+            "js:", "json", "shell", "terminal", "ls ", "pwd", "cat ",
+            "calcula", "porcentaje", "descuento", "propina", "iva", "dividir", "repartir",
+            "préstamo", "prestamo", "cuota", "imc", "primo", "promedio", "media", "mediana",
+            "contraseña", "contrasena", "password", "aleatorio", "dado", "moneda", "ocr",
+        )
+        if (toolActionCues.any { it in lower }) return false
+        if (Regex("[0-9]+\\s*[+\\-*/^%()]").containsMatchIn(lower)) return false
+        if (looksLikeComputeOrVerify(prompt)) return false
+        val generalPrefixes = listOf(
+            "qué es ", "que es ", "quién es ", "quien es ", "quién fue ", "quien fue ",
+            "dónde está ", "donde esta ", "dónde queda ", "donde queda ",
+            "explícame ", "explicame ", "cuéntame ", "cuentame ", "háblame ", "hablame ",
+            "por qué ", "por que ", "cómo funciona ", "como funciona ", "define ",
+            "hola", "buenos días", "buenos dias", "buenas tardes", "buenas noches", "cómo estás", "como estas",
+        )
+        return generalPrefixes.any { lower.startsWith(it) || it in lower }
     }
 
     /**
@@ -196,8 +228,19 @@ class ToolFilter {
     private fun tokenize(text: String): Set<String> =
         text.lowercase()
             .split(Regex("[^a-z0-9áéíóúñ]+"))
-            .filter { it.length >= 2 }
+            .filter { it.length >= 3 && it !in STOP_WORDS }
             .toSet()
+
+    companion object {
+        private val STOP_WORDS = setOf(
+            "que", "qué", "como", "cómo", "para", "por", "con", "sin", "sobre",
+            "los", "las", "una", "uno", "unos", "unas", "del", "este", "esta",
+            "esto", "eso", "esa", "quien", "quién", "donde", "dónde", "cual", "cuál",
+            "cuando", "cuándo", "porque", "porqué", "son", "era", "fue", "hay",
+            "hola", "dime", "puedes", "quiero", "sabes", "tiene", "tienen",
+            "the", "and", "for", "with", "what", "how", "who", "where", "when",
+        )
+    }
 }
 
 /**
