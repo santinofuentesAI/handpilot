@@ -330,6 +330,9 @@ object StarterLocalAssistant {
         // 17.5 Everyday conversational Spanish (especially natural during local Voice Call mode)
         tryConversationalSpanish(lower)?.let { return it }
 
+        // 17.6 General knowledge & varied everyday questions in preinstalled starter mode
+        tryGeneralKnowledgeAnswer(lastUser, lower)?.let { return it }
+
         // 18. Anti-hallucination grounded response (warm, helpful, local-first)
         val isGreetingOrHelp = listOf("hola", "buenas", "hey", "hi", "que tal", "qué tal", "ayuda", "que puedes hacer", "qué puedes hacer", "en que eres bueno", "en qué eres bueno")
             .any { it in lower }
@@ -337,14 +340,14 @@ object StarterLocalAssistant {
             if (isGreetingOrHelp) {
                 append("¡Hola! Estoy listo para ayudarte **100% sin internet**.\n\n")
             } else {
-                append("Para **no inventar respuestas**, en modo ligero solo respondo con código verificado, tus archivos y herramientas locales.\n\n")
+                append("Ahora mismo estás usando el **Asistente Preinstalado (0 MB)**, optimizado para herramientas locales sin inventar datos.\n\n")
+                append("Para responder **cualquier pregunta abierta** (cultura general, historia, ciencia, redacción libre) 100% sin internet, descarga un modelo compacto en **Ajustes → Modelos** (ej. **Bonsai 1.7B · 236 MB**, **Qwen3.5 0.8B · 507 MB** o **Llama 3.2 1B · 770 MB**). Si tienes internet, también puedes escribir `busca en internet: $lastUser`.\n\n")
             }
-            append("**Prueba cualquiera de estas acciones reales ahora mismo:**\n")
+            append("**Mientras tanto, puedes pedirme:**\n")
             append("• **Recordatorios y PDF:** `recuérdame en 15 minutos llamar a casa` · `crea una presentación sobre IA: historia, usos, futuro`.\n")
             append("• **Cálculos con código real:** `500 menos 15%` · `dividir 1200 entre 4 con 10% propina` · `interés compuesto 10000 al 12% por 5 años`.\n")
             append("• **Seguridad y utilidades:** `¿es seguro https://ejemplo.com?` · `genera una contraseña segura de 16 caracteres` · `cuántos días faltan para 2026-12-31`.\n")
-            append("• **Notas, PDFs y fotos:** `guarda una nota: comprar café`, o toca 📄 / 🖼 abajo para analizar documentos y fotos.\n\n")
-            append("Para conversación abierta sobre cualquier tema sin internet, instala **Qwen3 0.6B (378 MB)** o **Gemma 3 1B (769 MB)** en **Ajustes → Modelos**.")
+            append("• **Notas, PDFs y fotos:** `guarda una nota: comprar café`, o toca 📄 / 🖼 abajo para analizar documentos y fotos.")
         }
     }
 
@@ -373,6 +376,51 @@ object StarterLocalAssistant {
                 "¿Por qué la computadora fue al médico? Porque tenía un virus… pero tranquilo, yo corro 100% local y aislado en tu teléfono."
             else -> null
         }
+    }
+
+    private fun tryGeneralKnowledgeAnswer(lastUser: String, lower: String): String? {
+        val entries: List<Pair<List<String>, String>> = listOf(
+            listOf("costa rica") to
+                "**Costa Rica** es un país de América Central ubicado entre Nicaragua (al norte) y Panamá (al sur), con costas en el océano Pacífico y el mar Caribe.\n" +
+                "• **Capital:** San José · **Idioma:** Español · **Moneda:** Colón costarricense (CRC).\n" +
+                "• **Destaca por:** su democracia estable, haber abolido el ejército en 1948, su alta biodiversidad (~5–6% de la biodiversidad mundial en parques nacionales) y el lema *\"¡Pura Vida!\"*.",
+            listOf("méxico", "mexico") to
+                "**México** es un país de América del Norte que limita con Estados Unidos, Guatemala y Belice.\n" +
+                "• **Capital:** Ciudad de México (CDMX) · **Idioma:** Español · **Moneda:** Peso mexicano (MXN).\n" +
+                "• **Destaca por:** su historia milenaria (culturas maya, mexica/azteca, zapoteca), su gastronomía Patrimonio de la Humanidad y su diversidad geográfica.",
+            listOf("colombia") to
+                "**Colombia** es un país en el extremo noroccidental de América del Sur con costas en el Pacífico y el Caribe.\n" +
+                "• **Capital:** Bogotá · **Idioma:** Español · **Moneda:** Peso colombiano (COP).\n" +
+                "• **Destaca por:** su café, biodiversidad andina y amazónica, y su riqueza cultural y musical.",
+            listOf("argentina") to
+                "**Argentina** es un país en el extremo sur de América del Sur (Cono Sur).\n" +
+                "• **Capital:** Buenos Aires · **Idioma:** Español · **Moneda:** Peso argentino (ARS).\n" +
+                "• **Destaca por:** la cordillera de los Andes, la Patagonia, el tango y su tradición literaria y futbolística.",
+            listOf("españa", "espana") to
+                "**España** es un país situado en el suroeste de Europa, ocupando la mayor parte de la península ibérica.\n" +
+                "• **Capital:** Madrid · **Moneda:** Euro (EUR).\n" +
+                "• **Destaca por:** su patrimonio histórico, gastronomía, arte y ser cuna del idioma español.",
+            listOf("inteligencia artificial", "qué es ia", "que es ia", "qué es la ia", "que es la ia") to
+                "La **Inteligencia Artificial (IA)** es la rama de la computación que crea sistemas capaces de realizar tareas que suelen requerir inteligencia humana, como comprender texto, analizar imágenes, responder preguntas y automatizar decisiones.\n" +
+                "• En **MobileBot**, los modelos de IA corren **directamente en tu celular** (GGUF/llama.cpp) sin enviar tus datos a la nube.",
+            listOf("fotosíntesis", "fotosintesis") to
+                "La **fotosíntesis** es el proceso por el cual las plantas, algas y algunas bacterias usan la energía de la luz solar para convertir **agua (H₂O)** y **dióxido de carbono (CO₂)** en **glucosa** (energía) y **oxígeno (O₂)**.",
+            listOf("blockchain", "cadena de bloques") to
+                "Una **blockchain** (cadena de bloques) es un registro digital distribuido e inmutable donde las transacciones se agrupan en bloques enlazados criptográficamente y verificados por una red de nodos sin necesidad de un intermediario central.",
+            listOf("stellar", "xlm") to
+                "**Stellar (XLM)** es una red blockchain abierta diseñada para pagos digitales rápidos y de muy bajo costo (liquidación en ~3–5 segundos y comisiones de fracciones de centavo), ideal para transferencias y stablecoins como USDC.",
+            listOf("python") to
+                "**Python** es un lenguaje de programación de alto nivel, legible y multipropósito muy usado en ciencia de datos, automatización, desarrollo web e inteligencia artificial.",
+        )
+        val isQuestionLike = listOf("qué es", "que es", "quién es", "quien es", "dónde queda", "donde queda", "dónde está", "donde esta", "explícame", "explicame", "cuéntame sobre", "cuentame sobre", "háblame de", "hablame de", "define ")
+            .any { it in lower } || lastUser.trim().endsWith("?")
+        if (!isQuestionLike) return null
+        for ((keys, answer) in entries) {
+            if (keys.any { k -> Regex("\\b${Regex.escape(k)}\\b").containsMatchIn(lower) }) {
+                return answer
+            }
+        }
+        return null
     }
 
     // ---- Everyday Real-Tool Routers (Reminders, Link Safety, Slides PDF, Custom Skills) ----

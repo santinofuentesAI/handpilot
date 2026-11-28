@@ -296,9 +296,29 @@ class LocalSlotLlmBackend(
         if (lower.startsWith("gemma")) {
             return buildGemmaPrompt(messages, tools)
         }
+        if (lower.startsWith("llama-3")) {
+            return buildLlama3Prompt(messages, tools)
+        }
         val chatMl = buildChatMlPrompt(messages, tools)
-        // Skip empty reasoning chains on Qwen3 0.6B/1.7B so mobile phones respond 3-4x faster
-        return if (lower.startsWith("qwen3")) "${chatMl}<think>\n\n</think>\n" else chatMl
+        // Skip empty reasoning chains on Qwen3/Qwen3.5/Bonsai so mobile phones respond 3-4x faster
+        return if (lower.startsWith("qwen3") || "bonsai" in lower) "${chatMl}<think>\n\n</think>\n" else chatMl
+    }
+
+    private fun buildLlama3Prompt(messages: List<ChatTurnMessage>, tools: List<AgentToolSpec>): String = buildString {
+        append("<|begin_of_text|>")
+        for (msg in messages) {
+            append("<|start_header_id|>").append(msg.role).append("<|end_header_id|>\n\n")
+            if (msg.role == "system" && tools.isNotEmpty()) {
+                append(msg.content).append("\n\nHerramientas (<tool_call>{\"name\":...,\"arguments\":{...}}</tool_call>):\n")
+                for (t in tools) {
+                    append(formatCompactToolLine(t)).append('\n')
+                }
+            } else {
+                append(msg.content)
+            }
+            append("<|eot_id|>")
+        }
+        append("<|start_header_id|>assistant<|end_header_id|>\n\n")
     }
 
     private fun formatCompactToolLine(t: AgentToolSpec): String {

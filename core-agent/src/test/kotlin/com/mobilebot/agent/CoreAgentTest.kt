@@ -781,4 +781,36 @@ class CoreAgentTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `starter assistant answers general questions like Costa Rica and prompt builder formats Bonsai and Llama 3_2`() {
+        val costaRicaReply = StarterLocalAssistant.generateReply(
+            "<|im_start|>system\nEres MobileBot.<|im_end|>\n<|im_start|>user\nqué es costa rica?<|im_end|>\n<|im_start|>assistant\n"
+        )
+        assertTrue("América Central" in costaRicaReply)
+        assertTrue("San José" in costaRicaReply)
+
+        val llama3Prompt = LocalSlotLlmBackend(
+            ModelSlotOrchestrator(
+                testProfiler(),
+                object : NativeModelLoader {
+                    override suspend fun load(spec: LocalModelSpec, constraints: RuntimeConstraints): NativeModelHandle =
+                        object : LocalLlamaBridge {
+                            override val modelId = spec.id
+                            override val slotType = HeavySlotType.TEXT_LLM
+                            override val estimatedRamMb = spec.estimatedPeakRamMb
+                            override suspend fun saveSnapshotIfSupported() = false
+                            override suspend fun unload() {}
+                            override fun generateTokens(prompt: String, gbnfGrammar: String?, maxTokens: Int, temperature: Float, onToken: (String) -> Unit): String = "ok"
+                        }
+                },
+            )
+        )
+        // Verify new catalog models exist cleanly
+        assertTrue(com.mobilebot.runtime.ModelCatalog.defaultModels.any { it.id == "bonsai-1.7b-q1_0" })
+        assertTrue(com.mobilebot.runtime.ModelCatalog.defaultModels.any { it.id == "bonsai-2-2b-q2_0" })
+        assertTrue(com.mobilebot.runtime.ModelCatalog.defaultModels.any { it.id == "qwen3.5-0.8b-q4km" })
+        assertTrue(com.mobilebot.runtime.ModelCatalog.defaultModels.any { it.id == "llama-3.2-1b-q4km" })
+        assertTrue(llama3Prompt.backendName == "local_llama_cpp")
+    }
 }

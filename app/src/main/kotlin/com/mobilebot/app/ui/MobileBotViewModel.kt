@@ -1744,7 +1744,12 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                 _downloadProgress.update { it - spec.id }
                 _downloadStatus.update { it + (spec.id to "Instalado ✓") }
                 refreshInstalledModels()
-                if (autoActivate) {
+                val activeBot = bots.value.firstOrNull { it.id == _selectedBotId.value } ?: bots.value.firstOrNull()
+                val shouldAutoActivate = autoActivate || (
+                    spec.modality == ModelModality.TEXT_LLM &&
+                        activeBot?.brainConfig?.localModelId == ModelCatalog.starterTextModel().id
+                    )
+                if (shouldAutoActivate) {
                     activateModelForCurrentBot(spec)
                 } else {
                     _modelHubFeedback.value = "${spec.displayName} listo offline. Toca 'Activar' para usarlo."
