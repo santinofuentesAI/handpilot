@@ -19,6 +19,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -31,7 +36,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -83,7 +90,7 @@ fun RoutinesAndConnectorsScreen(vm: MobileBotViewModel) {
 
     Column(Modifier.fillMaxSize().background(MbColors.Bg)) {
         MbSegmentedToggle(
-            options = listOf("Rutinas", "MCP", "OAuth", "Android"),
+            options = listOf("Rutinas", "MCP", "OAuth", "Android", "Stellar"),
             selectedIndex = subTab,
             onSelect = { subTab = it },
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
@@ -412,6 +419,265 @@ fun RoutinesAndConnectorsScreen(vm: MobileBotViewModel) {
                     item { Spacer(Modifier.height(16.dp)) }
                 }
             }
+
+            4 -> {
+                StellarTestnetWalletTab(vm = vm)
+            }
         }
+    }
+}
+
+@Composable
+private fun StellarTestnetWalletTab(vm: MobileBotViewModel) {
+    val st by vm.stellarWalletState.collectAsState()
+    val clipboard = LocalClipboardManager.current
+    var importPubInput by remember { mutableStateOf("") }
+    var importSecInput by remember { mutableStateOf("") }
+    var showImportForm by remember { mutableStateOf(false) }
+    var confirmDeleteWallet by remember { mutableStateOf(false) }
+    var limitInput by remember(st.maxUsdcPerTx) { mutableStateOf(st.maxUsdcPerTx.toInt().toString()) }
+    var receiveAmtInput by remember { mutableStateOf("5.00") }
+    var receiveMemoInput by remember { mutableStateOf("Prueba HandPilot") }
+    var generatedSep7Uri by remember { mutableStateOf<String?>(null) }
+    var localNotice by remember { mutableStateOf<String?>(null) }
+
+    if (confirmDeleteWallet) {
+        MbConfirmDialog(
+            title = "Eliminar wallet Testnet",
+            message = "¿Quitar la wallet Stellar de este teléfono y borrar su clave de AndroidKeyStore?",
+            confirmText = "Eliminar",
+            onConfirm = { vm.deleteStellarTestnetWallet() },
+            onDismiss = { confirmDeleteWallet = false },
+        )
+    }
+
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            MbCard(
+                containerColor = MbColors.SurfaceElevated,
+                borderColor = MbColors.Warning.copy(alpha = 0.45f),
+            ) {
+                MbSectionHeader(
+                    title = "Stellar Testnet · USDC (Fase temprana)",
+                    subtitle = "Conecta una wallet no-custodial en red de pruebas Testnet para consultar XLM/USDC, probar Friendbot y generar cobros SEP-0007 sin dinero real.",
+                    trailing = { MbBadge(text = "TESTNET", color = MbColors.Warning) },
+                )
+                Text(
+                    "• Tu clave privada (S...) nunca se envía al modelo de IA ni sale del dispositivo: se cifra localmente con AndroidKeyStore AES-256.\n" +
+                        "• Los bots solo pueden leer saldo si tú lo permites o preparar borradores bajo confirmación con huella.",
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = MbColors.TextSecondary,
+                )
+            }
+        }
+
+        (localNotice ?: st.statusMessage)?.let { msg ->
+            item {
+                MbCard(containerColor = MbColors.SurfaceElevated) {
+                    Text(msg, fontSize = 13.5.sp, color = MbColors.TextPrimary)
+                }
+            }
+        }
+
+        item {
+            MbCard {
+                MbSectionHeader(
+                    title = "Mi Wallet Stellar",
+                    subtitle = if (st.publicKey.isBlank()) "Crea una wallet en 1 toque o importa tu cuenta de Testnet." else "Cuenta activa lista para pruebas en Horizon Testnet.",
+                    trailing = {
+                        if (st.hasSecretInKeystore) {
+                            MbBadge(text = "Keystore ✓", color = MbColors.Success)
+                        } else if (st.publicKey.isNotBlank()) {
+                            MbBadge(text = "Solo lectura", color = MbColors.TextSecondary)
+                        }
+                    },
+                )
+                if (st.publicKey.isBlank()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        MbPrimaryButton(
+                            text = "Crear wallet",
+                            onClick = { vm.createStellarTestnetWallet() },
+                            enabled = !st.isLoading,
+                            modifier = Modifier.weight(1f),
+                        )
+                        MbSecondaryButton(
+                            text = if (showImportForm) "Ocultar" else "Importar G...",
+                            onClick = { showImportForm = !showImportForm },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                } else {
+                    Text(
+                        st.publicKey,
+                        fontSize = 12.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MbColors.TextPrimary,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        MbSecondaryButton(
+                            text = "Copiar G...",
+                            leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null, tint = MbColors.TextPrimary) },
+                            onClick = {
+                                clipboard.setText(AnnotatedString(st.publicKey))
+                                localNotice = "Dirección pública Stellar copiada."
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        MbSecondaryButton(
+                            text = "Eliminar",
+                            onClick = { confirmDeleteWallet = true },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                if (showImportForm && st.publicKey.isBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    MbTextField(
+                        value = importPubInput,
+                        onValueChange = { importPubInput = it },
+                        placeholder = "Clave pública (G... 56 caracteres)",
+                    )
+                    MbTextField(
+                        value = importSecInput,
+                        onValueChange = { importSecInput = it },
+                        placeholder = "Clave secreta opcional (S... para firmar en el futuro)",
+                    )
+                    MbPrimaryButton(
+                        text = "Guardar cuenta Testnet",
+                        onClick = {
+                            vm.importStellarTestnetKeys(importPubInput, importSecInput)
+                            showImportForm = false
+                        },
+                    )
+                }
+            }
+        }
+
+        if (st.publicKey.isNotBlank()) {
+            item {
+                MbCard(containerColor = MbColors.SurfaceElevated) {
+                    MbSectionHeader(
+                        title = "Saldos en Vivo (Testnet)",
+                        subtitle = "Issuer USDC Testnet: GBBD47…3ZLLFLA5",
+                        trailing = {
+                            MbBadge(
+                                text = if (st.existsOnTestnet) "Activa" else "Sin fondear",
+                                color = if (st.existsOnTestnet) MbColors.Success else MbColors.Warning,
+                            )
+                        },
+                    )
+                    Text("• XLM (Testnet): ${st.xlmBalance}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                    Text("• USDC (Testnet): ${st.usdcBalance}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                    Text(
+                        "• Trustline USDC: ${if (st.hasUsdcTrustline) "Activa ✓" else "Pendiente (requiere 0.5 XLM de reserva en Stellar)"}",
+                        fontSize = 13.sp,
+                        color = MbColors.TextSecondary,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        MbSecondaryButton(
+                            text = "Actualizar",
+                            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null, tint = MbColors.TextPrimary) },
+                            onClick = { vm.refreshStellarTestnetBalances() },
+                            enabled = !st.isLoading,
+                            modifier = Modifier.weight(1f),
+                        )
+                        MbPrimaryButton(
+                            text = "XLM gratis (Friendbot)",
+                            onClick = { vm.fundStellarTestnetFaucet() },
+                            enabled = !st.isLoading,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
+            item {
+                MbCard {
+                    MbSectionHeader(
+                        title = "Configuración y Cobro SEP-0007",
+                        subtitle = "Controla qué pueden ver tus bots y genera enlaces de pago USDC en Testnet.",
+                        trailing = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = MbColors.Success) },
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Permitir que los bots lean saldo", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MbColors.TextPrimary)
+                            Text("Usado por la herramienta stellar_wallet_balance.", fontSize = 12.sp, color = MbColors.TextSecondary)
+                        }
+                        Switch(
+                            checked = st.allowAgentRead,
+                            onCheckedChange = { checked ->
+                                vm.updateStellarWalletSettings(limitInput.toDoubleOrNull() ?: st.maxUsdcPerTx, checked)
+                            },
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        MbTextField(
+                            value = limitInput,
+                            onValueChange = { limitInput = it },
+                            placeholder = "Límite máx USDC",
+                            modifier = Modifier.weight(1f),
+                        )
+                        MbSecondaryButton(
+                            text = "Guardar límite",
+                            onClick = {
+                                vm.updateStellarWalletSettings(limitInput.toDoubleOrNull() ?: 25.0, st.allowAgentRead)
+                            },
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MbTextField(
+                            value = receiveAmtInput,
+                            onValueChange = { receiveAmtInput = it },
+                            placeholder = "Monto USDC",
+                            modifier = Modifier.weight(1f),
+                        )
+                        MbTextField(
+                            value = receiveMemoInput,
+                            onValueChange = { receiveMemoInput = it },
+                            placeholder = "Memo",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    MbPrimaryButton(
+                        text = "Generar enlace de cobro USDC (SEP-0007)",
+                        onClick = {
+                            val amt = receiveAmtInput.toDoubleOrNull() ?: 5.0
+                            vm.buildStellarReceiveUri(amt, receiveMemoInput).fold(
+                                onSuccess = { uri ->
+                                    generatedSep7Uri = uri
+                                    clipboard.setText(AnnotatedString(uri))
+                                    localNotice = "Enlace SEP-0007 generado y copiado."
+                                },
+                                onFailure = { err -> localNotice = err.message },
+                            )
+                        },
+                    )
+                    generatedSep7Uri?.let { uri ->
+                        Text(uri, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = MbColors.TextSecondary)
+                    }
+                }
+            }
+
+            if (st.recentPayments.isNotEmpty()) {
+                item {
+                    MbCard {
+                        MbSectionHeader(title = "Últimos movimientos (Testnet)")
+                        st.recentPayments.forEach { p ->
+                            Text(
+                                "• ${p.amount} ${p.assetCode} (${p.type}) · ${p.createdAt.take(10)}",
+                                fontSize = 13.sp,
+                                color = MbColors.TextSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(16.dp)) }
     }
 }

@@ -784,7 +784,263 @@ class AppContainer(val app: Application) {
                 return ToolExecutionResult(spec.name, ok, msg)
             }
         },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "send_whatsapp_message",
+                description = "Abre WhatsApp con un mensaje listo para enviar a un número o contacto (requiere confirmación)",
+                category = ToolCategory.EXTERNAL_SEND,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("phone") { put("type", "string") }
+                        putJsonObject("message") { put("type", "string") }
+                    }
+                    put("required", kotlinx.serialization.json.buildJsonArray {
+                        add(kotlinx.serialization.json.JsonPrimitive("message"))
+                    })
+                },
+                keywords = listOf("whatsapp", "wa", "manda mensaje", "envia mensaje", "escribe por whatsapp"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val rawPhone = args["phone"]?.jsonPrimitive?.content.orEmpty()
+                val digits = rawPhone.filter { it.isDigit() }
+                val message = args["message"]?.jsonPrimitive?.content.orEmpty().trim()
+                if (message.isBlank()) {
+                    return ToolExecutionResult(spec.name, false, "Indica el mensaje que deseas preparar para WhatsApp.")
+                }
+                return runCatching {
+                    val encoded = java.net.URLEncoder.encode(message, "UTF-8")
+                    val intent = if (digits.length >= 7) {
+                        android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://wa.me/$digits?text=$encoded"),
+                        )
+                    } else {
+                        android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_TEXT, message)
+                            setPackage("com.whatsapp")
+                        }
+                    }.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { app.startActivity(intent) }.getOrElse {
+                        val fallback = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_TEXT, message)
+                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        app.startActivity(android.content.Intent.createChooser(fallback, "Enviar por WhatsApp").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    val target = if (digits.length >= 7) "+$digits" else "WhatsApp"
+                    ToolExecutionResult(spec.name, true, "Borrador abierto en $target: \"$message\"")
+                }.getOrElse { err ->
+                    ToolExecutionResult(spec.name, false, "No se pudo abrir WhatsApp: ${err.message}")
+                }
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "compose_email_draft",
+                description = "Prepara un borrador de correo en tu app de email (requiere confirmación)",
+                category = ToolCategory.EXTERNAL_SEND,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("to") { put("type", "string") }
+                        putJsonObject("subject") { put("type", "string") }
+                        putJsonObject("body") { put("type", "string") }
+                    }
+                },
+                keywords = listOf("correo", "email", "mail", "gmail", "redacta correo"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val to = args["to"]?.jsonPrimitive?.content.orEmpty().trim()
+                val subject = args["subject"]?.jsonPrimitive?.content.orEmpty().trim()
+                val body = args["body"]?.jsonPrimitive?.content.orEmpty().trim()
+                return runCatching {
+                    val intent = android.content.Intent(android.content.Intent.ACTION_SENDTO).apply {
+                        data = android.net.Uri.parse("mailto:$to")
+                        if (subject.isNotEmpty()) putExtra(android.content.Intent.EXTRA_SUBJECT, subject)
+                        if (body.isNotEmpty()) putExtra(android.content.Intent.EXTRA_TEXT, body)
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    app.startActivity(intent)
+                    ToolExecutionResult(spec.name, true, "Borrador de correo abierto (${to.ifBlank { "sin destinatario" }}).")
+                }.getOrElse { err ->
+                    ToolExecutionResult(spec.name, false, "No se encontró app de correo: ${err.message}")
+                }
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "open_maps_route",
+                description = "Abre una dirección o lugar en Google Maps / app de mapas del teléfono",
+                category = ToolCategory.WEB_NAVIGATE,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("query") { put("type", "string") }
+                    }
+                    put("required", kotlinx.serialization.json.buildJsonArray {
+                        add(kotlinx.serialization.json.JsonPrimitive("query"))
+                    })
+                },
+                keywords = listOf("mapa", "maps", "dirección", "direccion", "ruta", "cómo llego", "como llego", "ubicación", "ubicacion"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val query = args["query"]?.jsonPrimitive?.content.orEmpty().trim()
+                if (query.isBlank()) return ToolExecutionResult(spec.name, false, "Indica el lugar o dirección a buscar.")
+                return runCatching {
+                    val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+                    val geoIntent = android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse("geo:0,0?q=$encoded"),
+                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { app.startActivity(geoIntent) }.getOrElse {
+                        val webIntent = android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://www.google.com/maps/search/?api=1&query=$encoded"),
+                        ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        app.startActivity(webIntent)
+                    }
+                    ToolExecutionResult(spec.name, true, "Mapa abierto para: $query")
+                }.getOrElse { err ->
+                    ToolExecutionResult(spec.name, false, "No se pudo abrir el mapa: ${err.message}")
+                }
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "dial_phone_number",
+                description = "Abre el marcador telefónico con el número listo sin iniciar la llamada automáticamente",
+                category = ToolCategory.EXTERNAL_SEND,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("phone") { put("type", "string") }
+                    }
+                    put("required", kotlinx.serialization.json.buildJsonArray {
+                        add(kotlinx.serialization.json.JsonPrimitive("phone"))
+                    })
+                },
+                keywords = listOf("llama", "llamar", "marcar", "teléfono", "telefono"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val raw = args["phone"]?.jsonPrimitive?.content.orEmpty().trim()
+                val clean = raw.filter { it.isDigit() || it == '+' }
+                if (clean.length < 4) return ToolExecutionResult(spec.name, false, "Número telefónico inválido.")
+                return runCatching {
+                    val intent = android.content.Intent(
+                        android.content.Intent.ACTION_DIAL,
+                        android.net.Uri.parse("tel:$clean"),
+                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    app.startActivity(intent)
+                    ToolExecutionResult(spec.name, true, "Marcador abierto con el número $clean.")
+                }.getOrElse { err ->
+                    ToolExecutionResult(spec.name, false, "No se pudo abrir el marcador: ${err.message}")
+                }
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "stellar_wallet_balance",
+                description = "Consulta el saldo de XLM y USDC en Stellar Testnet de tu wallet local",
+                category = ToolCategory.SAFE_READ,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") { }
+                },
+                keywords = listOf("stellar", "usdc", "xlm", "wallet", "billetera", "saldo", "testnet"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val cfg = loadStellarWalletConfig()
+                if (!cfg.allowAgentBalanceRead) {
+                    return ToolExecutionResult(spec.name, false, "La lectura de saldos por agentes está desactivada en Conectores → Stellar.")
+                }
+                if (cfg.publicKey.isBlank()) {
+                    return ToolExecutionResult(spec.name, false, "Aún no creaste tu wallet Testnet. Ábrela en Conectores → Stellar.")
+                }
+                val snap = stellarClient.fetchAccountSnapshot(cfg.publicKey)
+                return snap.fold(
+                    onSuccess = { s ->
+                        if (!s.existsOnTestnet) {
+                            ToolExecutionResult(spec.name, true, "Wallet ${s.publicKey.take(8)}… aún sin fondos en Testnet. Toca 'Recargar XLM gratis (Friendbot)' en Conectores → Stellar.")
+                        } else {
+                            ToolExecutionResult(
+                                spec.name,
+                                true,
+                                "Stellar Testnet (${s.publicKey.take(8)}…${s.publicKey.takeLast(6)}):\n• XLM: ${s.xlmBalance}\n• USDC (Testnet): ${s.usdcBalance} (Trustline: ${if (s.hasUsdcTrustline) "Activa" else "Pendiente"})",
+                            )
+                        }
+                    },
+                    onFailure = { err ->
+                        ToolExecutionResult(spec.name, false, "Error consultando Stellar Testnet: ${err.message}")
+                    },
+                )
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "stellar_prepare_usdc_payment",
+                description = "Prepara un enlace seguro SEP-0007 (web+stellar:pay) en Testnet para USDC respetando tu límite máximo (requiere huella)",
+                category = ToolCategory.EXTERNAL_SEND,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("destination") { put("type", "string") }
+                        putJsonObject("amount_usdc") { put("type", "number") }
+                        putJsonObject("memo") { put("type", "string") }
+                    }
+                    put("required", kotlinx.serialization.json.buildJsonArray {
+                        add(kotlinx.serialization.json.JsonPrimitive("destination"))
+                        add(kotlinx.serialization.json.JsonPrimitive("amount_usdc"))
+                    })
+                },
+                keywords = listOf("stellar", "usdc", "pago", "envia", "envía", "transferir", "testnet"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val cfg = loadStellarWalletConfig()
+                val dest = args["destination"]?.jsonPrimitive?.content.orEmpty().trim()
+                val amt = args["amount_usdc"]?.jsonPrimitive?.content?.toDoubleOrNull() ?: 0.0
+                val memo = args["memo"]?.jsonPrimitive?.content.orEmpty()
+                return stellarClient.buildSep7UsdcPayUri(
+                    destination = dest,
+                    amountUsdc = amt,
+                    memo = memo,
+                    maxAllowedUsdc = cfg.maxUsdcPerTx,
+                ).fold(
+                    onSuccess = { uri ->
+                        ToolExecutionResult(
+                            spec.name,
+                            true,
+                            "Borrador SEP-0007 (Testnet USDC — sin dinero real):\n$uri\n(Verificado contra StrKey CRC-16 y límite <= ${cfg.maxUsdcPerTx} USDC).",
+                        )
+                    },
+                    onFailure = { err ->
+                        ToolExecutionResult(spec.name, false, err.message ?: "No se pudo preparar el pago Stellar Testnet.")
+                    },
+                )
+            }
+        },
     )
+
+    val stellarClient = com.mobilebot.ecosystem.StellarTestnetClient()
+
+    fun loadStellarWalletConfig(): com.mobilebot.ecosystem.StellarWalletConfig {
+        val raw = db.getSetting("stellar_wallet_config", "")
+        if (raw.isBlank()) return com.mobilebot.ecosystem.StellarWalletConfig()
+        return runCatching { persistJson.decodeFromString<com.mobilebot.ecosystem.StellarWalletConfig>(raw) }
+            .getOrDefault(com.mobilebot.ecosystem.StellarWalletConfig())
+    }
+
+    fun saveStellarWalletConfig(cfg: com.mobilebot.ecosystem.StellarWalletConfig) {
+        db.setSetting("stellar_wallet_config", persistJson.encodeToString(cfg))
+    }
 
     val customModelRegistry = com.mobilebot.app.data.CustomModelRegistry(
         db = db,

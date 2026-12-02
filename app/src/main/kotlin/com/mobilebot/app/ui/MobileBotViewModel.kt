@@ -2762,8 +2762,178 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
             .take(16)
     }
 
+    // Stellar Testnet Wallet (Early-stage USDC preview)
+    private val _stellarWalletState = MutableStateFlow(loadInitialStellarUiState())
+    val stellarWalletState: StateFlow<StellarWalletUiState> = _stellarWalletState.asStateFlow()
+
+    private fun loadInitialStellarUiState(): StellarWalletUiState {
+        val cfg = c.loadStellarWalletConfig()
+        val hasSecret = !c.keystoreVault.readSecret("stellar_testnet_secret").isNullOrBlank()
+        return StellarWalletUiState(
+            publicKey = cfg.publicKey,
+            hasSecretInKeystore = hasSecret,
+            maxUsdcPerTx = cfg.maxUsdcPerTx,
+            allowAgentRead = cfg.allowAgentBalanceRead,
+        )
+    }
+
+    fun createStellarTestnetWallet() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _stellarWalletState.update { it.copy(isLoading = true, statusMessage = "Creando llaves Ed25519 en Keystore...") }
+            val kp = com.mobilebot.ecosystem.StellarAddressCodec.generateKeypair()
+            c.keystoreVault.saveSecret("stellar_testnet_secret", kp.secretSeed)
+            val cfg = c.loadStellarWalletConfig().copy(publicKey = kp.publicKey)
+            c.saveStellarWalletConfig(cfg)
+            _stellarWalletState.update {
+                it.copy(
+                    publicKey = kp.publicKey,
+                    hasSecretInKeystore = true,
+                    existsOnTestnet = false,
+                    xlmBalance = "0.0000000",
+                    usdcBalance = "0.0000000",
+                    hasUsdcTrustline = false,
+                    recentPayments = emptyList(),
+                    isLoading = false,
+                    statusMessage = "Wallet creada y cifrada en AndroidKeyStore. Toca 'Recargar XLM gratis' para activarla en Testnet.",
+                )
+            }
+        }
+    }
+
+    fun importStellarTestnetKeys(publicKey: String, secretSeed: String) {
+        val cleanPub = publicKey.trim()
+        val cleanSec = secretSeed.trim()
+        if (!com.mobilebot.ecosystem.StellarAddressCodec.isValidPublicKey(cleanPub)) {
+            _stellarWalletState.update { it.copy(statusMessage = "La clave pública debe iniciar con G y tener 56 caracteres válidos.") }
+            return
+        }
+        if (cleanSec.isNotBlank() && !com.mobilebot.ecosystem.StellarAddressCodec.isValidSecretSeed(cleanSec)) {
+            _stellarWalletState.update { it.copy(statusMessage = "La clave secreta S... no es válida (verifica los 56 caracteres).") }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            if (cleanSec.isNotBlank()) {
+                c.keystoreVault.saveSecret("stellar_testnet_secret", cleanSec)
+            } else {
+                c.keystoreVault.deleteSecret("stellar_testnet_secret")
+            }
+            val cfg = c.loadStellarWalletConfig().copy(publicKey = cleanPub)
+            c.saveStellarWalletConfig(cfg)
+            _stellarWalletState.update {
+                it.copy(
+                    publicKey = cleanPub,
+                    hasSecretInKeystore = cleanSec.isNotBlank(),
+                    statusMessage = if (cleanSec.isNotBlank()) "Cuenta importada con clave cifrada en Keystore." else "Cuenta importada en modo solo-lectura.",
+                )
+            }
+            refreshStellarTestnetBalances()
+        }
+    }
+
+    fun deleteStellarTestnetWallet() {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.keystoreVault.deleteSecret("stellar_testnet_secret")
+            val cfg = c.loadStellarWalletConfig().copy(publicKey = "")
+            c.saveStellarWalletConfig(cfg)
+            _stellarWalletState.value = StellarWalletUiState(
+                maxUsdcPerTx = cfg.maxUsdcPerTx,
+                allowAgentRead = cfg.allowAgentBalanceRead,
+                statusMessage = "Wallet eliminada de este teléfono.",
+            )
+        }
+    }
+
+    fun refreshStellarTestnetBalances() {
+        val pub = _stellarWalletState.value.publicKey
+        if (pub.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _stellarWalletState.update { it.copy(isLoading = true, statusMessage = "Consultando Horizon Testnet...") }
+            c.stellarClient.fetchAccountSnapshot(pub).fold(
+                onSuccess = { snap ->
+                    _stellarWalletState.update {
+                        it.copy(
+                            existsOnTestnet = snap.existsOnTestnet,
+                            xlmBalance = snap.xlmBalance,
+                            usdcBalance = snap.usdcBalance,
+                            hasUsdcTrustline = snap.hasUsdcTrustline,
+                            recentPayments = snap.recentPayments,
+                            isLoading = false,
+                            statusMessage = if (snap.existsOnTestnet) {
+                                "Saldos actualizados desde Stellar Testnet."
+                            } else {
+                                "Cuenta aún sin activar en Testnet. Usa Friendbot para recibir 10,000 XLM gratis."
+                            },
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _stellarWalletState.update {
+                        it.copy(isLoading = false, statusMessage = "Error conectando con Testnet: ${err.message}")
+                    }
+                },
+            )
+        }
+    }
+
+    fun fundStellarTestnetFaucet() {
+        val pub = _stellarWalletState.value.publicKey
+        if (pub.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _stellarWalletState.update { it.copy(isLoading = true, statusMessage = "Solicitando XLM de prueba a Friendbot...") }
+            c.stellarClient.fundTestnetAccount(pub).fold(
+                onSuccess = { msg ->
+                    _stellarWalletState.update { it.copy(statusMessage = msg) }
+                    refreshStellarTestnetBalances()
+                },
+                onFailure = { err ->
+                    _stellarWalletState.update { it.copy(isLoading = false, statusMessage = err.message ?: "No se pudo fondear en Testnet.") }
+                },
+            )
+        }
+    }
+
+    fun updateStellarWalletSettings(maxUsdcPerTx: Double, allowAgentRead: Boolean) {
+        val safeLimit = maxUsdcPerTx.coerceIn(1.0, 5000.0)
+        val cfg = c.loadStellarWalletConfig().copy(
+            maxUsdcPerTx = safeLimit,
+            allowAgentBalanceRead = allowAgentRead,
+        )
+        c.saveStellarWalletConfig(cfg)
+        _stellarWalletState.update {
+            it.copy(
+                maxUsdcPerTx = safeLimit,
+                allowAgentRead = allowAgentRead,
+                statusMessage = "Configuración Stellar Testnet guardada.",
+            )
+        }
+    }
+
+    fun buildStellarReceiveUri(amountUsdc: Double, memo: String): Result<String> {
+        val st = _stellarWalletState.value
+        return c.stellarClient.buildSep7UsdcPayUri(
+            destination = st.publicKey,
+            amountUsdc = amountUsdc,
+            memo = memo,
+            maxAllowedUsdc = st.maxUsdcPerTx,
+        )
+    }
+
     override fun onCleared() {
         super.onCleared()
         voiceController.release()
     }
 }
+
+data class StellarWalletUiState(
+    val publicKey: String = "",
+    val hasSecretInKeystore: Boolean = false,
+    val existsOnTestnet: Boolean = false,
+    val xlmBalance: String = "0.0000000",
+    val usdcBalance: String = "0.0000000",
+    val hasUsdcTrustline: Boolean = false,
+    val maxUsdcPerTx: Double = 25.0,
+    val allowAgentRead: Boolean = true,
+    val recentPayments: List<com.mobilebot.ecosystem.StellarPaymentRecord> = emptyList(),
+    val isLoading: Boolean = false,
+    val statusMessage: String? = null,
+)

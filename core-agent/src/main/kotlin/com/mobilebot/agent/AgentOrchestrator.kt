@@ -783,6 +783,12 @@ class AgentOrchestrator(
         "recall_personal_memory" -> "Consultando tu memoria personal"
         "forget_personal_memory" -> "Olvidando dato de memoria"
         "add_calendar_event" -> "Agregando evento al calendario"
+        "send_whatsapp_message" -> "Preparando mensaje de WhatsApp"
+        "compose_email_draft" -> "Preparando borrador de correo"
+        "open_maps_route" -> "Abriendo ruta en Mapas"
+        "dial_phone_number" -> "Abriendo marcador telefónico"
+        "stellar_wallet_balance" -> "Consultando wallet Stellar Testnet"
+        "stellar_prepare_usdc_payment" -> "Preparando pago USDC Testnet"
         "reply_notification" -> "Enviando respuesta autorizada"
         else -> "Ejecutando $toolName"
     }
