@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MobileBot"
+rootProject.name = "HandPilot"
 
 include(
     ":core-runtime",

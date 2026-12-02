@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/assets/mobilebot-hero-banner.png" alt="MobileBot — Local-First Autonomous AI for Android" width="100%" />
+<img src="docs/assets/handpilot-hero-banner.png" alt="HandPilot — Local-First Autonomous AI for Android" width="100%" />
 
-# MobileBot
+# HandPilot
 
 **Agente de IA autónomo 100% local-first para teléfonos Android de 4 a 8 GB de RAM.**  
 Chat OLED minimalista · Estudio de PDFs/EPUBs offline con citas por página · Difusión real de imágenes on-device (`stable-diffusion.cpp`) · Avatares procedurales interactivos.
@@ -12,25 +12,25 @@ Chat OLED minimalista · Estudio de PDFs/EPUBs offline con citas por página · 
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
 [![C++20 NDK](https://img.shields.io/badge/C%2B%2B20-llama.cpp%20%2B%20sd.cpp-00599C?style=for-the-badge&logo=cplusplus&logoColor=white)](https://github.com/ggml-org/llama.cpp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/santinofuentesAI/mobilebot?style=for-the-badge&color=10B981&label=Descargar%20APK)](https://github.com/santinofuentesAI/mobilebot/releases/latest)
+[![Release](https://img.shields.io/github/v/release/santinofuentesAI/handpilot?style=for-the-badge&color=10B981&label=Descargar%20APK)](https://github.com/santinofuentesAI/handpilot/releases/latest)
 
 <br />
 
-### [⬇️ Descargar MobileBot v0.1.0 APK (Android ARM64)](https://github.com/santinofuentesAI/mobilebot/releases/latest)
+### [⬇️ Descargar HandPilot v0.1.0 APK (Android ARM64)](https://github.com/santinofuentesAI/handpilot/releases/latest)
 
 </div>
 
 ---
 
 <div align="center">
-  <img src="docs/assets/mobilebot-architecture-bento.png" alt="MobileBot On-Device Architecture — RAG, Code Sandbox, Local Vision & Model Hub" width="100%" />
+  <img src="docs/assets/mobilebot-architecture-bento.png" alt="HandPilot On-Device Architecture — RAG, Code Sandbox, Local Vision & Model Hub" width="100%" />
 </div>
 
 ---
 
-## ¿Por qué MobileBot?
+## ¿Por qué HandPilot?
 
-La mayoría de asistentes de IA dependen de suscripciones mensuales en la nube, suben tus documentos privados a servidores externos o exigen equipos de gama ultra-alta. **MobileBot** está diseñado desde cero para funcionar **directamente en tu celular (4–8 GB de RAM)** con arquitectura modular en Kotlin + Jetpack Compose + C++20 NDK:
+La mayoría de asistentes de IA dependen de suscripciones mensuales en la nube, suben tus documentos privados a servidores externos o exigen equipos de gama ultra-alta. **HandPilot** está diseñado desde cero para funcionar **directamente en tu celular (4–8 GB de RAM)** con arquitectura modular en Kotlin + Jetpack Compose + C++20 NDK:
 
 - **Cero alucinación en documentos y herramientas:** el asistente local integrado responde sobre tus PDFs/EPUBs con **citas verificadas por página**, ejecuta cálculos exactos en sandbox y nunca inventa hechos cuando no tiene evidencia.
 - **Privacidad total en SQLite:** tus conversaciones, biblioteca RAG, aprendizajes, reglas y auditoría viven exclusivamente en el almacenamiento local del dispositivo.
@@ -122,8 +122,8 @@ flowchart LR
 
 ## Descarga e Instalación Rápida (Sin compilar)
 
-1. Ve a [**Releases → MobileBot v0.1.0**](https://github.com/santinofuentesAI/mobilebot/releases/latest).
-2. Descarga **`MobileBot-v0.1.0-arm64-v8a.apk`** (recomendado para casi todos los teléfonos Android modernos) o **`MobileBot-v0.1.0-universal.apk`** si usas emulador `x86_64`.
+1. Ve a [**Releases → HandPilot**](https://github.com/santinofuentesAI/handpilot/releases/latest).
+2. Descarga **`HandPilot-arm64-v8a.apk`** (recomendado para casi todos los teléfonos Android modernos) o **`MobileBot-v0.1.0-universal.apk`** si usas emulador `x86_64`.
 3. Abre el APK en tu celular y acepta instalar aplicaciones de fuentes desconocidas.
 4. *(Opcional)* Dentro de la app, ve a **Ajustes → Modelos** para descargar modelos offline (por ejemplo **Qwen3 0.6B** · 378 MB o **SDXS-512** · 651 MB) o úsala desde el primer segundo con el asistente integrado, cálculo JS, visión/OCR ML Kit y Book RAG.
 
@@ -138,8 +138,8 @@ flowchart LR
 
 ### 1. Clonar el repositorio (incluyendo `stable-diffusion.cpp`)
 ```bash
-git clone --recursive https://github.com/santinofuentesAI/mobilebot.git
-cd mobilebot
+git clone --recursive https://github.com/santinofuentesAI/handpilot.git
+cd handpilot
 ```
 
 ### 2. Ejecutar todas las pruebas funcionales JVM (7 módulos)

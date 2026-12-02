@@ -1,4 +1,4 @@
-name: Build & Release MobileBot APK
+name: Build & Release HandPilot APK
 
 on:
   push:
@@ -50,13 +50,13 @@ jobs:
       - name: Stage APK package
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/MobileBot-arm64-v8a.apk
-          (cd dist && sha256sum MobileBot-arm64-v8a.apk > SHA256SUMS.txt)
+          cp app/build/outputs/apk/debug/app-debug.apk dist/HandPilot-arm64-v8a.apk
+          (cd dist && sha256sum HandPilot-arm64-v8a.apk > SHA256SUMS.txt)
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MobileBot-arm64-v8a-APK
+          name: HandPilot-arm64-v8a-APK
           path: dist/
 
       - name: Publish GitHub Release on version tag
@@ -64,6 +64,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/MobileBot-arm64-v8a.apk
+            dist/HandPilot-arm64-v8a.apk
             dist/SHA256SUMS.txt
           generate_release_notes: true
