@@ -122,14 +122,13 @@ class SafeWebSearchSandbox(
             buildString {
                 appendLine("Resultados web verificados en sandbox para \"$cleanQuery\":")
                 enriched.forEachIndexed { idx, s ->
-                    appendLine("${idx + 1}. ${s.title} (${s.domain})")
-                    appendLine("   URL: ${s.url}")
+                    appendLine("[${idx + 1}] ${s.title} (${s.domain}) — ${s.url}")
                     if (s.snippet.isNotBlank()) {
-                        appendLine("   Extracto: ${s.snippet}")
+                        appendLine("Dato: ${s.snippet.take(280)}")
                     }
                 }
                 if (blockedCount > 0) {
-                    appendLine("Nota de seguridad: se bloquearon $blockedCount enlaces potencialmente inseguros.")
+                    appendLine("Fuentes inseguras bloqueadas: $blockedCount.")
                 }
             }.trim()
         }
@@ -162,12 +161,17 @@ class SafeWebSearchSandbox(
                 val title = extractTitle(payload.body)
                 val plain = stripHtmlToSafeText(payload.body, maxChars = maxChars)
                 val risk = PromptGuard.detectInjectionRisk(plain)
-                val safeText = if (risk.isHighRisk) {
-                    "[Contenido filtrado parcialmente por patrón sospechoso de prompt-injection]\n" +
-                        PromptGuard.sanitizeForAudit(plain.take(500))
-                } else {
-                    plain
+                if (risk.isHighRisk) {
+                    return@fold SafeWebPageResult(
+                        success = false,
+                        url = payload.finalUrl,
+                        domain = extractDomain(payload.finalUrl),
+                        title = title.ifBlank { extractDomain(payload.finalUrl) },
+                        cleanText = "",
+                        blockedReason = "Página omitida por intento sospechoso de prompt-injection.",
+                    )
                 }
+                val safeText = plain
                 SafeWebPageResult(
                     success = true,
                     url = payload.finalUrl,
@@ -260,22 +264,27 @@ class SafeWebSearchSandbox(
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
         )
         val snippetRegex = Regex(
-            """class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</(?:a|div)>""",
+            """class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</(?:a|div|span)>""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
         )
-        val snippets = snippetRegex.findAll(html).map { stripHtmlToSafeText(it.groupValues[1], 240) }.toList()
+        val matches = anchorRegex.findAll(html).toList()
         val out = mutableListOf<WebSourceLink>()
-        anchorRegex.findAll(html).forEachIndexed { idx, m ->
+        matches.forEachIndexed { idx, m ->
             val rawHref = decodeHtmlEntities(m.groupValues[1])
             val resolvedUrl = unwrapDuckDuckGoUrl(rawHref)
             val title = stripHtmlToSafeText(m.groupValues[2], 140)
             val domain = extractDomain(resolvedUrl)
+            val nextStart = matches.getOrNull(idx + 1)?.range?.first ?: html.length
+            val windowEnd = minOf(nextStart, m.range.last + 1200)
+            val localSlice = if (m.range.last + 1 < windowEnd) html.substring(m.range.last + 1, windowEnd) else ""
+            val localSnippet = snippetRegex.find(localSlice)?.groupValues?.getOrNull(1)
+                ?.let { stripHtmlToSafeText(it, 240) }.orEmpty()
             if (resolvedUrl.startsWith("http") && title.isNotBlank()) {
                 out += WebSourceLink(
                     title = title,
                     url = resolvedUrl,
                     domain = domain,
-                    snippet = snippets.getOrElse(idx) { "" },
+                    snippet = localSnippet,
                 )
             }
         }

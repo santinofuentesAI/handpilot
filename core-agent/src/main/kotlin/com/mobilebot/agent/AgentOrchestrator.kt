@@ -393,7 +393,7 @@ class AgentOrchestrator(
                 if (webRes.output.isNotBlank()) {
                     preFetchedWebObservation = PromptGuard.wrapObservation(
                         source = webSearchTool.spec.name,
-                        rawContent = webRes.output,
+                        rawContent = webRes.output.take(1400),
                         taint = TaintOrigin.UNTRUSTED_WEB,
                     ).wrappedText
                 }

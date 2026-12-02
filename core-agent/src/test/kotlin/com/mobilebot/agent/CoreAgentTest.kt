@@ -22,6 +22,7 @@ import com.mobilebot.selfimprove.FailureJournal
 import com.mobilebot.selfimprove.IdleReflectionEngine
 import com.mobilebot.selfimprove.InstinctStore
 import com.mobilebot.selfimprove.ModelCalibrator
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -832,5 +833,94 @@ class CoreAgentTest {
         assertTrue("\"botInputTaintIsolation\": true" in a2aJson)
         assertTrue("\"web_search\"" in a2aJson)
         assertTrue("\"run_shell\"" !in a2aJson)
+    }
+
+    @Test
+    fun `weak non-tool-calling model still searches web safely and grounds response on sourceLinks`() = runTest {
+        val fakeWebTool = object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "web_search",
+                description = "Busca en internet",
+                category = ToolCategory.WEB_NAVIGATE,
+                parametersSchema = buildJsonObject { put("type", "object") },
+                keywords = listOf("busca", "internet", "dólar", "clima", "noticias", "última"),
+                taintOutput = TaintOrigin.UNTRUSTED_WEB,
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val q = args["query"]?.jsonPrimitive?.content.orEmpty()
+                val source = WebSourceLink(
+                    title = "Fuente verificada para $q",
+                    url = "https://es.wikipedia.org/wiki/Costa_Rica",
+                    domain = "es.wikipedia.org",
+                    snippet = "Dato real encontrado en la web sobre $q",
+                )
+                return ToolExecutionResult(
+                    toolName = spec.name,
+                    success = true,
+                    output = "[1] ${source.title} (${source.domain}) — ${source.url}\nDato: ${source.snippet}",
+                    taint = TaintOrigin.UNTRUSTED_WEB,
+                    webSources = listOf(source),
+                )
+            }
+        }
+
+        // Weak 0.6B-style backend that NEVER emits <tool_call> and only repeats/summarizes observed web data
+        val weakBackend = object : LlmBackend {
+            override val backendName = "weak_local_test"
+            override fun streamCompletion(request: LlmRequest, config: BotBrainConfig) = flowOf(
+                LlmStreamEvent.Completed(
+                    fullText = if ("Dato real encontrado en la web" in request.messages.lastOrNull { it.role == "user" }?.content.orEmpty()) {
+                        "Según la búsqueda web: Dato real encontrado en la web."
+                    } else {
+                        "Respuesta general local sin internet."
+                    },
+                    parsedToolCall = null,
+                    tokensPerSec = 12.0,
+                    usedBackend = backendName,
+                )
+            )
+        }
+
+        val profiler = testProfiler()
+        val policy = PolicyEngine()
+        val audit = AuditTrail()
+        val approval = ApprovalBroker(audit)
+        val failure = FailureJournal()
+        val instinct = InstinctStore(policy)
+        val orchestrator = AgentOrchestrator(
+            router = HybridBrainRouter(weakBackend, weakBackend, profiler, ModelCalibrator()),
+            toolFilter = ToolFilter(),
+            policyEngine = policy,
+            approvalBroker = approval,
+            auditTrail = audit,
+            instinctStore = instinct,
+            reflectionEngine = IdleReflectionEngine(failure, instinct) { emptyList() },
+            failureJournal = failure,
+            calibrator = ModelCalibrator(),
+            tools = listOf(fakeWebTool),
+        )
+
+        val bot = BotProfile("weak_bot", "Bot Ligero", "Prueba", "sys", BotBrainConfig(mode = BrainMode.LOCAL_ONLY))
+
+        val webQueries = listOf(
+            "a cuánto está el dólar hoy en Costa Rica",
+            "última versión de Android",
+            "dame el clima de San José",
+            "noticias de tecnología hoy",
+            "busca en internet recetas de gallo pinto",
+        )
+        for (q in webQueries) {
+            val res = orchestrator.runTurn("thr_$q", bot, q).getOrThrow()
+            assertTrue("Según la búsqueda web" in res.content, "Expected web-grounded reply for '$q' but got: ${res.content}")
+            val sources = res.executionSteps.flatMap { it.sourceLinks }
+            assertTrue(sources.isNotEmpty(), "Expected clickable sourceLinks in executionSteps for '$q'")
+            assertEquals("https://es.wikipedia.org/wiki/Costa_Rica", sources.first().url)
+        }
+
+        // General timeless question must stay fast local without calling web_search
+        val generalRes = orchestrator.runTurn("thr_general", bot, "qué es Costa Rica").getOrThrow()
+        assertTrue("sin internet" in generalRes.content)
+        assertTrue(generalRes.executionSteps.flatMap { it.sourceLinks }.isEmpty())
     }
 }

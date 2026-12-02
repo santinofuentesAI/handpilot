@@ -96,10 +96,11 @@ class ToolFilter {
             "imagen", "dibuja", "ilustra", "logo", "presentación", "presentacion", "diapositiva",
             "recuerda que", "qué recuerdas", "que recuerdas", "olvida ", "memoria",
             "http://", "https://", "www.", "busca ", "buscar ", "búscame", "buscame",
-            "en internet", "en la web", "noticias", "noticia", "actualidad", "precio de",
-            "cuánto cuesta", "cuanto cuesta", "clima", "tiempo en", "último", "ultimo", "reciente",
-            "quién ganó", "quien gano", "investiga", "fuentes", "página web", "pagina web",
-            "sitio web", "wikipedia", "google", "deepsearch",
+            "en internet", "en la web", "noticias", "noticia", "actualidad", "precio de", "precio del",
+            "cuánto cuesta", "cuanto cuesta", "a cuánto está", "a cuanto esta", "tipo de cambio",
+            "cotización", "cotizacion", "clima", "tiempo en", "último", "ultimo", "última", "ultima",
+            "últimas", "ultimas", "reciente", "quién ganó", "quien gano", "investiga", "fuentes",
+            "página web", "pagina web", "sitio web", "wikipedia", "google", "deepsearch",
             "js:", "json", "shell", "terminal", "ls ", "pwd", "cat ",
             "calcula", "porcentaje", "descuento", "propina", "iva", "dividir", "repartir",
             "préstamo", "prestamo", "cuota", "imc", "primo", "promedio", "media", "mediana",
@@ -165,7 +166,11 @@ class ToolFilter {
             val q = m.groupValues.getOrNull(1)?.trim().orEmpty()
             if (q.length >= 2) return q
         }
-        val currentCues = listOf("en internet", "en la web", "últimas noticias", "ultimas noticias", "precio actual", "clima hoy")
+        val currentCues = listOf(
+            "en internet", "en la web", "últimas noticias", "ultimas noticias", "noticias de", "noticias sobre",
+            "precio actual", "precio del", "a cuánto está", "a cuanto esta", "tipo de cambio",
+            "clima hoy", "clima de", "clima en", "última versión", "ultima version", "quién ganó", "quien gano",
+        )
         if (currentCues.any { it in lower }) return trimmed
         return null
     }
@@ -251,9 +256,10 @@ class ToolFilter {
         val lower = prompt.lowercase()
         val cues = listOf(
             "busca ", "buscar ", "búscame", "buscame", "en internet", "en la web",
-            "noticias", "noticia", "actualidad", "precio de", "cuánto cuesta", "cuanto cuesta",
-            "clima", "tiempo en", "último", "ultimo", "reciente", "quién ganó", "quien gano",
-            "investiga", "fuentes", "wikipedia", "google", "hoy en",
+            "noticias", "noticia", "actualidad", "precio de", "precio del", "cuánto cuesta", "cuanto cuesta",
+            "a cuánto está", "a cuanto esta", "tipo de cambio", "cotización", "cotizacion",
+            "clima", "tiempo en", "último", "ultimo", "última", "ultima", "últimas", "ultimas",
+            "reciente", "quién ganó", "quien gano", "investiga", "fuentes", "wikipedia", "google", "hoy en",
         )
         return cues.any { it in lower }
     }
