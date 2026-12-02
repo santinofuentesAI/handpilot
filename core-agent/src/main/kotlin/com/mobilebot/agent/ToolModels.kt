@@ -18,6 +18,7 @@ data class ToolExecutionResult(
     val output: String,
     val taint: TaintOrigin = TaintOrigin.BOT_INTERNAL,
     val artifactsProduced: List<String> = emptyList(),
+    val webSources: List<WebSourceLink> = emptyList(),
 )
 
 data class AgentToolSpec(
@@ -73,7 +74,9 @@ class ToolFilter {
                 val memoryBoost = if (tool.spec.name in setOf("save_personal_memory", "recall_personal_memory", "forget_personal_memory") && looksLikePersonalMemoryRequest(userPrompt)) 8 else 0
                 val calAddBoost = if (tool.spec.name == "add_calendar_event" && looksLikeCalendarAddRequest(userPrompt)) 8 else 0
                 val replyBoost = if (tool.spec.name == "reply_notification" && looksLikeReplyNotificationRequest(userPrompt)) 8 else 0
-                val totalScore = overlap + exactNameBoost + calcBoost + shellBoost + imgBoost + reminderBoost + urlSafetyBoost + slidesBoost + workspaceBoost + calendarBoost + notifBoost + memoryBoost + calAddBoost + replyBoost
+                val webSearchBoost = if (tool.spec.name == "web_search" && looksLikeWebSearchRequest(userPrompt)) 9 else 0
+                val webFetchBoost = if (tool.spec.name == "web_fetch" && looksLikeWebFetchRequest(userPrompt)) 9 else 0
+                val totalScore = overlap + exactNameBoost + calcBoost + shellBoost + imgBoost + reminderBoost + urlSafetyBoost + slidesBoost + workspaceBoost + calendarBoost + notifBoost + memoryBoost + calAddBoost + replyBoost + webSearchBoost + webFetchBoost
                 tool to totalScore
             }
             .filter { it.second >= 2 }
@@ -92,7 +95,11 @@ class ToolFilter {
             "notificacion", "notificación", "whatsapp", "telegram", "respóndele", "respondele",
             "imagen", "dibuja", "ilustra", "logo", "presentación", "presentacion", "diapositiva",
             "recuerda que", "qué recuerdas", "que recuerdas", "olvida ", "memoria",
-            "http://", "https://", "www.", "busca en internet", "deepsearch",
+            "http://", "https://", "www.", "busca ", "buscar ", "búscame", "buscame",
+            "en internet", "en la web", "noticias", "noticia", "actualidad", "precio de",
+            "cuánto cuesta", "cuanto cuesta", "clima", "tiempo en", "último", "ultimo", "reciente",
+            "quién ganó", "quien gano", "investiga", "fuentes", "página web", "pagina web",
+            "sitio web", "wikipedia", "google", "deepsearch",
             "js:", "json", "shell", "terminal", "ls ", "pwd", "cat ",
             "calcula", "porcentaje", "descuento", "propina", "iva", "dividir", "repartir",
             "préstamo", "prestamo", "cuota", "imc", "primo", "promedio", "media", "mediana",
@@ -212,6 +219,23 @@ class ToolFilter {
         val lower = prompt.lowercase()
         val cues = listOf("respóndele a", "respondele a", "contéstale a", "contestale a", "dile a ", "manda mensaje a")
         return cues.any { it in lower }
+    }
+
+    private fun looksLikeWebSearchRequest(prompt: String): Boolean {
+        val lower = prompt.lowercase()
+        val cues = listOf(
+            "busca ", "buscar ", "búscame", "buscame", "en internet", "en la web",
+            "noticias", "noticia", "actualidad", "precio de", "cuánto cuesta", "cuanto cuesta",
+            "clima", "tiempo en", "último", "ultimo", "reciente", "quién ganó", "quien gano",
+            "investiga", "fuentes", "wikipedia", "google", "hoy en",
+        )
+        return cues.any { it in lower }
+    }
+
+    private fun looksLikeWebFetchRequest(prompt: String): Boolean {
+        val lower = prompt.lowercase()
+        return ("https://" in lower || "http://" in lower || "www." in lower) &&
+            listOf("lee", "abre", "resume", "extrae", "consulta", "página", "pagina", "sitio", "url").any { it in lower }
     }
 
     private fun looksLikeImageGen(prompt: String): Boolean {

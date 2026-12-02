@@ -3,6 +3,7 @@ package com.mobilebot.sandbox
 import com.mobilebot.agent.AgentTool
 import com.mobilebot.agent.AgentToolSpec
 import com.mobilebot.agent.ToolExecutionResult
+import com.mobilebot.agent.WebSourceLink
 import com.mobilebot.security.TaintOrigin
 import com.mobilebot.security.ToolCategory
 import kotlinx.serialization.json.JsonObject
@@ -22,6 +23,7 @@ object SandboxToolRegistry {
         workspace: WorkspaceManager,
         shell: EmbeddedShellEngine,
         browser: MobileBrowserController? = null,
+        webSandbox: SafeWebSearchSandbox = SafeWebSearchSandbox(),
     ): List<AgentTool> {
         val list = mutableListOf<AgentTool>(
             object : AgentTool {
@@ -151,6 +153,75 @@ object SandboxToolRegistry {
                         ToolExecutionResult(spec.name, true, "Revertido ${info.relativePath} (${info.sizeBytes}B)")
                     }.getOrElse { err ->
                         ToolExecutionResult(spec.name, false, err.message ?: "No se pudo revertir $path")
+                    }
+                }
+            },
+            object : AgentTool {
+                override val spec = AgentToolSpec(
+                    name = "web_search",
+                    description = "Busca información actual en internet dentro de un sandbox seguro anti-SSRF/anti-phishing y devuelve fuentes verificadas",
+                    category = ToolCategory.WEB_NAVIGATE,
+                    parametersSchema = objSchema("query" to "string", required = listOf("query")),
+                    keywords = listOf(
+                        "busca", "buscar", "internet", "web", "noticias", "actualidad", "precio",
+                        "clima", "reciente", "investiga", "wikipedia", "google", "fuentes",
+                    ),
+                    taintOutput = TaintOrigin.UNTRUSTED_WEB,
+                )
+
+                override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                    val query = args["query"]?.jsonPrimitive?.content.orEmpty().trim()
+                    if (query.isBlank()) {
+                        return ToolExecutionResult(spec.name, false, "Indica qué deseas buscar en internet.", TaintOrigin.UNTRUSTED_WEB)
+                    }
+                    val resp = webSandbox.search(query, maxResults = 4)
+                    return ToolExecutionResult(
+                        toolName = spec.name,
+                        success = resp.sources.isNotEmpty(),
+                        output = resp.summaryForModel,
+                        taint = TaintOrigin.UNTRUSTED_WEB,
+                        webSources = resp.sources,
+                    )
+                }
+            },
+            object : AgentTool {
+                override val spec = AgentToolSpec(
+                    name = "web_fetch",
+                    description = "Lee el texto seguro de una página web HTTPS concreta en sandbox (sin scripts ni acceso local)",
+                    category = ToolCategory.WEB_NAVIGATE,
+                    parametersSchema = objSchema("url" to "string", required = listOf("url")),
+                    keywords = listOf("lee", "abre", "url", "enlace", "pagina", "página", "sitio", "https"),
+                    taintOutput = TaintOrigin.UNTRUSTED_WEB,
+                )
+
+                override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                    val url = args["url"]?.jsonPrimitive?.content.orEmpty().trim()
+                    if (url.isBlank()) {
+                        return ToolExecutionResult(spec.name, false, "Falta la URL HTTPS a consultar.", TaintOrigin.UNTRUSTED_WEB)
+                    }
+                    val page = webSandbox.fetchPage(url, maxChars = 2500)
+                    return if (page.success) {
+                        ToolExecutionResult(
+                            toolName = spec.name,
+                            success = true,
+                            output = "Título: ${page.title}\nURL: ${page.url}\n\n${page.cleanText}",
+                            taint = TaintOrigin.UNTRUSTED_WEB,
+                            webSources = listOf(
+                                WebSourceLink(
+                                    title = page.title,
+                                    url = page.url,
+                                    domain = page.domain,
+                                    snippet = page.cleanText.take(260),
+                                )
+                            ),
+                        )
+                    } else {
+                        ToolExecutionResult(
+                            toolName = spec.name,
+                            success = false,
+                            output = "Página bloqueada o inaccesible: ${page.blockedReason ?: "error"}",
+                            taint = TaintOrigin.UNTRUSTED_WEB,
+                        )
                     }
                 }
             },

@@ -3,8 +3,14 @@ package com.mobilebot.app.ui
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -72,11 +78,13 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
@@ -122,11 +130,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.mobilebot.agent.AgentExecutionStep
 import com.mobilebot.agent.BrainMode
 import com.mobilebot.agent.ChatThreadSummary
 import com.mobilebot.agent.ThreadMessage
+import com.mobilebot.agent.WebSourceLink
 import com.mobilebot.app.avatar.ProceduralAvatar
 import com.mobilebot.app.platform.BiometricApprovalHelper
 import com.mobilebot.app.voice.VoicePipelinePhase
@@ -135,6 +146,7 @@ import com.mobilebot.ecosystem.IndexedBook
 import com.mobilebot.runtime.ModelCatalog
 import com.mobilebot.runtime.ModelModality
 import com.mobilebot.security.ApprovalResolution
+import com.mobilebot.security.NetworkSafetyGuard
 import com.mobilebot.security.PromptGuard
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -225,6 +237,7 @@ fun ChatScreen(
     var confirmDeleteAllThreads by remember { mutableStateOf(false) }
     var previewImageFile by remember { mutableStateOf<File?>(null) }
     var viewerBook by remember { mutableStateOf<IndexedBook?>(null) }
+    var safePreviewSource by remember { mutableStateOf<WebSourceLink?>(null) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
     val openAttachmentDoc: (File) -> Unit = { file ->
         val viewableExts = setOf("pdf", "md", "txt", "json", "csv", "log", "html", "js", "kt", "py")
@@ -339,6 +352,13 @@ fun ChatScreen(
             initialPageZeroBased = 0,
             onSearchInBook = { query -> vm.searchInsideBook(doc.id, query) },
             onDismiss = { viewerBook = null },
+        )
+    }
+
+    safePreviewSource?.let { source ->
+        SafeWebPreviewDialog(
+            source = source,
+            onDismiss = { safePreviewSource = null },
         )
     }
 
@@ -1263,6 +1283,14 @@ fun ChatScreen(
                                             clipboard.setText(AnnotatedString(code))
                                             actionFeedback = "Código copiado"
                                         },
+                                        onOpenWebSource = { link ->
+                                            val verdict = NetworkSafetyGuard.auditUrlForUser(link.url)
+                                            if (verdict.level == "BLOCKED") {
+                                                actionFeedback = "Sitio bloqueado por seguridad: ${verdict.details.firstOrNull() ?: verdict.summary}"
+                                            } else {
+                                                safePreviewSource = link
+                                            }
+                                        },
                                     )
                                 }
                                 EditorialReplyContent(
@@ -1877,19 +1905,27 @@ private fun ComposerCircleIcon(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ExecutionStepsDisclosure(
     steps: List<AgentExecutionStep>,
     onCopyCode: ((String) -> Unit)? = null,
+    onOpenWebSource: ((WebSourceLink) -> Unit)? = null,
 ) {
     var expanded by remember(steps) { mutableStateOf(false) }
+    val webSources = remember(steps) {
+        steps.flatMap { it.sourceLinks }.distinctBy { it.url }
+    }
     val hasCode = steps.any { it.kind == "CODE" }
     val hasImage = steps.any { "imagen" in it.title.lowercase() }
+    val hasWeb = webSources.isNotEmpty() || steps.any { "internet" in it.title.lowercase() || "página web" in it.title.lowercase() }
     val totalMs = steps.sumOf { it.durationMs }
     val summaryLabel = buildString {
         append(
             when {
                 hasImage -> "Generó imagen"
+                hasWeb && webSources.isNotEmpty() -> "Buscó en ${webSources.size} ${if (webSources.size == 1) "página web" else "páginas web"}"
+                hasWeb -> "Consultó internet (sandbox)"
                 hasCode -> "Calculó con código"
                 else -> "Usó herramientas"
             }
@@ -1911,6 +1947,7 @@ private fun ExecutionStepsDisclosure(
             Icon(
                 when {
                     hasImage -> Icons.Rounded.AutoAwesome
+                    hasWeb -> Icons.Rounded.Public
                     hasCode -> Icons.Rounded.Code
                     else -> Icons.Rounded.Build
                 },
@@ -1932,12 +1969,59 @@ private fun ExecutionStepsDisclosure(
             )
         }
 
+        // Clickable verified web sources right below the thinking summary
+        if (webSources.isNotEmpty() && onOpenWebSource != null) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                webSources.forEach { link ->
+                    val label = link.domain.ifBlank {
+                        link.title.take(24)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MbColors.SurfaceElevated,
+                        border = BorderStroke(0.75.dp, MbColors.BorderSubtle),
+                        modifier = Modifier.mbClickable(pressedScale = 0.95f) {
+                            onOpenWebSource(link)
+                        },
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = MbColors.Success,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Text(
+                                label,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MbColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         AnimatedVisibility(
             visible = expanded,
             enter = expandVertically(tween(200)) + fadeIn(tween(160)),
             exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
         ) {
-            ExecutionTimelineCard(steps = steps, onCopyCode = onCopyCode)
+            ExecutionTimelineCard(
+                steps = steps,
+                onCopyCode = onCopyCode,
+                onOpenWebSource = onOpenWebSource,
+            )
         }
     }
 }
@@ -1946,6 +2030,7 @@ private fun ExecutionStepsDisclosure(
 private fun ExecutionTimelineCard(
     steps: List<AgentExecutionStep>,
     onCopyCode: ((String) -> Unit)? = null,
+    onOpenWebSource: ((WebSourceLink) -> Unit)? = null,
 ) {
     MbCard(
         containerColor = MbColors.Surface,
@@ -2013,9 +2098,195 @@ private fun ExecutionTimelineCard(
                         )
                     }
                 }
+                if (step.sourceLinks.isNotEmpty() && onOpenWebSource != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        step.sourceLinks.forEach { link ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFF0A0D10),
+                                border = BorderStroke(0.5.dp, MbColors.BorderSubtle),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .mbClickable(pressedScale = 0.98f) { onOpenWebSource(link) },
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Public, contentDescription = null, tint = MbColors.Success, modifier = Modifier.size(16.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            link.title.ifBlank { link.domain },
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MbColors.TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            link.url,
+                                            fontSize = 11.sp,
+                                            color = MbColors.TextMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(Icons.Rounded.ChevronRight, contentDescription = "Abrir en sandbox", tint = MbColors.TextMuted, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
             }
             if (idx < steps.lastIndex) {
                 HorizontalDivider(thickness = 0.5.dp, color = MbColors.BorderSubtle)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SafeWebPreviewDialog(
+    source: WebSourceLink,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var blockedNotice by remember(source.url) { mutableStateOf<String?>(null) }
+    var currentUrl by remember(source.url) { mutableStateOf(source.url) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            color = MbColors.Bg,
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(0.75.dp, MbColors.Border),
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.9f)
+                .padding(horizontal = 12.dp, vertical = 16.dp),
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MbColors.SurfaceElevated)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = MbColors.Success, modifier = Modifier.size(18.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            source.title.ifBlank { source.domain.ifBlank { "Fuente web verificada" } },
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MbColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            currentUrl,
+                            fontSize = 11.sp,
+                            color = MbColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Cerrar visor", tint = MbColors.TextPrimary)
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF0A1410))
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        "Sandbox seguro activo: scripts bloqueados, sin cookies ni acceso local.",
+                        fontSize = 11.5.sp,
+                        color = MbColors.Success,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Abrir externo",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MbColors.TextPrimary,
+                        modifier = Modifier.mbClickable {
+                            val verdict = NetworkSafetyGuard.auditUrlForUser(currentUrl)
+                            if (verdict.level != "BLOCKED") {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentUrl)))
+                                }
+                            } else {
+                                blockedNotice = "Bloqueado por seguridad: ${verdict.summary}"
+                            }
+                        },
+                    )
+                }
+
+                blockedNotice?.let { msg ->
+                    Text(
+                        msg,
+                        fontSize = 12.sp,
+                        color = MbColors.Danger,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF1A1012))
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
+
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            CookieManager.getInstance().setAcceptCookie(false)
+                            settings.apply {
+                                javaScriptEnabled = false
+                                domStorageEnabled = false
+                                allowFileAccess = false
+                                allowContentAccess = false
+                                @Suppress("DEPRECATION")
+                                allowFileAccessFromFileURLs = false
+                                @Suppress("DEPRECATION")
+                                allowUniversalAccessFromFileURLs = false
+                                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                safeBrowsingEnabled = true
+                                setSupportMultipleWindows(false)
+                            }
+                            setDownloadListener { _, _, _, _, _ ->
+                                blockedNotice = "Descarga bloqueada por seguridad en el visor sandbox."
+                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                    val target = request?.url?.toString().orEmpty()
+                                    val ok = NetworkSafetyGuard.validateUrl(target).isSuccess &&
+                                        NetworkSafetyGuard.auditUrlForUser(target).level != "BLOCKED"
+                                    if (!ok) {
+                                        blockedNotice = "Navegación bloqueada por seguridad anti-phishing/SSRF: $target"
+                                        return true
+                                    }
+                                    currentUrl = target
+                                    return false
+                                }
+                            }
+                            if (NetworkSafetyGuard.validateUrl(source.url).isSuccess) {
+                                loadUrl(source.url)
+                            } else {
+                                blockedNotice = "URL bloqueada por política de seguridad."
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                )
             }
         }
     }
