@@ -33,7 +33,7 @@ data class RoutingPlan(
 class PreLlmIntentRouter {
 
     private val time12hRegex = Regex("""\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)\b""", RegexOption.IGNORE_CASE)
-    private val time24hRegex = Regex("""\b([01]?\d|2[0-3]):([0-5]\d)\b""")
+    private val time24hRegex = Regex("""\b([01]?\d|2[0-3]):([0-5]\d)\b(?!\s*(?:am|pm)\b)""", RegexOption.IGNORE_CASE)
     private val percentRegex = Regex("""\b\d+(?:\.\d+)?%""")
     private val numberRegex = Regex("""\b\d+(?:[.,]\d+)?\b""")
     private val pathRegex = Regex("""(?:[\w.-]+/)+[\w.-]+|\b[\w.-]+\.(?:pdf|epub|md|txt|kt|js|json|csv)\b""", RegexOption.IGNORE_CASE)
