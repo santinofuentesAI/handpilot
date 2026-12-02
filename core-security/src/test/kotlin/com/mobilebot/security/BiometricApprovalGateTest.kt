@@ -22,7 +22,7 @@ class BiometricApprovalGateTest {
             category = ToolCategory.EXTERNAL_SEND,
             summary = "Send message to Carla",
             argumentsPreview = "to=Carla msg=Nos vemos a las 7",
-            taint = TaintOrigin.USER_DIRECT,
+            taint = TaintOrigin.TRUSTED_USER,
         )
         val challenge1 = gate.createChallenge(req1)
         val deferred1 = async { broker.requestApproval(req1) }
