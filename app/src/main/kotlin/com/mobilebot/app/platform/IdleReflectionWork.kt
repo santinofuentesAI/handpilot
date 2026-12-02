@@ -42,15 +42,21 @@ class IdleReflectionWorker(
                 .format(java.util.Date())
             val (_, calendarSummary) = AndroidCalendarReader.readUpcomingEvents(app, daysAhead = 1)
             val memories = c.personalMemoryStore.memories.value.take(4)
-            val enabledRoutines = c.routineManager.routines.value.count { it.enabled }
             val recentNotifCount = RecentNotificationsStore.items.value.size
             val auditReport = c.auditTrail.verifyChain()
+            val jsonlAudit = c.chainedAuditLog.verifyChain()
+            val nightShift = com.mobilebot.ecosystem.NightShiftBriefingEngine().generate(
+                routines = c.routineManager.routines.value,
+                indexedDocumentTitles = c.memoryEngine.books.value.map { it.title },
+            )
 
             val briefing = buildString {
                 appendLine("Resumen del día ($nowFmt · 100% offline)")
                 appendLine()
-                appendLine("• Seguridad: Cadena SHA-256 ${if (auditReport.valid) "íntegra (${auditReport.verifiedCount} eventos)" else "requiere revisión"}")
-                appendLine("• Rutinas activas: $enabledRoutines · Notificaciones recientes: $recentNotifCount")
+                appendLine("• Seguridad: Cadena SHA-256 ${if (auditReport.valid && jsonlAudit.valid) "íntegra (${auditReport.verifiedCount + jsonlAudit.entriesChecked} registros)" else "requiere revisión"}")
+                appendLine("• Notificaciones recientes: $recentNotifCount")
+                appendLine()
+                appendLine(nightShift.markdownSummary)
                 if (memories.isNotEmpty()) {
                     appendLine()
                     appendLine("Recordatorios personales en bóveda:")

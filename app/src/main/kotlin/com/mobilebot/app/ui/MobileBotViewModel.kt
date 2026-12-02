@@ -1088,7 +1088,35 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         biometricVerified: Boolean = false,
         expectedArgHash: String? = null,
     ) {
-        c.approvalBroker.resolve(requestId, resolution, biometricVerified, expectedArgHash)
+        val pendingReq = c.approvalBroker.pendingApprovals.value.firstOrNull { it.id == requestId }
+        if (pendingReq == null) {
+            c.approvalBroker.resolve(requestId, resolution, biometricVerified, expectedArgHash)
+            return
+        }
+        val challenge = c.biometricApprovalGate.createChallenge(pendingReq)
+        val hasDeviceBiometric = com.mobilebot.app.platform.BiometricApprovalHelper.isBiometricGateAvailable(getApplication())
+        val status = if (hasDeviceBiometric || !c.biometricApprovalGate.requiresBiometric(pendingReq.category)) {
+            c.biometricApprovalGate.submitDecision(
+                challenge = challenge,
+                resolution = resolution,
+                biometricSucceeded = biometricVerified,
+                presentedArgHash = expectedArgHash ?: challenge.boundArgHash,
+            )
+        } else {
+            val ok = c.approvalBroker.resolve(requestId, resolution, biometricVerified, expectedArgHash ?: challenge.boundArgHash)
+            if (ok && (resolution == ApprovalResolution.APPROVED_ONCE || resolution == ApprovalResolution.APPROVED_REMEMBER_BOT)) {
+                com.mobilebot.security.BiometricGateStatus.APPROVED
+            } else {
+                com.mobilebot.security.BiometricGateStatus.DENIED_BY_USER
+            }
+        }
+        c.chainedAuditLog.append(
+            actor = pendingReq.botId,
+            action = "approval_gate:${pendingReq.toolName}",
+            target = pendingReq.id,
+            outcome = status.name,
+            detail = challenge.boundArgHash,
+        )
     }
 
     fun forgetPersonalMemoryById(id: String) {

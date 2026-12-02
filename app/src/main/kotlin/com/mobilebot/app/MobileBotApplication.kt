@@ -131,8 +131,13 @@ class AppContainer(val app: Application) {
         persistence = db,
         macSigner = AuditMacSigner { entryHash -> keystoreVault.signAuditHash(entryHash) },
     )
+    val chainedAuditLog = com.mobilebot.security.HashChainedAuditLog(File(app.filesDir, "security/audit_chain.jsonl"))
     val policyEngine = PolicyEngine()
     val approvalBroker = ApprovalBroker(auditTrail)
+    val biometricApprovalGate = com.mobilebot.security.BiometricApprovalGate(approvalBroker)
+    val taskQueue = com.mobilebot.runtime.PersistentTaskQueue(File(app.filesDir, "runtime/task_queue.jsonl")).apply {
+        recoverInterruptedTasks()
+    }
     val approvalNotifier = ApprovalNotificationHelper(app)
     val personalMemoryStore = PersonalMemoryStore(persistence = db)
 
@@ -829,6 +834,7 @@ class AppContainer(val app: Application) {
         policyEngine = policyEngine,
         approvalBroker = approvalBroker,
         auditTrail = auditTrail,
+        chainedAuditLog = chainedAuditLog,
         instinctStore = instinctStore,
         reflectionEngine = reflectionEngine,
         failureJournal = failureJournal,

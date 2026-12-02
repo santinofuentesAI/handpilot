@@ -38,10 +38,18 @@ class RoutineWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as? MobileBotApplication ?: return Result.success()
         val c = app.container
+        c.taskQueue.recoverInterruptedTasks()
         val dueRoutines = c.routineManager.routines.value.filter {
             it.enabled && it.triggerType == RoutineTriggerType.PERIODIC_WORKMANAGER
         }
         for (routine in dueRoutines) {
+            val queued = c.taskQueue.enqueue(
+                kind = "periodic_routine",
+                payload = routine.prompt,
+                id = "routine_${routine.id}_${System.currentTimeMillis() / 60_000L}",
+            )
+            c.taskQueue.dequeueNextPending()
+            c.taskQueue.recordCheckpoint(queued.id, "dispatched_to_orchestrator")
             val bot = c.botsFlow.value.firstOrNull { it.id == routine.botId } ?: c.botsFlow.value.first()
             val turn = c.agentOrchestrator.runTurn(
                 threadId = "routine_${routine.id}",
@@ -50,8 +58,12 @@ class RoutineWorker(
                 taskCategory = "scheduled_routine",
             )
             turn.fold(
-                onSuccess = { msg -> c.routineManager.recordExecution(routine.id, msg.content) },
+                onSuccess = { msg ->
+                    c.taskQueue.markCompleted(queued.id)
+                    c.routineManager.recordExecution(routine.id, msg.content)
+                },
                 onFailure = { err ->
+                    c.taskQueue.markFailed(queued.id, err.message ?: "Error en rutina ${routine.name}")
                     c.routineManager.recordExecution(routine.id, "Error: ${err.message}")
                     c.failureJournal.record(
                         FailureEntry(
