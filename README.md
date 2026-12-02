@@ -110,11 +110,11 @@ flowchart LR
 | :--- | :--- |
 | `:app` | UI Jetpack Compose, `MobileBotViewModel`, SQLite, Voz Android, PDF/OCR, JNI |
 | `:core-agent` | Orquestación de bots, `PreLlmIntentRouter` (extracción determinista + recorte de tools), asistente anti-alucinación |
-| `:core-runtime` | Perfilador de RAM, catálogo GGUF/ONNX, descargador resiliente, slots anti-OOM |
+| `:core-runtime` | Perfilador de RAM, catálogo GGUF/ONNX, descargador resiliente, slots anti-OOM, `PersistentTaskQueue` crash-safe |
 | `:core-avatar` | Motor procedural vectorial (25 formas, 53 estados, físicas de resortes 120 Hz) |
-| `:core-ecosystem` | Book RAG (384D + BM25), flashcards, quiz, exportador PPTX/PDF, rutinas, MCP, OAuth |
+| `:core-ecosystem` | Book RAG (384D + BM25), flashcards, quiz, exportador PPTX/PDF, rutinas, `NightShiftBriefingEngine`, MCP, OAuth |
 | `:core-sandbox` | Workspace aislado, snapshots/diff/rollback, terminal POSIX + JS |
-| `:core-security` | `PromptGuard`, `HashChainedAuditLog` (cadena SHA-256 verificable), control de taint, aprobaciones humanas |
+| `:core-security` | `PromptGuard`, `BiometricApprovalGate` (TOCTOU-safe), `HashChainedAuditLog` (SHA-256), control de taint |
 | `:core-self-improve` | Diario de fallos, reflexión diferida, reglas/instintos y skills versionadas |
 | `native-engines` | Motor C++20 JNI + submódulo `stable-diffusion.cpp` |
 
