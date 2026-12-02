@@ -1006,7 +1006,10 @@ class AppContainer(val app: Application) {
             override suspend fun execute(args: JsonObject): ToolExecutionResult {
                 val cfg = loadStellarWalletConfig()
                 val dest = args["destination"]?.jsonPrimitive?.content.orEmpty().trim()
-                val amt = args["amount_usdc"]?.jsonPrimitive?.content?.toDoubleOrNull() ?: 0.0
+                val rawAmt = args["amount_usdc"]?.jsonPrimitive?.content.orEmpty()
+                val amt = Regex("[0-9]+(?:[.,][0-9]+)?")
+                    .find(rawAmt)?.value?.replace(',', '.')?.toDoubleOrNull()
+                    ?: 0.0
                 val memo = args["memo"]?.jsonPrimitive?.content.orEmpty()
                 return stellarClient.buildSep7UsdcPayUri(
                     destination = dest,

@@ -979,4 +979,45 @@ class CoreAgentTest {
         assertEquals("Resumen listo.", res.content)
         assertTrue(observedPromptLength in 2000..3500, "Expected compacted local prompt length, got $observedPromptLength")
     }
+
+    @Test
+    fun `ToolFilter accurately selects phone actions and Stellar Testnet tools on natural Spanish prompts`() {
+        val allNewTools = listOf(
+            object : AgentTool {
+                override val spec = AgentToolSpec("send_whatsapp_message", "WhatsApp", ToolCategory.EXTERNAL_SEND, buildJsonObject { put("type", "object") }, listOf("whatsapp", "mensaje"))
+                override suspend fun execute(args: JsonObject) = ToolExecutionResult("send_whatsapp_message", true, "ok")
+            },
+            object : AgentTool {
+                override val spec = AgentToolSpec("reply_notification", "Responder notificación", ToolCategory.EXTERNAL_SEND, buildJsonObject { put("type", "object") }, listOf("whatsapp", "respóndele"))
+                override suspend fun execute(args: JsonObject) = ToolExecutionResult("reply_notification", true, "ok")
+            },
+            object : AgentTool {
+                override val spec = AgentToolSpec("compose_email_draft", "Correo", ToolCategory.EXTERNAL_SEND, buildJsonObject { put("type", "object") }, listOf("correo", "email"))
+                override suspend fun execute(args: JsonObject) = ToolExecutionResult("compose_email_draft", true, "ok")
+            },
+            object : AgentTool {
+                override val spec = AgentToolSpec("open_maps_route", "Mapas", ToolCategory.WEB_NAVIGATE, buildJsonObject { put("type", "object") }, listOf("mapa", "cómo llego"))
+                override suspend fun execute(args: JsonObject) = ToolExecutionResult("open_maps_route", true, "ok")
+            },
+            object : AgentTool {
+                override val spec = AgentToolSpec("dial_phone_number", "Marcar teléfono", ToolCategory.EXTERNAL_SEND, buildJsonObject { put("type", "object") }, listOf("llama", "llamar", "marcar"))
+                override suspend fun execute(args: JsonObject) = ToolExecutionResult("dial_phone_number", true, "ok")
+            },
+            object : AgentTool {
+                override val spec = AgentToolSpec("stellar_wallet_balance", "Saldo Stellar Testnet", ToolCategory.SAFE_READ, buildJsonObject { put("type", "object") }, listOf("stellar", "usdc", "saldo"))
+                override suspend fun execute(args: JsonObject) = ToolExecutionResult("stellar_wallet_balance", true, "ok")
+            },
+            object : AgentTool {
+                override val spec = AgentToolSpec("stellar_prepare_usdc_payment", "Pago USDC Testnet", ToolCategory.EXTERNAL_SEND, buildJsonObject { put("type", "object") }, listOf("stellar", "usdc", "envía"))
+                override suspend fun execute(args: JsonObject) = ToolExecutionResult("stellar_prepare_usdc_payment", true, "ok")
+            },
+        )
+        val tf = ToolFilter()
+        assertEquals("send_whatsapp_message", tf.selectTopTools("mándale un whatsapp al 88881234 diciendo llego en 10 minutos", allNewTools, null, maxTools = 3).first().spec.name)
+        assertEquals("compose_email_draft", tf.selectTopTools("redacta un correo para ana@test.com sobre la reunión", allNewTools, null, maxTools = 3).first().spec.name)
+        assertEquals("open_maps_route", tf.selectTopTools("cómo llego al aeropuerto Juan Santamaría", allNewTools, null, maxTools = 3).first().spec.name)
+        assertEquals("dial_phone_number", tf.selectTopTools("llama al 22223333", allNewTools, null, maxTools = 3).first().spec.name)
+        assertEquals("stellar_wallet_balance", tf.selectTopTools("cuánto saldo tengo en Stellar USDC", allNewTools, null, maxTools = 3).first().spec.name)
+        assertEquals("stellar_prepare_usdc_payment", tf.selectTopTools("envía 5 USDC a GABC123", allNewTools, null, maxTools = 3).first().spec.name)
+    }
 }

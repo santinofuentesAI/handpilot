@@ -611,7 +611,8 @@ private fun StellarTestnetWalletTab(vm: MobileBotViewModel) {
                         Switch(
                             checked = st.allowAgentRead,
                             onCheckedChange = { checked ->
-                                vm.updateStellarWalletSettings(limitInput.toDoubleOrNull() ?: st.maxUsdcPerTx, checked)
+                                val parsedLimit = limitInput.replace(',', '.').toDoubleOrNull() ?: st.maxUsdcPerTx
+                                vm.updateStellarWalletSettings(parsedLimit, checked)
                             },
                         )
                     }
@@ -625,7 +626,12 @@ private fun StellarTestnetWalletTab(vm: MobileBotViewModel) {
                         MbSecondaryButton(
                             text = "Guardar límite",
                             onClick = {
-                                vm.updateStellarWalletSettings(limitInput.toDoubleOrNull() ?: 25.0, st.allowAgentRead)
+                                val parsedLimit = limitInput.replace(',', '.').toDoubleOrNull()
+                                if (parsedLimit == null) {
+                                    localNotice = "Ingresa un monto numérico válido para el límite USDC."
+                                } else {
+                                    vm.updateStellarWalletSettings(parsedLimit, st.allowAgentRead)
+                                }
                             },
                         )
                     }
@@ -646,15 +652,19 @@ private fun StellarTestnetWalletTab(vm: MobileBotViewModel) {
                     MbPrimaryButton(
                         text = "Generar enlace de cobro USDC (SEP-0007)",
                         onClick = {
-                            val amt = receiveAmtInput.toDoubleOrNull() ?: 5.0
-                            vm.buildStellarReceiveUri(amt, receiveMemoInput).fold(
-                                onSuccess = { uri ->
-                                    generatedSep7Uri = uri
-                                    clipboard.setText(AnnotatedString(uri))
-                                    localNotice = "Enlace SEP-0007 generado y copiado."
-                                },
-                                onFailure = { err -> localNotice = err.message },
-                            )
+                            val amt = receiveAmtInput.replace(',', '.').toDoubleOrNull()
+                            if (amt == null) {
+                                localNotice = "Monto USDC inválido (ejemplo: 5.50)."
+                            } else {
+                                vm.buildStellarReceiveUri(amt, receiveMemoInput).fold(
+                                    onSuccess = { uri ->
+                                        generatedSep7Uri = uri
+                                        clipboard.setText(AnnotatedString(uri))
+                                        localNotice = "Enlace SEP-0007 generado y copiado."
+                                    },
+                                    onFailure = { err -> localNotice = err.message },
+                                )
+                            }
                         },
                     )
                     generatedSep7Uri?.let { uri ->

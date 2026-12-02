@@ -73,13 +73,13 @@ class ToolFilter {
                 val notifBoost = if (tool.spec.name == "read_recent_notifications" && looksLikeNotificationsRequest(userPrompt)) 8 else 0
                 val memoryBoost = if (tool.spec.name in setOf("save_personal_memory", "recall_personal_memory", "forget_personal_memory") && looksLikePersonalMemoryRequest(userPrompt)) 8 else 0
                 val calAddBoost = if (tool.spec.name == "add_calendar_event" && looksLikeCalendarAddRequest(userPrompt)) 8 else 0
-                val replyBoost = if (tool.spec.name == "reply_notification" && looksLikeReplyNotificationRequest(userPrompt)) 8 else 0
+                val replyBoost = if (tool.spec.name == "reply_notification" && looksLikeReplyNotificationRequest(userPrompt) && !Regex("\\d{6,}").containsMatchIn(lowerPrompt)) 8 else 0
                 val webSearchBoost = if (tool.spec.name == "web_search" && looksLikeWebSearchRequest(userPrompt)) 9 else 0
                 val webFetchBoost = if (tool.spec.name == "web_fetch" && looksLikeWebFetchRequest(userPrompt)) 9 else 0
-                val whatsappBoost = if (tool.spec.name == "send_whatsapp_message" && ("whatsapp" in lowerPrompt || "manda un mensaje" in lowerPrompt || "envía un mensaje" in lowerPrompt || "envia un mensaje" in lowerPrompt)) 9 else 0
+                val whatsappBoost = if (tool.spec.name == "send_whatsapp_message" && ("whatsapp" in lowerPrompt || "manda un mensaje" in lowerPrompt || "mándale un mensaje" in lowerPrompt || "envía un mensaje" in lowerPrompt || "envia un mensaje" in lowerPrompt)) 9 else 0
                 val emailBoost = if (tool.spec.name == "compose_email_draft" && ("correo" in lowerPrompt || "email" in lowerPrompt || "gmail" in lowerPrompt)) 8 else 0
                 val mapsBoost = if (tool.spec.name == "open_maps_route" && ("mapa" in lowerPrompt || "maps" in lowerPrompt || "cómo llego" in lowerPrompt || "como llego" in lowerPrompt || "ruta a" in lowerPrompt)) 9 else 0
-                val dialBoost = if (tool.spec.name == "dial_phone_number" && ("llama a " in lowerPrompt || "llamar a " in lowerPrompt || "marca al " in lowerPrompt)) 8 else 0
+                val dialBoost = if (tool.spec.name == "dial_phone_number" && ("llama a " in lowerPrompt || "llama al " in lowerPrompt || "llamar a " in lowerPrompt || "llamar al " in lowerPrompt || "marca al " in lowerPrompt || "marca a " in lowerPrompt)) 9 else 0
                 val stellarBalBoost = if (tool.spec.name == "stellar_wallet_balance" && ("stellar" in lowerPrompt || "usdc" in lowerPrompt || "xlm" in lowerPrompt || "wallet" in lowerPrompt || "billetera" in lowerPrompt)) 8 else 0
                 val stellarPayBoost = if (tool.spec.name == "stellar_prepare_usdc_payment" && ("usdc" in lowerPrompt || "stellar" in lowerPrompt) && ("envía" in lowerPrompt || "envia" in lowerPrompt || "paga" in lowerPrompt || "transfer" in lowerPrompt)) 9 else 0
                 val totalScore = overlap + exactNameBoost + calcBoost + shellBoost + imgBoost + reminderBoost + urlSafetyBoost + slidesBoost + workspaceBoost + calendarBoost + notifBoost + memoryBoost + calAddBoost + replyBoost + webSearchBoost + webFetchBoost + whatsappBoost + emailBoost + mapsBoost + dialBoost + stellarBalBoost + stellarPayBoost
@@ -100,7 +100,7 @@ class ToolFilter {
             "calendario", "agenda", "evento", "cita", "recordatorio", "recuérdame", "recuerdame", "alarma",
             "notificacion", "notificación", "whatsapp", "telegram", "respóndele", "respondele",
             "manda un mensaje", "envía un mensaje", "envia un mensaje", "correo", "email", "gmail",
-            "mapa", "maps", "cómo llego", "como llego", "ruta a", "llama a ", "llamar a ", "marca al ",
+            "mapa", "maps", "cómo llego", "como llego", "ruta a", "llama a ", "llama al ", "llamar a ", "llamar al ", "marca al ", "marca a ",
             "stellar", "usdc", "xlm", "wallet", "billetera", "friendbot",
             "imagen", "dibuja", "ilustra", "logo", "presentación", "presentacion", "diapositiva",
             "recuerda que", "guarda que", "anota que", "qué recuerdas", "que recuerdas",
