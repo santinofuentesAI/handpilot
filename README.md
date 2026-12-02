@@ -69,7 +69,7 @@ La mayoría de asistentes de IA dependen de suscripciones mensuales en la nube, 
 - **Presentaciones offline (`.pptx` y `.pdf`)** con plantillas en 1 toque (*Resumen Ejecutivo*, *Guía de Estudio*, *Pitch de Producto*).
 - **Explorador de archivos local** con historial de versiones, diff, rollback e indexación en 1 toque hacia el Book RAG.
 - **Terminal Sandbox multicapa** (POSIX + JavaScript Rhino ES6 + Termux + Companion PC) y navegador WebView con grabación de tareas.
-- **Seguridad y Automejora:** escudo `PromptGuard` contra *prompt injection* y fuga de tokens, aprobaciones *Human-in-the-Loop*, bóveda OAuth 2.0 PKCE en `AndroidKeyStore AES-256`, rutinas con `WorkManager` y conectores MCP.
+- **Seguridad, Trazabilidad y Harness Pre-LLM:** escudo `PromptGuard` contra *prompt injection* y fuga de tokens, **log de auditoría encadenado con SHA-256 (`HashChainedAuditLog`)** resistente a manipulación en disco, **router determinista pre-LLM (`PreLlmIntentRouter`)** que extrae fechas/horas 24h/porcentajes/rutas y recorta el menú de tools antes de llamar a modelos pequeños (`0.6B–1.7B`), aprobaciones *Human-in-the-Loop*, bóveda OAuth 2.0 PKCE en `AndroidKeyStore AES-256`, rutinas con `WorkManager` y conectores MCP.
 
 ---
 
@@ -109,12 +109,12 @@ flowchart LR
 | Módulo | Responsabilidad |
 | :--- | :--- |
 | `:app` | UI Jetpack Compose, `MobileBotViewModel`, SQLite, Voz Android, PDF/OCR, JNI |
-| `:core-agent` | Orquestación de bots, modo offline/híbrido, asistente anti-alucinación |
+| `:core-agent` | Orquestación de bots, `PreLlmIntentRouter` (extracción determinista + recorte de tools), asistente anti-alucinación |
 | `:core-runtime` | Perfilador de RAM, catálogo GGUF/ONNX, descargador resiliente, slots anti-OOM |
 | `:core-avatar` | Motor procedural vectorial (25 formas, 53 estados, físicas de resortes 120 Hz) |
 | `:core-ecosystem` | Book RAG (384D + BM25), flashcards, quiz, exportador PPTX/PDF, rutinas, MCP, OAuth |
 | `:core-sandbox` | Workspace aislado, snapshots/diff/rollback, terminal POSIX + JS |
-| `:core-security` | `PromptGuard`, control de taint, aprobaciones humanas, audit log inmutable |
+| `:core-security` | `PromptGuard`, `HashChainedAuditLog` (cadena SHA-256 verificable), control de taint, aprobaciones humanas |
 | `:core-self-improve` | Diario de fallos, reflexión diferida, reglas/instintos y skills versionadas |
 | `native-engines` | Motor C++20 JNI + submódulo `stable-diffusion.cpp` |
 
