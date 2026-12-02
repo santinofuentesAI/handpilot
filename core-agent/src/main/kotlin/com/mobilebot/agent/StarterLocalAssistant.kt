@@ -32,6 +32,12 @@ object StarterLocalAssistant {
         if (lastTurn.first == "tool") {
             return formatToolOutcome(lastUser, lastTurn.second)
         }
+        if ("Resultados web verificados en sandbox para" in lastUser) {
+            val idx = lastUser.indexOf("Resultados web verificados en sandbox para")
+            val endTag = lastUser.indexOf("</untrusted_observation>", startIndex = idx)
+            val block = (if (endTag > idx) lastUser.substring(idx, endTag) else lastUser.substring(idx)).trim()
+            if (block.isNotBlank()) return block
+        }
         if (lastUser.isBlank()) {
             return "¿En qué te ayudo hoy? Puedes subir un PDF o foto, hacer cálculos verificados con código, dividir una cuenta, verificar JSON o escribir **skills**."
         }

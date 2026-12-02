@@ -330,6 +330,76 @@ class AgentOrchestrator(
             }
         }
 
+        val directWebQuery = if (attachmentPaths.isEmpty()) toolFilter.extractDirectWebSearchQuery(userPrompt) else null
+        val webSearchTool = toolsByName["web_search"]?.takeIf { bot.allowedTools == null || "web_search" in bot.allowedTools }
+        var preFetchedWebObservation: String? = null
+        if (directWebQuery != null && webSearchTool != null) {
+            val decision = policyEngine.evaluate(
+                toolName = webSearchTool.spec.name,
+                category = webSearchTool.spec.category,
+                policy = bot.policyConfig,
+                taint = TaintOrigin.TRUSTED_USER,
+            )
+            if (decision == PermissionDecision.ALLOW) {
+                setAvatarState(bot.id, "searching")
+                val webStepIdx = pushStep(
+                    AgentExecutionStep(
+                        kind = "TOOL",
+                        title = "Buscando en internet",
+                        detail = directWebQuery.take(180),
+                        status = "RUNNING",
+                    )
+                )
+                val started = System.currentTimeMillis()
+                val webArgs = kotlinx.serialization.json.buildJsonObject {
+                    put("query", kotlinx.serialization.json.JsonPrimitive(directWebQuery))
+                }
+                val webRes = runCatching { webSearchTool.execute(webArgs) }.getOrElse { err ->
+                    if (err is CancellationException) throw err
+                    ToolExecutionResult(webSearchTool.spec.name, false, "Error buscando en internet: ${err.message}", TaintOrigin.UNTRUSTED_WEB)
+                }
+                val elapsed = System.currentTimeMillis() - started
+                updateStep(webStepIdx) {
+                    it.copy(
+                        status = if (webRes.success) "DONE" else "ERROR",
+                        durationMs = elapsed,
+                        detail = if (webRes.webSources.isNotEmpty()) {
+                            "$directWebQuery\n→ ${webRes.webSources.size} fuentes verificadas"
+                        } else {
+                            webRes.output.take(180)
+                        },
+                        sourceLinks = webRes.webSources,
+                    )
+                }
+                auditTrail.record(
+                    AuditEntry(
+                        botId = bot.id,
+                        toolName = webSearchTool.spec.name,
+                        category = webSearchTool.spec.category,
+                        argumentsSanitized = webArgs.toString(),
+                        taint = TaintOrigin.UNTRUSTED_WEB,
+                        decision = decision.name,
+                        outcome = if (webRes.success) "SUCCESS" else "ERROR",
+                        durationMs = elapsed,
+                    )
+                )
+                chainedAuditLog.append(
+                    actor = bot.id,
+                    action = "tool:${webSearchTool.spec.name}",
+                    target = webSearchTool.spec.category.name,
+                    outcome = if (webRes.success) "SUCCESS" else "ERROR",
+                    detail = "${decision.name} · ${elapsed}ms · ${webRes.webSources.size} fuentes",
+                )
+                if (webRes.output.isNotBlank()) {
+                    preFetchedWebObservation = PromptGuard.wrapObservation(
+                        source = webSearchTool.spec.name,
+                        rawContent = webRes.output,
+                        taint = TaintOrigin.UNTRUSTED_WEB,
+                    ).wrappedText
+                }
+            }
+        }
+
         val routingPlan = if (availableTools.isNotEmpty()) {
             preLlmRouter.route(userPrompt, availableTools)
         } else {
@@ -341,7 +411,11 @@ class AgentOrchestrator(
         } else {
             availableTools
         }
-        val selectedTools = toolFilter.selectTopTools(userPrompt, prioritizedTools, bot.allowedTools, maxTools = 3)
+        val selectedTools = if (preFetchedWebObservation != null) {
+            emptyList()
+        } else {
+            toolFilter.selectTopTools(userPrompt, prioritizedTools, bot.allowedTools, maxTools = 3)
+        }
         val gbnf = if (selectedTools.isNotEmpty()) GbnfSchemaGenerator.generateToolOrTextGrammar(selectedTools.map { it.spec }) else null
 
         val planIdx = pushStep(
@@ -391,7 +465,12 @@ class AgentOrchestrator(
         } else {
             userPrompt
         }
-        transcript += ChatTurnMessage("user", effectiveUserPrompt, imagePaths = attachmentPaths)
+        val finalUserTurn = if (preFetchedWebObservation != null) {
+            "$effectiveUserPrompt\n\n$preFetchedWebObservation\n\nResponde en español basándote únicamente en la información verificada arriba y menciona las fuentes reales."
+        } else {
+            effectiveUserPrompt
+        }
+        transcript += ChatTurnMessage("user", finalUserTurn, imagePaths = attachmentPaths)
 
         var lastTaint = initialTaint
         var finalText = ""

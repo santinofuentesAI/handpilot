@@ -144,6 +144,32 @@ class ToolFilter {
         return null
     }
 
+    /**
+     * Extracts a clean web-search query when the user explicitly asks to look up
+     * current/external info online, ensuring tiny 0.6B–1.7B models reliably run [web_search]
+     * in sandbox and ground their reply on verified sources.
+     */
+    fun extractDirectWebSearchQuery(userPrompt: String): String? {
+        val trimmed = userPrompt.trim()
+        if (trimmed.length < 6 || trimmed.length > 260) return null
+        val lower = trimmed.lowercase()
+        if (listOf("pdf", "archivo", "carpeta", "workspace", "imagen", "dibuja", "verifica si este enlace").any { it in lower }) {
+            return null
+        }
+        val explicitPrefixes = listOf(
+            Regex("^(?:por favor\\s+)?(?:busca|búscame|buscame|investiga|consulta)\\s+(?:en\\s+(?:internet|la\\s+web|google|wikipedia)\\s+)?(?:sobre\\s+|acerca\\s+de\\s+)?(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^(?:por favor\\s+)?(?:qué|que)\\s+(?:noticias|pas[oó])\\s+(?:hay\\s+)?(?:hoy\\s+)?(?:sobre\\s+|de\\s+|con\\s+)?(.+)$", RegexOption.IGNORE_CASE),
+        )
+        for (rx in explicitPrefixes) {
+            val m = rx.find(trimmed) ?: continue
+            val q = m.groupValues.getOrNull(1)?.trim().orEmpty()
+            if (q.length >= 2) return q
+        }
+        val currentCues = listOf("en internet", "en la web", "últimas noticias", "ultimas noticias", "precio actual", "clima hoy")
+        if (currentCues.any { it in lower }) return trimmed
+        return null
+    }
+
     private fun looksLikeComputeOrVerify(prompt: String): Boolean {
         val lower = prompt.lowercase()
         if (Regex("[0-9]+\\s*[+\\-*/^%()]").containsMatchIn(prompt)) return true
