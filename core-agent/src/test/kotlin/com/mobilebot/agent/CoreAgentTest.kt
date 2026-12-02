@@ -923,4 +923,60 @@ class CoreAgentTest {
         assertTrue("sin internet" in generalRes.content)
         assertTrue(generalRes.executionSteps.flatMap { it.sourceLinks }.isEmpty())
     }
+
+    @Test
+    fun `weak local model compacts 12k char inputs, StarterLocalAssistant summarizes without colon, and ToolFilter catches personal memory cues`() = runTest {
+        // 1. StarterLocalAssistant summarizes long pasted blocks even without a colon after "resume"
+        val longArticle = "La inteligencia artificial local en teléfonos permite privacidad total y ahorro de batería. " +
+            "Además procesa PDFs sin subir datos a servidores externos. ".repeat(80)
+        val summaryReply = StarterLocalAssistant.generateReply("<|im_start|>user\nResume este texto largo por favor $longArticle\n<|im_end|>\n<|im_start|>assistant\n")
+        assertTrue(summaryReply.isNotBlank() && "privacidad" in summaryReply.lowercase())
+
+        // 2. ToolFilter selects memory tools on natural non-technical Spanish phrases
+        val memTools = listOf(
+            object : AgentTool {
+                override val spec = AgentToolSpec("save_personal_memory", "Guardar dato en bóveda personal", ToolCategory.WORKSPACE_WRITE, buildJsonObject { put("type", "object") }, listOf("recuerda", "guarda", "memoria"))
+                override suspend fun execute(args: JsonObject) = ToolExecutionResult("save_personal_memory", true, "ok")
+            },
+            object : AgentTool {
+                override val spec = AgentToolSpec("recall_personal_memory", "Consultar memoria personal", ToolCategory.SAFE_READ, buildJsonObject { put("type", "object") }, listOf("recuerdas", "sabes", "memoria"))
+                override suspend fun execute(args: JsonObject) = ToolExecutionResult("recall_personal_memory", true, "ok")
+            },
+        )
+        assertTrue(ToolFilter().selectTopTools("guarda que mi correo es test@example.com", memTools, null).any { it.spec.name == "save_personal_memory" })
+        assertTrue(ToolFilter().selectTopTools("qué sabes de mí", memTools, null).any { it.spec.name == "recall_personal_memory" })
+
+        // 3. AgentOrchestrator compacts 12,000-char prompts before hitting local 2k-context models
+        var observedPromptLength = 0
+        val inspectingBackend = object : LlmBackend {
+            override val backendName = "weak_ctx_test"
+            override fun streamCompletion(request: LlmRequest, config: BotBrainConfig): kotlinx.coroutines.flow.Flow<LlmStreamEvent> {
+                val userMsg = request.messages.lastOrNull { it.role == "user" }?.content.orEmpty()
+                observedPromptLength = userMsg.length
+                return flowOf(LlmStreamEvent.Completed("Resumen listo.", parsedToolCall = null, tokensPerSec = 10.0, usedBackend = backendName))
+            }
+        }
+        val profiler = testProfiler()
+        val policy = PolicyEngine()
+        val audit = AuditTrail()
+        val failure = FailureJournal()
+        val instinct = InstinctStore(policy)
+        val orchestrator = AgentOrchestrator(
+            router = HybridBrainRouter(inspectingBackend, inspectingBackend, profiler, ModelCalibrator()),
+            toolFilter = ToolFilter(),
+            policyEngine = policy,
+            approvalBroker = ApprovalBroker(audit),
+            auditTrail = audit,
+            instinctStore = instinct,
+            reflectionEngine = IdleReflectionEngine(failure, instinct) { emptyList() },
+            failureJournal = failure,
+            calibrator = ModelCalibrator(),
+            tools = emptyList(),
+        )
+        val bot = BotProfile("local_weak", "Bot", "Prueba", "sys", BotBrainConfig(mode = BrainMode.LOCAL_ONLY))
+        val hugeInput = "Inicio importante del reporte. " + "Contenido extenso de relleno. ".repeat(400) + " Conclusión final clave."
+        val res = orchestrator.runTurn("thr_huge", bot, hugeInput).getOrThrow()
+        assertEquals("Resumen listo.", res.content)
+        assertTrue(observedPromptLength in 2000..3500, "Expected compacted local prompt length, got $observedPromptLength")
+    }
 }

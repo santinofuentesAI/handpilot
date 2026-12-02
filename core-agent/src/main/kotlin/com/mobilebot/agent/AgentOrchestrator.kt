@@ -465,10 +465,21 @@ class AgentOrchestrator(
         } else {
             userPrompt
         }
-        val finalUserTurn = if (preFetchedWebObservation != null) {
-            "$effectiveUserPrompt\n\n$preFetchedWebObservation\n\nResponde en español basándote únicamente en la información verificada arriba y menciona las fuentes reales."
+        val compactedUserPrompt = if (
+            effectiveUserPrompt.length > 3600 &&
+            bot.brainConfig.mode != BrainMode.API_ONLY &&
+            bot.brainConfig.apiKey.isBlank()
+        ) {
+            effectiveUserPrompt.take(1800) +
+                "\n\n[... ${effectiveUserPrompt.length - 3200} caracteres intermedios compactados para modelo local ...]\n\n" +
+                effectiveUserPrompt.takeLast(1400)
         } else {
             effectiveUserPrompt
+        }
+        val finalUserTurn = if (preFetchedWebObservation != null) {
+            "$compactedUserPrompt\n\n$preFetchedWebObservation\n\nResponde en español basándote únicamente en la información verificada arriba y menciona las fuentes reales."
+        } else {
+            compactedUserPrompt
         }
         transcript += ChatTurnMessage("user", finalUserTurn, imagePaths = attachmentPaths)
 

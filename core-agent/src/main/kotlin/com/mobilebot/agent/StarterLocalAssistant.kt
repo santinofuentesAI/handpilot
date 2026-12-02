@@ -225,6 +225,9 @@ object StarterLocalAssistant {
         if (inlineMatch != null && inlineMatch.groupValues[1].trim().length >= 80) {
             return summarizePastedTextDeterministically(inlineMatch.groupValues[1].trim())
         }
+        if (lastUser.length >= 320 && listOf("resume", "resumen", "sintetiza", "puntos clave", "en pocas palabras").any { it in lower }) {
+            return summarizePastedTextDeterministically(lastUser)
+        }
 
         // 9. Custom Checklist / To-Do generator
         val listCustomRegex = Regex("(?i)^(?:lista|checklist|tareas)(?:\\s+de\\s+\\w+)?\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)

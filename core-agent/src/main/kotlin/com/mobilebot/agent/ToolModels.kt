@@ -94,7 +94,8 @@ class ToolFilter {
             "calendario", "agenda", "evento", "cita", "recordatorio", "recuérdame", "recuerdame", "alarma",
             "notificacion", "notificación", "whatsapp", "telegram", "respóndele", "respondele",
             "imagen", "dibuja", "ilustra", "logo", "presentación", "presentacion", "diapositiva",
-            "recuerda que", "qué recuerdas", "que recuerdas", "olvida ", "memoria",
+            "recuerda que", "guarda que", "anota que", "qué recuerdas", "que recuerdas",
+            "qué sabes de mí", "que sabes de mi", "olvida ", "memoria",
             "http://", "https://", "www.", "busca ", "buscar ", "búscame", "buscame",
             "en internet", "en la web", "noticias", "noticia", "actualidad", "precio de", "precio del",
             "cuánto cuesta", "cuanto cuesta", "a cuánto está", "a cuanto esta", "tipo de cambio",
@@ -233,8 +234,9 @@ class ToolFilter {
     private fun looksLikePersonalMemoryRequest(prompt: String): Boolean {
         val lower = prompt.lowercase()
         val cues = listOf(
-            "recuerda que", "guarda en mi memoria", "anota en mi memoria",
-            "qué recuerdas", "que recuerdas", "mis recuerdos", "busca en mi memoria",
+            "recuerda que", "guarda que", "anota que", "guarda en mi memoria", "anota en mi memoria",
+            "qué recuerdas", "que recuerdas", "qué sabes de mí", "que sabes de mi",
+            "mis recuerdos", "busca en mi memoria",
             "olvida que", "olvida lo de", "borra de mi memoria", "cuándo vence", "cuando vence",
         )
         return cues.any { it in lower }
