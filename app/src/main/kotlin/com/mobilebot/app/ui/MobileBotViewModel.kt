@@ -2735,6 +2735,19 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun savePdfToDownloads(sourceFile: File, onResult: (String) -> Unit = {}) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = ChatExporter.savePdfToDownloads(getApplication(), sourceFile)
+            val msg = res.fold(
+                onSuccess = { path -> "PDF guardado en $path" },
+                onFailure = { err -> "Error guardando PDF en Descargas: ${err.message}" },
+            )
+            withContext(Dispatchers.Main) {
+                onResult(msg)
+            }
+        }
+    }
+
     fun loadSampleStudyGuide() {
         viewModelScope.launch(Dispatchers.IO) {
             val file = StarterModelsInstaller.copySampleStudyGuide(getApplication(), c.booksLibraryDir)

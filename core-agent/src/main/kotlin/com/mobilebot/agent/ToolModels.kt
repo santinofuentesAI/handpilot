@@ -68,6 +68,10 @@ class ToolFilter {
                 val reminderBoost = if (tool.spec.name == "create_reminder" && looksLikeReminder(userPrompt)) 8 else 0
                 val urlSafetyBoost = if (tool.spec.name == "check_url_safety" && looksLikeUrlSafetyCheck(userPrompt)) 8 else 0
                 val slidesBoost = if (tool.spec.name == "export_slides_pdf" && looksLikeSlidesRequest(userPrompt)) 8 else 0
+                val pdfDocBoost = if (tool.spec.name == "create_pdf_document" && ("pdf" in lowerPrompt || "informe" in lowerPrompt || "reporte" in lowerPrompt) && !looksLikeSlidesRequest(userPrompt)) 9 else 0
+                val deviceStatusBoost = if (tool.spec.name == "device_system_status" && ("ram" in lowerPrompt || "batería" in lowerPrompt || "bateria" in lowerPrompt || "almacenamiento" in lowerPrompt || "espacio" in lowerPrompt || "estado del" in lowerPrompt || "memoria del" in lowerPrompt || "celular" in lowerPrompt || "teléfono" in lowerPrompt || "telefono" in lowerPrompt)) 9 else 0
+                val deviceFilesBoost = if (tool.spec.name == "device_files_inspect" && ("descargas" in lowerPrompt || "downloads" in lowerPrompt || "documentos" in lowerPrompt || "archivos del" in lowerPrompt || "revisa mis archivos" in lowerPrompt || "qué archivos" in lowerPrompt || "que archivos" in lowerPrompt)) 9 else 0
+                val deviceActionBoost = if (tool.spec.name == "device_safe_file_action" && ("limpia" in lowerPrompt || "respaldo" in lowerPrompt || "backup" in lowerPrompt || "borra" in lowerPrompt || "elimina" in lowerPrompt || "crea archivo" in lowerPrompt || "organiza" in lowerPrompt)) 8 else 0
                 val workspaceBoost = if (tool.spec.name.startsWith("workspace_") && looksLikeWorkspaceNote(userPrompt)) 5 else 0
                 val calendarBoost = if (tool.spec.name == "read_calendar_events" && looksLikeCalendarRequest(userPrompt)) 8 else 0
                 val notifBoost = if (tool.spec.name == "read_recent_notifications" && looksLikeNotificationsRequest(userPrompt)) 8 else 0
@@ -82,7 +86,7 @@ class ToolFilter {
                 val dialBoost = if (tool.spec.name == "dial_phone_number" && ("llama a " in lowerPrompt || "llama al " in lowerPrompt || "llamar a " in lowerPrompt || "llamar al " in lowerPrompt || "marca al " in lowerPrompt || "marca a " in lowerPrompt)) 9 else 0
                 val stellarBalBoost = if (tool.spec.name == "stellar_wallet_balance" && ("stellar" in lowerPrompt || "usdc" in lowerPrompt || "xlm" in lowerPrompt || "wallet" in lowerPrompt || "billetera" in lowerPrompt)) 8 else 0
                 val stellarPayBoost = if (tool.spec.name == "stellar_prepare_usdc_payment" && ("usdc" in lowerPrompt || "stellar" in lowerPrompt) && ("envía" in lowerPrompt || "envia" in lowerPrompt || "paga" in lowerPrompt || "transfer" in lowerPrompt)) 9 else 0
-                val totalScore = overlap + exactNameBoost + calcBoost + shellBoost + imgBoost + reminderBoost + urlSafetyBoost + slidesBoost + workspaceBoost + calendarBoost + notifBoost + memoryBoost + calAddBoost + replyBoost + webSearchBoost + webFetchBoost + whatsappBoost + emailBoost + mapsBoost + dialBoost + stellarBalBoost + stellarPayBoost
+                val totalScore = overlap + exactNameBoost + calcBoost + shellBoost + imgBoost + reminderBoost + urlSafetyBoost + slidesBoost + pdfDocBoost + deviceStatusBoost + deviceFilesBoost + deviceActionBoost + workspaceBoost + calendarBoost + notifBoost + memoryBoost + calAddBoost + replyBoost + webSearchBoost + webFetchBoost + whatsappBoost + emailBoost + mapsBoost + dialBoost + stellarBalBoost + stellarPayBoost
                 tool to totalScore
             }
             .filter { it.second >= 2 }
@@ -115,6 +119,8 @@ class ToolFilter {
             "calcula", "porcentaje", "descuento", "propina", "iva", "dividir", "repartir",
             "préstamo", "prestamo", "cuota", "imc", "primo", "promedio", "media", "mediana",
             "contraseña", "contrasena", "password", "aleatorio", "dado", "moneda", "ocr",
+            "ram", "almacenamiento", "espacio", "batería", "bateria", "teléfono", "telefono", "celular", "dispositivo",
+            "descargas", "downloads", "documentos", "respaldo", "backup", "limpia", "limpiar", "informe", "reporte",
         )
         if (toolActionCues.any { it in lower }) return false
         if (Regex("[0-9]+\\s*[+\\-*/^%()]").containsMatchIn(lower)) return false

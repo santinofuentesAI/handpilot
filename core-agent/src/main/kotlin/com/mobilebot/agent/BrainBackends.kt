@@ -257,7 +257,7 @@ class LocalSlotLlmBackend(
             llama.generateTokens(
                 prompt = prompt,
                 gbnfGrammar = request.gbnfGrammar,
-                maxTokens = request.maxTokens.coerceIn(64, 512),
+                maxTokens = request.maxTokens.coerceIn(128, 1024),
                 temperature = config.temperature.toFloat(),
             ) { token ->
                 tokenCount++

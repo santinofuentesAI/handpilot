@@ -1020,4 +1020,39 @@ class CoreAgentTest {
         assertEquals("stellar_wallet_balance", tf.selectTopTools("cuánto saldo tengo en Stellar USDC", allNewTools, null, maxTools = 3).first().spec.name)
         assertEquals("stellar_prepare_usdc_payment", tf.selectTopTools("envía 5 USDC a GABC123", allNewTools, null, maxTools = 3).first().spec.name)
     }
+
+    @Test
+    fun `ToolFilter selects PDF creator and safe device control tools on Spanish prompts`() {
+        val deviceAndPdfTools = listOf(
+            object : AgentTool {
+                override val spec = AgentToolSpec("create_pdf_document", "Crear documento PDF", ToolCategory.WORKSPACE_WRITE, buildJsonObject { put("type", "object") }, listOf("pdf", "informe", "reporte", "descargas"))
+                override suspend fun execute(args: JsonObject) = ToolExecutionResult("create_pdf_document", true, "ok")
+            },
+            object : AgentTool {
+                override val spec = AgentToolSpec("export_slides_pdf", "Crear presentación PDF", ToolCategory.WORKSPACE_WRITE, buildJsonObject { put("type", "object") }, listOf("presentación", "diapositivas", "slides"))
+                override suspend fun execute(args: JsonObject) = ToolExecutionResult("export_slides_pdf", true, "ok")
+            },
+            object : AgentTool {
+                override val spec = AgentToolSpec("device_system_status", "Estado del teléfono RAM y batería", ToolCategory.SAFE_READ, buildJsonObject { put("type", "object") }, listOf("ram", "memoria", "almacenamiento", "batería"))
+                override suspend fun execute(args: JsonObject) = ToolExecutionResult("device_system_status", true, "ok")
+            },
+            object : AgentTool {
+                override val spec = AgentToolSpec("device_files_inspect", "Inspeccionar archivos en Descargas", ToolCategory.SAFE_READ, buildJsonObject { put("type", "object") }, listOf("archivos", "descargas", "documentos"))
+                override suspend fun execute(args: JsonObject) = ToolExecutionResult("device_files_inspect", true, "ok")
+            },
+            object : AgentTool {
+                override val spec = AgentToolSpec("device_safe_file_action", "Respaldo y limpieza segura de archivos", ToolCategory.FILE_DELETE, buildJsonObject { put("type", "object") }, listOf("respaldo", "backup", "limpia", "archivo"))
+                override suspend fun execute(args: JsonObject) = ToolExecutionResult("device_safe_file_action", true, "ok")
+            },
+            object : AgentTool {
+                override val spec = AgentToolSpec("web_search", "Buscar en internet", ToolCategory.WEB_NAVIGATE, buildJsonObject { put("type", "object") }, listOf("buscar", "web"))
+                override suspend fun execute(args: JsonObject) = ToolExecutionResult("web_search", true, "ok")
+            },
+        )
+        val tf = ToolFilter()
+        assertEquals("create_pdf_document", tf.selectTopTools("crea un informe en PDF sobre arquitectura móvil", deviceAndPdfTools, null, maxTools = 3).first().spec.name)
+        assertEquals("device_system_status", tf.selectTopTools("revisa cuánta memoria RAM y almacenamiento libre tiene mi celular", deviceAndPdfTools, null, maxTools = 3).first().spec.name)
+        assertEquals("device_files_inspect", tf.selectTopTools("qué archivos tengo en descargas", deviceAndPdfTools, null, maxTools = 3).first().spec.name)
+        assertEquals("device_safe_file_action", tf.selectTopTools("haz un respaldo backup del archivo notas.md", deviceAndPdfTools, null, maxTools = 3).first().spec.name)
+    }
 }

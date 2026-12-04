@@ -1,7 +1,15 @@
 package com.mobilebot.app
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
 import com.mobilebot.agent.AgentOrchestrator
 import com.mobilebot.agent.AgentTool
 import com.mobilebot.agent.AgentToolSpec
@@ -24,6 +32,7 @@ import com.mobilebot.app.data.MobileBotSqliteStores
 import com.mobilebot.app.media.AndroidPdfExtractor
 import com.mobilebot.app.media.AndroidPdfSlideExporter
 import com.mobilebot.app.media.AndroidVisionOcr
+import com.mobilebot.app.media.ChatExporter
 import com.mobilebot.app.nativebridge.NativeEngineBridge
 import com.mobilebot.app.platform.AccessibilityScreenBridge
 import com.mobilebot.app.platform.AndroidCalendarReader
@@ -69,6 +78,8 @@ import com.mobilebot.security.AuditMacSigner
 import com.mobilebot.security.AuditTrail
 import com.mobilebot.security.NetworkSafetyGuard
 import com.mobilebot.security.PolicyEngine
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
 import com.mobilebot.security.TaintOrigin
 import com.mobilebot.security.ToolCategory
 import com.mobilebot.selfimprove.DistilledInsight
@@ -218,7 +229,7 @@ class AppContainer(val app: Application) {
             id = "mobile_bot",
             name = "MobileBot",
             role = "Asistente general & DeepSearch",
-            systemPrompt = "Eres MobileBot, asistente autónomo local-first conciso en español.",
+            systemPrompt = "Eres HandPilot, asistente personal local-first en español que responde con claridad, detalle útil y sin acortar explicaciones importantes.",
             brainConfig = BotBrainConfig(mode = BrainMode.HYBRID_SMART, localModelId = ModelCatalog.starterTextModel().id),
             avatarShape = "sphere",
             avatarSeed = 1,
@@ -244,6 +255,16 @@ class AppContainer(val app: Application) {
             avatarSeed = 99,
             accentArgb = 0xFF9B59B6.toInt(),
         ),
+        BotProfile(
+            id = "control_telefono",
+            name = "Control Teléfono",
+            role = "Memoria, Archivos & Sistema Seguro",
+            systemPrompt = "Eres Control Teléfono, administrador seguro del dispositivo en español. Supervisas RAM, batería, almacenamiento y archivos en Descargas, Documentos y workspace aplicando siempre respaldo previo, sandbox estricto y confirmación antes de modificar o borrar.",
+            brainConfig = BotBrainConfig(mode = BrainMode.LOCAL_ONLY, localModelId = ModelCatalog.starterTextModel().id),
+            avatarShape = "hex",
+            avatarSeed = 77,
+            accentArgb = 0xFF10B981.toInt(),
+        ),
     )
 
     private val defaultThemes: Map<String, BotAvatarTheme> = mapOf(
@@ -261,6 +282,11 @@ class AppContainer(val app: Application) {
             shapeName = "squircle",
             glow = GlowPresets.DESIGN_AMETHYST,
             accentArgb = 0xFF9B59B6.toInt(),
+        ),
+        "control_telefono" to BotAvatarTheme(
+            shapeName = "hex",
+            glow = GlowPresets.CODER_EMERALD,
+            accentArgb = 0xFF10B981.toInt(),
         ),
     )
 
@@ -614,14 +640,54 @@ class AppContainer(val app: Application) {
                 val outFile = workspace.resolveSafe(relPath)
                 return runCatching {
                     AndroidPdfSlideExporter.exportPdf(outFile, title, slides)
+                    val dlSaved = ChatExporter.savePdfToDownloads(app, outFile).getOrNull()
+                    val dlNote = if (dlSaved != null) " También se guardó en $dlSaved." else ""
                     ToolExecutionResult(
                         spec.name,
                         true,
-                        "Presentación PDF creada en $relPath (${slides.size} diapositivas).",
+                        "Presentación PDF creada en $relPath (${slides.size} diapositivas).$dlNote",
                         artifactsProduced = listOf(relPath),
                     )
                 }.getOrElse { err ->
                     ToolExecutionResult(spec.name, false, "No se pudo crear el PDF: ${err.message}")
+                }
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "create_pdf_document",
+                description = "Crea un documento o reporte real en PDF con texto, resúmenes o listas y lo guarda automáticamente en el workspace y en Descargas/HandPilot",
+                category = ToolCategory.WORKSPACE_WRITE,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("title") { put("type", "string") }
+                        putJsonObject("content") { put("type", "string") }
+                    }
+                    put("required", buildJsonArray { add("title"); add("content") })
+                },
+                keywords = listOf("pdf", "crear pdf", "documento", "informe", "reporte", "descargas", "exportar", "resumen pdf"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val title = args["title"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { "Documento HandPilot" }
+                val content = args["content"]?.jsonPrimitive?.content?.trim().orEmpty()
+                    .ifBlank { "Documento generado con HandPilot." }
+                val slug = title.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(28).ifBlank { "documento" }
+                val relPath = "pdfs/${slug}_${System.currentTimeMillis() / 1000}.pdf"
+                val outFile = workspace.resolveSafe(relPath)
+                return runCatching {
+                    ChatExporter.exportDocumentToPdf(title, content, outFile)
+                    val dlSaved = ChatExporter.savePdfToDownloads(app, outFile).getOrNull()
+                    val dlNote = if (dlSaved != null) " Guardado también en $dlSaved." else ""
+                    ToolExecutionResult(
+                        spec.name,
+                        true,
+                        "Documento PDF creado en $relPath.$dlNote",
+                        artifactsProduced = listOf(relPath),
+                    )
+                }.getOrElse { err ->
+                    ToolExecutionResult(spec.name, false, "No se pudo generar el PDF: ${err.message}")
                 }
             }
         },
@@ -1030,6 +1096,222 @@ class AppContainer(val app: Application) {
                 )
             }
         },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "device_system_status",
+                description = "Consulta de forma segura la memoria RAM libre/total, almacenamiento interno disponible, nivel de batería, temperatura y versión Android del teléfono",
+                category = ToolCategory.SAFE_READ,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {}
+                },
+                keywords = listOf("ram", "memoria", "almacenamiento", "espacio", "bateria", "batería", "celular", "telefono", "teléfono", "sistema", "estado"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                return runCatching {
+                    val am = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                    val memInfo = ActivityManager.MemoryInfo()
+                    am.getMemoryInfo(memInfo)
+                    val totalRamMb = memInfo.totalMem / (1024L * 1024L)
+                    val availRamMb = memInfo.availMem / (1024L * 1024L)
+                    val usedRamMb = (totalRamMb - availRamMb).coerceAtLeast(0L)
+
+                    val stat = StatFs(Environment.getDataDirectory().path)
+                    val totalStorageGb = (stat.totalBytes.toDouble() / (1024.0 * 1024.0 * 1024.0))
+                    val availStorageGb = (stat.availableBytes.toDouble() / (1024.0 * 1024.0 * 1024.0))
+
+                    val batIntent = app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                    val level = batIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                    val scale = batIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+                    val pct = if (level >= 0 && scale > 0) (level * 100) / scale else -1
+                    val tempTenths = batIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+                    val tempC = tempTenths / 10.0
+                    val statusInt = batIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+                    val charging = statusInt == BatteryManager.BATTERY_STATUS_CHARGING || statusInt == BatteryManager.BATTERY_STATUS_FULL
+
+                    val wsFiles = workspace.list(recursive = true)
+                    val summary = buildString {
+                        appendLine("Estado del teléfono (lectura segura):")
+                        appendLine("- RAM: $availRamMb MB libres de $totalRamMb MB totales (en uso: $usedRamMb MB${if (memInfo.lowMemory) ", ALERTA memoria baja" else ""})")
+                        appendLine("- Almacenamiento interno: ${"%.2f".format(availStorageGb)} GB libres de ${"%.2f".format(totalStorageGb)} GB")
+                        if (pct >= 0) {
+                            appendLine("- Batería: $pct% (${if (charging) "cargando" else "descargando"}, ${"%.1f".format(tempC)} °C)")
+                        }
+                        appendLine("- Sistema: Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) · ${Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64"}")
+                        appendLine("- Workspace HandPilot: ${wsFiles.size} archivos locales")
+                    }.trim()
+                    ToolExecutionResult(spec.name, true, summary)
+                }.getOrElse { err ->
+                    ToolExecutionResult(spec.name, false, "No se pudo leer el estado del dispositivo: ${err.message}")
+                }
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "device_files_inspect",
+                description = "Inspecciona o lista de forma segura archivos no sensibles en Descargas, Documentos o workspace de HandPilot (bloquea rutas del sistema y secretos)",
+                category = ToolCategory.SAFE_READ,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("folder") {
+                            put("type", "string")
+                            put("description", "Carpeta segura: 'downloads', 'documents' o 'workspace'")
+                        }
+                        putJsonObject("filename") {
+                            put("type", "string")
+                            put("description", "Opcional: nombre de archivo de texto/markdown/json pequeño para leer su contenido")
+                        }
+                    }
+                },
+                keywords = listOf("archivos", "descargas", "downloads", "documentos", "carpeta", "inspeccionar", "revisar", "celular"),
+            )
+
+            private val blockedTokens = listOf(
+                "/data/", "/system/", "/proc/", "/etc/", "/vendor/", "..",
+                ".jks", ".key", ".pem", ".p12", ".env", "keystore", "wallet", "seed", "mnemonic", "password", "secret",
+            )
+
+            @Suppress("DEPRECATION")
+            private fun resolveSafeFolder(folderRaw: String): Pair<String, java.io.File> {
+                val f = folderRaw.lowercase().trim()
+                return when {
+                    f.contains("download") || f.contains("descarga") ->
+                        "Descargas" to Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                    f.contains("doc") ->
+                        "Documentos" to Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+                    else -> "Workspace" to workspaceDir
+                }
+            }
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val folderRaw = args["folder"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { "downloads" }
+                val fileName = args["filename"]?.jsonPrimitive?.content?.trim().orEmpty()
+                val joinedCheck = "$folderRaw/$fileName".lowercase()
+                if (blockedTokens.any { it in joinedCheck }) {
+                    return ToolExecutionResult(
+                        spec.name,
+                        false,
+                        "Bloqueado por seguridad: esa ruta o archivo sensible está protegido por las guidelines de HandPilot.",
+                    )
+                }
+                val (label, dir) = resolveSafeFolder(folderRaw)
+                if (!dir.exists() || !dir.isDirectory) {
+                    return ToolExecutionResult(spec.name, true, "La carpeta $label aún no existe o no es accesible sin permiso de archivos.")
+                }
+                if (fileName.isNotBlank()) {
+                    val target = java.io.File(dir, fileName)
+                    val canonicalDir = dir.canonicalPath
+                    val canonicalTarget = target.canonicalPath
+                    if (!canonicalTarget.startsWith(canonicalDir)) {
+                        return ToolExecutionResult(spec.name, false, "Bloqueado por seguridad: path traversal detectado.")
+                    }
+                    if (!target.exists() || !target.isFile) {
+                        return ToolExecutionResult(spec.name, false, "No se encontró '$fileName' en $label.")
+                    }
+                    val ext = target.extension.lowercase()
+                    if (ext !in setOf("txt", "md", "json", "csv", "log", "yaml", "yml")) {
+                        val kb = (target.length() / 1024L).coerceAtLeast(1L)
+                        return ToolExecutionResult(
+                            spec.name,
+                            true,
+                            "Archivo en $label: ${target.name} (${kb} KB, tipo .$ext). Para archivos binarios/PDF usa 'Abrir' o RAG de libros.",
+                        )
+                    }
+                    if (target.length() > 160_000L) {
+                        return ToolExecutionResult(spec.name, false, "El archivo supera 160 KB; léelo por partes.")
+                    }
+                    val preview = target.readText(Charsets.UTF_8).take(4000)
+                    return ToolExecutionResult(spec.name, true, "Contenido seguro de $label/${target.name}:\n$preview")
+                }
+
+                val children = dir.listFiles().orEmpty()
+                    .filter { f -> blockedTokens.none { it in f.name.lowercase() } }
+                    .sortedByDescending { it.lastModified() }
+                    .take(25)
+                if (children.isEmpty()) {
+                    return ToolExecutionResult(spec.name, true, "$label está vacío o el sistema restringe el listado de archivos de otras apps.")
+                }
+                val listing = children.joinToString("\n") { f ->
+                    val kind = if (f.isDirectory) "[DIR]" else "${(f.length() / 1024L).coerceAtLeast(1L)} KB"
+                    "- ${f.name} ($kind)"
+                }
+                return ToolExecutionResult(spec.name, true, "Archivos visibles en $label (${children.size} recientes):\n$listing")
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "device_safe_file_action",
+                description = "Crea respaldos automáticos, organiza o limpia archivos dentro de workspace o Descargas/HandPilot tras confirmación del usuario y con snapshot previo",
+                category = ToolCategory.FILE_DELETE,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("action") {
+                            put("type", "string")
+                            put("description", "'backup', 'create' o 'delete_temp'")
+                        }
+                        putJsonObject("relative_path") { put("type", "string") }
+                        putJsonObject("content") { put("type", "string") }
+                    }
+                    put("required", buildJsonArray { add("action"); add("relative_path") })
+                },
+                keywords = listOf("respaldo", "backup", "limpia", "limpiar", "borra", "elimina", "archivo", "organiza"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val action = args["action"]?.jsonPrimitive?.content?.lowercase()?.trim().orEmpty()
+                val relPath = args["relative_path"]?.jsonPrimitive?.content?.trim().orEmpty()
+                val content = args["content"]?.jsonPrimitive?.content.orEmpty()
+                if (relPath.isBlank() || ".." in relPath || relPath.startsWith("/")) {
+                    return ToolExecutionResult(spec.name, false, "Bloqueado por seguridad: usa una ruta relativa dentro del workspace.")
+                }
+                return runCatching {
+                    val target = workspace.resolveSafe(relPath)
+                    when (action) {
+                        "backup" -> {
+                            if (!target.exists()) {
+                                return ToolExecutionResult(spec.name, false, "No existe '$relPath' en el workspace para respaldar.")
+                            }
+                            val backupRel = "backups/${target.name}.${System.currentTimeMillis() / 1000}.bak"
+                            val backupFile = workspace.resolveSafe(backupRel)
+                            backupFile.parentFile?.mkdirs()
+                            target.copyTo(backupFile, overwrite = true)
+                            ToolExecutionResult(spec.name, true, "Respaldo seguro creado en $backupRel.", artifactsProduced = listOf(backupRel))
+                        }
+                        "create" -> {
+                            target.parentFile?.mkdirs()
+                            if (target.exists()) {
+                                val bak = workspace.resolveSafe("backups/${target.name}.${System.currentTimeMillis() / 1000}.bak")
+                                bak.parentFile?.mkdirs()
+                                target.copyTo(bak, overwrite = true)
+                            }
+                            target.writeText(content, Charsets.UTF_8)
+                            ToolExecutionResult(spec.name, true, "Archivo guardado de forma segura en $relPath (con respaldo previo si existía).", artifactsProduced = listOf(relPath))
+                        }
+                        "delete_temp", "delete" -> {
+                            if (!target.exists()) {
+                                return ToolExecutionResult(spec.name, false, "No existe '$relPath' en el workspace.")
+                            }
+                            val bakRel = "backups/${target.name}.${System.currentTimeMillis() / 1000}.bak"
+                            val bak = workspace.resolveSafe(bakRel)
+                            bak.parentFile?.mkdirs()
+                            target.copyTo(bak, overwrite = true)
+                            val deleted = target.delete()
+                            ToolExecutionResult(
+                                spec.name,
+                                deleted,
+                                if (deleted) "Archivo '$relPath' eliminado con respaldo automático en $bakRel." else "No se pudo eliminar '$relPath'.",
+                            )
+                        }
+                        else -> ToolExecutionResult(spec.name, false, "Acción no reconocida: usa 'backup', 'create' o 'delete_temp'.")
+                    }
+                }.getOrElse { err ->
+                    ToolExecutionResult(spec.name, false, "Acción bloqueada o fallida: ${err.message}")
+                }
+            }
+        },
     )
 
     val stellarClient = com.mobilebot.ecosystem.StellarTestnetClient()
@@ -1071,7 +1353,7 @@ class AppContainer(val app: Application) {
             messages = listOf(ChatTurnMessage("user", prompt)),
             tools = emptyList(),
             temperature = 0.25,
-            maxTokens = 450,
+            maxTokens = 850,
             taskCategory = "book_study",
         )
         var text: String? = null
@@ -1154,6 +1436,7 @@ class MobileBotApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        seedDeviceControlAndSafetyGuidelines()
         IdleReflectionWorker.schedule(this)
         RoutineWorker.schedule(this)
         appScope.launch {
@@ -1163,6 +1446,46 @@ class MobileBotApplication : Application() {
             container.approvalBroker.pendingApprovals.collect { pending ->
                 container.approvalNotifier.syncPendingApprovals(pending)
             }
+        }
+    }
+
+    private fun seedDeviceControlAndSafetyGuidelines() {
+        if (container.db.getSetting("seeded_device_safety_v1", "0") != "1") {
+            if (container.customSkillsStore.guidelines.value.none { it.title == "Control Seguro del Teléfono" }) {
+                container.customSkillsStore.saveGuideline(
+                    title = "Control Seguro del Teléfono",
+                    ruleText = "Antes de modificar o borrar cualquier archivo, crea un respaldo automático en backups/, nunca leas rutas privadas del sistema (/data, /system, /proc, .key, .jks, wallet, password) y pide confirmación explícita al usuario para cualquier cambio destructivo.",
+                    scopeBotId = "ALL",
+                )
+            }
+            container.db.setSetting("seeded_device_safety_v1", "1")
+        }
+        if (container.db.getSetting("seeded_control_telefono_bot_v1", "0") != "1") {
+            val currentBots = container.botsFlow.value
+            if (currentBots.none { it.id == "control_telefono" }) {
+                val template = BotProfile(
+                    id = "control_telefono",
+                    name = "Control Teléfono",
+                    role = "Memoria, Archivos & Sistema Seguro",
+                    systemPrompt = "Eres Control Teléfono, administrador seguro del dispositivo en español. Supervisas RAM, batería, almacenamiento y archivos en Descargas, Documentos y workspace aplicando siempre respaldo previo, sandbox estricto y confirmación antes de modificar o borrar.",
+                    brainConfig = BotBrainConfig(
+                        mode = BrainMode.LOCAL_ONLY,
+                        localModelId = ModelCatalog.starterTextModel().id,
+                    ),
+                    avatarShape = "hex",
+                    avatarSeed = 77,
+                    accentArgb = 0xFF10B981.toInt(),
+                )
+                val updatedThemes = container.themesFlow.value + (
+                    "control_telefono" to BotAvatarTheme(
+                        shapeName = "hex",
+                        glow = GlowPresets.CODER_EMERALD,
+                        accentArgb = 0xFF10B981.toInt(),
+                    )
+                )
+                container.updateAndPersistBotState(currentBots + template, updatedThemes)
+            }
+            container.db.setSetting("seeded_control_telefono_bot_v1", "1")
         }
     }
 

@@ -7,6 +7,9 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -449,9 +452,25 @@ class VoicePipelineController(
         armRecognizerWatchdog(sessionId, timeoutMs = 14_000L) {
             onError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT, "Sin respuesta del micrófono.")
         }
+        launchCallListeningSession(
+            sessionId = sessionId,
+            forceOffline = isDeviceNetworkOffline(),
+            onPartialSpeech = onPartialSpeech,
+            onFinalSpeech = onFinalSpeech,
+            onError = onError,
+        )
+    }
+
+    private fun launchCallListeningSession(
+        sessionId: Int,
+        forceOffline: Boolean,
+        onPartialSpeech: (String) -> Unit,
+        onFinalSpeech: (String) -> Unit,
+        onError: (Int, String) -> Unit,
+    ) {
         mainHandler.post {
             if (activeSessionToken.get() != sessionId) return@post
-            if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            if (!isAnySpeechRecognitionAvailable()) {
                 recognizerWatchdogJob?.cancel()
                 val msg = "Reconocimiento de voz Android no disponible en este dispositivo."
                 _telemetry.value = _telemetry.value.copy(
@@ -461,6 +480,7 @@ class VoicePipelineController(
                 onError(-1, msg)
                 return@post
             }
+            val preferOffline = forceOffline || isDeviceNetworkOffline()
             captureJob?.cancel()
             captureJob = null
             stopSpeakingWaveAnimation()
@@ -468,7 +488,7 @@ class VoicePipelineController(
             destroyRecognizerOnMain()
 
             val startedOk = runCatching {
-                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
+                speechRecognizer = createSpeechRecognizerForMode(preferOffline).apply {
                     setRecognitionListener(object : RecognitionListener {
                         override fun onReadyForSpeech(params: Bundle?) {
                             if (activeSessionToken.get() != sessionId) return
@@ -529,13 +549,32 @@ class VoicePipelineController(
                                 onFinalSpeech(salvaged)
                                 return
                             }
+                            val recoverableOfflineError = !preferOffline && (
+                                error == SpeechRecognizer.ERROR_NETWORK ||
+                                    error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                                    error == SpeechRecognizer.ERROR_CLIENT
+                                )
+                            if (recoverableOfflineError) {
+                                _telemetry.value = _telemetry.value.copy(
+                                    phase = VoicePipelinePhase.LISTENING,
+                                    statusText = "Sin red · cambiando a voz local offline...",
+                                )
+                                launchCallListeningSession(
+                                    sessionId = sessionId,
+                                    forceOffline = true,
+                                    onPartialSpeech = onPartialSpeech,
+                                    onFinalSpeech = onFinalSpeech,
+                                    onError = onError,
+                                )
+                                return
+                            }
                             val msg = when (error) {
                                 SpeechRecognizer.ERROR_NO_MATCH -> "No alcancé a escuchar bien."
                                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Sin voz detectada."
                                 SpeechRecognizer.ERROR_AUDIO -> "El micrófono está ocupado o no disponible."
                                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Micrófono reiniciándose, intenta de nuevo."
                                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                                    "Verifica tu conexión o instala el idioma español offline en Ajustes de Google."
+                                    "Sin internet y sin paquete de voz español offline instalado. Descarga Español en Ajustes del sistema > Voz."
                                 else -> "Pausa en el micrófono (código $error)."
                             }
                             _telemetry.value = _telemetry.value.copy(
@@ -582,7 +621,7 @@ class VoicePipelineController(
 
                         override fun onEvent(eventType: Int, params: Bundle?) {}
                     })
-                    startListening(buildSpanishRecognizerIntent())
+                    startListening(buildSpanishRecognizerIntent(preferOffline = preferOffline))
                 }
             }
             if (startedOk.isFailure) {
@@ -622,10 +661,21 @@ class VoicePipelineController(
             statusText = "Preparando micrófono... habla en español",
         )
         armRecognizerWatchdog(sessionId, timeoutMs = 12_000L)
+        launchDictationSession(
+            sessionId = sessionId,
+            autoSendToChat = autoSendToChat,
+            forceOffline = isDeviceNetworkOffline(),
+        )
+    }
 
+    private fun launchDictationSession(
+        sessionId: Int,
+        autoSendToChat: Boolean,
+        forceOffline: Boolean,
+    ) {
         mainHandler.post {
             if (activeSessionToken.get() != sessionId) return@post
-            if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            if (!isAnySpeechRecognitionAvailable()) {
                 recognizerWatchdogJob?.cancel()
                 pendingAutoSendToChat = false
                 _telemetry.value = _telemetry.value.copy(
@@ -635,6 +685,7 @@ class VoicePipelineController(
                 )
                 return@post
             }
+            val preferOffline = forceOffline || isDeviceNetworkOffline()
             captureJob?.cancel()
             captureJob = null
             stopSpeakingWaveAnimation()
@@ -642,7 +693,7 @@ class VoicePipelineController(
             destroyRecognizerOnMain()
 
             val startedOk = runCatching {
-                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
+                speechRecognizer = createSpeechRecognizerForMode(preferOffline).apply {
                     setRecognitionListener(object : RecognitionListener {
                         override fun onReadyForSpeech(params: Bundle?) {
                             if (activeSessionToken.get() != sessionId) return
@@ -699,13 +750,30 @@ class VoicePipelineController(
                                 if (autoSendToChat) onRecognizedCommand(salvaged)
                                 return
                             }
+                            val recoverableOfflineError = !preferOffline && (
+                                error == SpeechRecognizer.ERROR_NETWORK ||
+                                    error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                                    error == SpeechRecognizer.ERROR_CLIENT
+                                )
+                            if (recoverableOfflineError) {
+                                _telemetry.value = _telemetry.value.copy(
+                                    phase = VoicePipelinePhase.LISTENING,
+                                    statusText = "Sin red · cambiando a voz local offline...",
+                                )
+                                launchDictationSession(
+                                    sessionId = sessionId,
+                                    autoSendToChat = autoSendToChat,
+                                    forceOffline = true,
+                                )
+                                return
+                            }
                             val msg = when (error) {
                                 SpeechRecognizer.ERROR_NO_MATCH -> "No se detectaron palabras claras. Habla más cerca o usa 'Dictado del sistema'."
                                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No se detectó voz. Toca el micrófono cuando estés listo."
                                 SpeechRecognizer.ERROR_AUDIO -> "Error de micrófono. Verifica que otra app no lo esté usando."
                                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Micrófono reiniciado. Toca de nuevo para hablar."
                                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                                    "Sin conexión para voz del sistema. Activa Wi-Fi/datos o descarga español en Ajustes de Google."
+                                    "Sin internet y sin paquete de voz español offline instalado. Descarga Español en Ajustes del sistema > Voz."
                                 else -> "Dictado pausado (código $error). Prueba 'Dictado del sistema'."
                             }
                             _telemetry.value = _telemetry.value.copy(
@@ -753,7 +821,7 @@ class VoicePipelineController(
                         }
                         override fun onEvent(eventType: Int, params: Bundle?) {}
                     })
-                    startListening(buildSpanishRecognizerIntent())
+                    startListening(buildSpanishRecognizerIntent(preferOffline = preferOffline))
                 }
             }
             if (startedOk.isFailure) {
@@ -796,14 +864,39 @@ class VoicePipelineController(
         }
     }
 
-    private fun buildSpanishRecognizerIntent(): Intent {
+    private fun isDeviceNetworkOffline(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val network = cm.activeNetwork ?: return true
+        val caps = cm.getNetworkCapabilities(network) ?: return true
+        return !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    private fun isAnySpeechRecognitionAvailable(): Boolean {
+        if (SpeechRecognizer.isRecognitionAvailable(context)) return true
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
+    }
+
+    private fun createSpeechRecognizerForMode(preferOffline: Boolean): SpeechRecognizer {
+        if (preferOffline && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val onDeviceOk = runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
+            if (onDeviceOk) {
+                runCatching { return SpeechRecognizer.createOnDeviceSpeechRecognizer(context) }
+            }
+        }
+        return SpeechRecognizer.createSpeechRecognizer(context)
+    }
+
+    private fun buildSpanishRecognizerIntent(preferOffline: Boolean = false): Intent {
         val esTag = resolveSpanishLanguageTag()
         return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, esTag)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, esTag)
-            // Do NOT force EXTRA_PREFER_OFFLINE=true: Android automatically uses offline Spanish
-            // when installed, and falls back gracefully instead of returning empty/ERROR_NETWORK.
+            if (preferOffline) {
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            }
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)

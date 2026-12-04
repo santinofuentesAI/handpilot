@@ -1228,6 +1228,9 @@ fun ChatScreen(
                                         paths = msg.attachmentPaths,
                                         onOpenImage = { previewImageFile = it },
                                         onOpenDocument = openAttachmentDoc,
+                                        onDownloadDocument = { docFile ->
+                                            vm.savePdfToDownloads(docFile) { status -> actionFeedback = status }
+                                        },
                                     )
                                 }
                                 if (!busy) {
@@ -1309,6 +1312,9 @@ fun ChatScreen(
                                         actionFeedback = "Imagen descargada en Pictures/MobileBot"
                                     },
                                     onOpenDocument = openAttachmentDoc,
+                                    onDownloadDocument = { docFile ->
+                                        vm.savePdfToDownloads(docFile) { status -> actionFeedback = status }
+                                    },
                                 )
                                 if ("Falta descargar el modelo real" in msg.content) {
                                     MbPillChip(
@@ -2358,6 +2364,7 @@ private fun MessageAttachments(
     onOpenImage: ((File) -> Unit)? = null,
     onDownloadImage: ((File) -> Unit)? = null,
     onOpenDocument: ((File) -> Unit)? = null,
+    onDownloadDocument: ((File) -> Unit)? = null,
 ) {
     if (paths.isEmpty()) return
     val imageExtensions = remember { setOf("png", "jpg", "jpeg", "webp", "bmp", "ppm", "gif") }
@@ -2418,18 +2425,37 @@ private fun MessageAttachments(
             }
         } else {
             val isPdf = f.extension.equals("pdf", ignoreCase = true)
-            MbPillChip(
-                text = if (isPdf) "Abrir PDF · ${f.name}" else "Abrir · ${f.name}",
-                leadingIcon = {
-                    Icon(
-                        imageVector = if (isPdf) Icons.Rounded.PictureAsPdf else Icons.Outlined.Description,
-                        contentDescription = null,
-                        tint = MbColors.TextPrimary,
-                        modifier = Modifier.size(15.dp),
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MbPillChip(
+                    text = if (isPdf) "Abrir PDF · ${f.name}" else "Abrir · ${f.name}",
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (isPdf) Icons.Rounded.PictureAsPdf else Icons.Outlined.Description,
+                            contentDescription = null,
+                            tint = MbColors.TextPrimary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    },
+                    onClick = { onOpenDocument?.invoke(f) },
+                )
+                if (isPdf && onDownloadDocument != null) {
+                    MbPillChip(
+                        text = "A Descargas",
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = MbColors.TextPrimary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        },
+                        onClick = { onDownloadDocument(f) },
                     )
-                },
-                onClick = { onOpenDocument?.invoke(f) },
-            )
+                }
+            }
         }
     }
 }

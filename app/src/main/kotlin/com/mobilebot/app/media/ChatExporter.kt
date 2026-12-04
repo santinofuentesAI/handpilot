@@ -1,9 +1,14 @@
 package com.mobilebot.app.media
 
+import android.content.ContentValues
+import android.content.Context
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import com.mobilebot.agent.ThreadMessage
 import java.io.File
 import java.io.FileOutputStream
@@ -191,5 +196,157 @@ object ChatExporter {
         }
         if (current.isNotEmpty()) lines += current.toString()
         return lines
+    }
+
+    /**
+     * Generates a clean, multi-page A4 PDF from any title and text/markdown content.
+     */
+    fun exportDocumentToPdf(
+        title: String,
+        markdownContent: String,
+        outFile: File,
+    ): File {
+        outFile.parentFile?.mkdirs()
+        val pageWidth = 595
+        val pageHeight = 842
+        val marginX = 44f
+        val maxTextWidth = pageWidth - marginX * 2f
+
+        val doc = PdfDocument()
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textSize = 19f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val headingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(20, 20, 24)
+            textSize = 13.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.DKGRAY
+            textSize = 9.5f
+        }
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(30, 30, 34)
+            textSize = 11f
+        }
+        val dividerPaint = Paint().apply {
+            color = Color.LTGRAY
+            strokeWidth = 0.8f
+        }
+
+        var pageNumber = 1
+        var page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
+        var canvas = page.canvas
+        var y = 48f
+
+        fun newPage() {
+            canvas.drawText("HandPilot · Página $pageNumber", marginX, pageHeight - 22f, metaPaint)
+            doc.finishPage(page)
+            pageNumber += 1
+            page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
+            canvas = page.canvas
+            y = 48f
+        }
+
+        fun ensureSpace(needed: Float) {
+            if (y + needed > pageHeight - 40f) newPage()
+        }
+
+        try {
+            for (tLine in wrapText(title.ifBlank { "Documento HandPilot" }, titlePaint, maxTextWidth)) {
+                ensureSpace(24f)
+                canvas.drawText(tLine, marginX, y, titlePaint)
+                y += 22f
+            }
+            canvas.drawText(
+                "Generado con HandPilot · ${formatTimestamp(System.currentTimeMillis())}",
+                marginX,
+                y,
+                metaPaint,
+            )
+            y += 12f
+            canvas.drawLine(marginX, y, pageWidth - marginX, y, dividerPaint)
+            y += 18f
+
+            val cleanBody = markdownContent.replace("\r\n", "\n").trim()
+            for (rawParagraph in cleanBody.split('\n')) {
+                val trimmed = rawParagraph.trimEnd()
+                val isHeading = trimmed.startsWith("#")
+                val displayText = if (isHeading) {
+                    trimmed.trimStart('#').trim()
+                } else {
+                    trimmed.replace("**", "")
+                }
+                val paint = if (isHeading) headingPaint else bodyPaint
+                val lineStep = if (isHeading) 17.5f else 15f
+                if (isHeading) y += 4f
+                for (line in wrapText(displayText, paint, maxTextWidth)) {
+                    ensureSpace(lineStep + 2f)
+                    canvas.drawText(line, marginX, y, paint)
+                    y += lineStep
+                }
+                if (isHeading) y += 2f
+            }
+
+            canvas.drawText("HandPilot · Página $pageNumber", marginX, pageHeight - 22f, metaPaint)
+            doc.finishPage(page)
+
+            FileOutputStream(outFile).use { out ->
+                doc.writeTo(out)
+            }
+        } finally {
+            doc.close()
+        }
+        return outFile
+    }
+
+    /**
+     * Copies a generated PDF into Android's public Downloads/HandPilot folder via MediaStore (API 29+)
+     * or Environment.DIRECTORY_DOWNLOADS fallback (API < 29).
+     */
+    fun savePdfToDownloads(context: Context, sourcePdf: File): Result<String> = runCatching {
+        require(sourcePdf.exists() && sourcePdf.length() > 0L) {
+            "El PDF no existe o está vacío."
+        }
+        val fileName = if (sourcePdf.name.endsWith(".pdf", ignoreCase = true)) {
+            sourcePdf.name
+        } else {
+            "${sourcePdf.nameWithoutExtension}.pdf"
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/HandPilot")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: error("No se pudo crear el archivo en Descargas.")
+            try {
+                resolver.openOutputStream(uri)?.use { out ->
+                    sourcePdf.inputStream().use { input -> input.copyTo(out) }
+                } ?: error("No se pudo abrir el flujo de escritura en Descargas.")
+                val doneValues = ContentValues().apply {
+                    put(MediaStore.Downloads.IS_PENDING, 0)
+                }
+                resolver.update(uri, doneValues, null, null)
+            } catch (t: Throwable) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw t
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val downloadsDir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "HandPilot",
+            )
+            if (!downloadsDir.exists()) downloadsDir.mkdirs()
+            val dest = File(downloadsDir, fileName)
+            sourcePdf.copyTo(dest, overwrite = true)
+        }
+        "Descargas/HandPilot/$fileName"
     }
 }
