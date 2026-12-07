@@ -265,6 +265,16 @@ class AppContainer(val app: Application) {
             avatarSeed = 77,
             accentArgb = 0xFF10B981.toInt(),
         ),
+        BotProfile(
+            id = "companion_pro",
+            name = "Compañero Pro",
+            role = "Briefing Diario, Enfoque & Hábitos",
+            systemPrompt = "Eres Compañero Pro, tu asistente personal diario en español. Eres claro, directo, proactivo y honesto: resumes agenda y pendientes, activas sesiones de enfoque Pomodoro, registras rachas de hábitos, creas flashcards de estudio y verificas hechos sin alucinar jamás.",
+            brainConfig = BotBrainConfig(mode = BrainMode.LOCAL_ONLY, localModelId = ModelCatalog.starterTextModel().id),
+            avatarShape = "sphere",
+            avatarSeed = 42,
+            accentArgb = 0xFF06B6D4.toInt(),
+        ),
     )
 
     private val defaultThemes: Map<String, BotAvatarTheme> = mapOf(
@@ -287,6 +297,11 @@ class AppContainer(val app: Application) {
             shapeName = "hex",
             glow = GlowPresets.CODER_EMERALD,
             accentArgb = 0xFF10B981.toInt(),
+        ),
+        "companion_pro" to BotAvatarTheme(
+            shapeName = "sphere",
+            glow = GlowPresets.BOT_BLUE,
+            accentArgb = 0xFF06B6D4.toInt(),
         ),
     )
 
@@ -359,7 +374,22 @@ class AppContainer(val app: Application) {
             override suspend fun execute(args: JsonObject): ToolExecutionResult {
                 val q = args["query"]?.jsonPrimitive?.content.orEmpty()
                 val report = deepSearch.searchSequential(q, "mobile_bot")
-                return ToolExecutionResult(spec.name, true, report.synthesizedMarkdown, taint = TaintOrigin.UNTRUSTED_WEB)
+                val links = report.sources.map { src ->
+                    val dom = runCatching { java.net.URI(src.url).host.orEmpty() }.getOrDefault("")
+                    com.mobilebot.agent.WebSourceLink(
+                        title = src.title.ifBlank { dom.ifBlank { src.url } },
+                        url = src.url,
+                        domain = dom,
+                        snippet = src.snippet.take(240),
+                    )
+                }
+                return ToolExecutionResult(
+                    toolName = spec.name,
+                    success = links.isNotEmpty() || report.synthesizedMarkdown.isNotBlank(),
+                    output = report.synthesizedMarkdown,
+                    taint = TaintOrigin.UNTRUSTED_WEB,
+                    webSources = links,
+                )
             }
         },
         object : AgentTool {
@@ -1312,6 +1342,191 @@ class AppContainer(val app: Application) {
                 }
             }
         },
+        object : AgentTool {
+            private val nightShiftBriefing = com.mobilebot.ecosystem.NightShiftBriefingEngine()
+
+            override val spec = AgentToolSpec(
+                name = "companion_daily_briefing",
+                description = "Genera un resumen ejecutivo diario combinando calendario, rutinas, notificaciones recientes, memoria personal y estado del teléfono",
+                category = ToolCategory.SAFE_READ,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {}
+                },
+                keywords = listOf("resumen", "briefing", "hoy", "pendiente", "jornada", "agenda"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                return runCatching {
+                    val calRes = AndroidCalendarReader.readUpcomingEvents(app, 2)
+                    val notifSummary = RecentNotificationsStore.formatSummary("")
+                    val briefing = nightShiftBriefing.generate(
+                        routines = routineManager.routines.value,
+                        indexedDocumentTitles = db.loadBooks().map { it.title },
+                    )
+                    val am = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                    val memInfo = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+                    val availRamMb = memInfo.availMem / (1024L * 1024L)
+                    val batIntent = app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                    val lvl = batIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                    val sc = batIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+                    val batPct = if (lvl >= 0 && sc > 0) (lvl * 100) / sc else -1
+
+                    val memItems = personalMemoryStore.recall("", limit = 4)
+                    val md = buildString {
+                        appendLine("## Resumen del Día (Compañero Pro)")
+                        appendLine()
+                        appendLine("- **Calendario (próximas 48h):** ${calRes.second.take(260)}")
+                        appendLine("- **Mensajes / Notificaciones:** ${notifSummary.take(220)}")
+                        if (memItems.isNotEmpty()) {
+                            appendLine("- **Recordatorios en memoria:** " + memItems.joinToString("; ") { it.fact.take(70) })
+                        }
+                        appendLine("- **Salud del dispositivo:** $availRamMb MB RAM libre" + if (batPct >= 0) " · Batería $batPct%" else "")
+                        appendLine()
+                        append(briefing.markdownSummary)
+                    }.trim()
+                    ToolExecutionResult(spec.name, true, md)
+                }.getOrElse { err ->
+                    ToolExecutionResult(spec.name, false, "No se pudo armar el resumen del día: ${err.message}")
+                }
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "start_focus_session",
+                description = "Activa una sesión de enfoque tipo Pomodoro con alarma local al finalizar y registro en workspace/focus/sesiones.md",
+                category = ToolCategory.WORKSPACE_WRITE,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("minutes") { put("type", "integer") }
+                        putJsonObject("topic") { put("type", "string") }
+                    }
+                },
+                keywords = listOf("enfoque", "pomodoro", "concentración", "concentracion", "estudio", "temporizador"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val mins = (args["minutes"]?.jsonPrimitive?.content?.toLongOrNull() ?: 25L).coerceIn(5L, 180L)
+                val topic = args["topic"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { "Sesión de enfoque" }
+                val triggerAtMs = System.currentTimeMillis() + mins * 60_000L
+                val specItem = RoutineSpec(
+                    name = "Fin enfoque: ${topic.take(36)}",
+                    botId = "companion_pro",
+                    prompt = "Terminó tu bloque de enfoque de $mins min sobre: $topic. ¿Quieres descansar 5 min o guardar avances?",
+                    intervalMinutes = mins.coerceAtLeast(15L),
+                    triggerType = RoutineTriggerType.EXACT_ALARM,
+                    exactTriggerAtMs = triggerAtMs,
+                    enabled = true,
+                )
+                routineManager.addOrUpdate(specItem)
+                runCatching { RoutineAlarmReceiver.scheduleExact(app, specItem.id, triggerAtMs) }
+
+                val timeStr = java.text.SimpleDateFormat("HH:mm", java.util.Locale.forLanguageTag("es-ES"))
+                    .format(java.util.Date(triggerAtMs))
+                val dateStr = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+                    .format(java.util.Date())
+                val prev = runCatching { workspace.readText("focus/sesiones.md") }.getOrDefault("# Sesiones de Enfoque\n\n")
+                runCatching {
+                    workspace.writeText("focus/sesiones.md", "$prev- [$dateStr] $mins min — $topic (aviso a las $timeStr)\n")
+                }
+                return ToolExecutionResult(
+                    spec.name,
+                    true,
+                    "Modo enfoque activado por **$mins minutos** para **\"$topic\"** (alarma local a las **$timeStr** y registrado en `focus/sesiones.md`).",
+                )
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "habit_streak_tracker",
+                description = "Registra hábitos diarios o entradas de diario rápido y calcula tu racha de días consecutivos en workspace/habitos/",
+                category = ToolCategory.WORKSPACE_WRITE,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("action") { put("type", "string") }
+                        putJsonObject("entry") { put("type", "string") }
+                    }
+                },
+                keywords = listOf("racha", "habito", "hábito", "habitos", "hábitos", "diario"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val action = args["action"]?.jsonPrimitive?.content?.lowercase()?.trim().orEmpty().ifBlank { "log" }
+                val entry = args["entry"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { "Hábito completado" }
+                val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+                val path = "habitos/diario.md"
+                val existing = runCatching { workspace.readText(path) }.getOrDefault("# Registro de Hábitos y Racha\n\n")
+                val updated = if (action == "log") {
+                    val line = "- [$today] $entry\n"
+                    val content = existing + line
+                    runCatching { workspace.writeText(path, content) }
+                    content
+                } else {
+                    existing
+                }
+                val daysLogged = Regex("\\[(\\d{4}-\\d{2}-\\d{2})\\]").findAll(updated)
+                    .map { it.groupValues[1] }
+                    .distinct()
+                    .count()
+                    .coerceAtLeast(if (action == "log") 1 else 0)
+                val msg = if (action == "log") {
+                    "Hábito registrado hoy ($today): \"$entry\". Tu racha acumulada es de **$daysLogged días** en `$path`."
+                } else {
+                    "Llevas **$daysLogged días** registrados en tu diario de hábitos (`$path`)."
+                }
+                return ToolExecutionResult(spec.name, true, msg, artifactsProduced = listOf(path))
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "create_study_flashcards",
+                description = "Genera flashcards y preguntas de autoevaluación en workspace/estudio/ usando tus libros RAG cuando existan o estructura clara offline",
+                category = ToolCategory.WORKSPACE_WRITE,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("topic") { put("type", "string") }
+                    }
+                },
+                keywords = listOf("flashcards", "tarjetas", "estudio", "quiz", "repaso"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val topic = args["topic"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { "Tema de estudio" }
+                val ragAns = runCatching { bookRag.askBooks(question = topic, scopeId = "global", topK = 4) }.getOrNull()
+                val citations = ragAns?.citations.orEmpty()
+                val slug = topic.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(24).ifBlank { "tema" }
+                val relPath = "estudio/flashcards_$slug.md"
+                val cardsMd = buildString {
+                    appendLine("# Flashcards de estudio: $topic")
+                    appendLine()
+                    if (citations.isNotEmpty()) {
+                        appendLine("_Basado en tus documentos locales (${citations.size} citas):_")
+                        citations.take(5).forEachIndexed { idx, c ->
+                            appendLine("### Tarjeta ${idx + 1} ([${c.bookTitle} · ${c.pageLabel}])")
+                            appendLine("- **Pregunta:** ¿Qué idea clave explica `${c.bookTitle}` en ${c.pageLabel} sobre $topic?")
+                            appendLine("- **Respuesta:** ${c.excerpt.trim().take(240)}")
+                            appendLine()
+                        }
+                    } else {
+                        appendLine("1. **¿Qué es y para qué sirve $topic?** — Define el concepto central con tus propias palabras.")
+                        appendLine("2. **¿Cuáles son sus 3 componentes o reglas principales?** — Enumera cada parte y su función.")
+                        appendLine("3. **¿Qué problema resuelve en la práctica?** — Da un ejemplo real de uso.")
+                        appendLine("4. **¿Qué error común conviene evitar al aplicar $topic?** — Explica la causa y solución.")
+                        appendLine("5. **Autoevaluación:** Explica $topic en 60 segundos sin mirar tus apuntes.")
+                    }
+                }.trim()
+                runCatching { workspace.writeText(relPath, cardsMd) }
+                return ToolExecutionResult(
+                    spec.name,
+                    true,
+                    "Flashcards creadas para **\"$topic\"** y guardadas en `$relPath`:\n\n$cardsMd",
+                    artifactsProduced = listOf(relPath),
+                )
+            }
+        },
     )
 
     val stellarClient = com.mobilebot.ecosystem.StellarTestnetClient()
@@ -1460,6 +1675,23 @@ class MobileBotApplication : Application() {
             }
             container.db.setSetting("seeded_device_safety_v1", "1")
         }
+        if (container.db.getSetting("seeded_anti_hallucination_v1", "0") != "1") {
+            if (container.customSkillsStore.guidelines.value.none { it.title == "Veracidad Estricta (Anti-Alucinación)" }) {
+                container.customSkillsStore.saveGuideline(
+                    title = "Veracidad Estricta (Anti-Alucinación)",
+                    ruleText = "Comprueba premisas imposibles o falsas y corrígelas desde la primera frase. Nunca predigas ganadores ni precios futuros no ocurridos, ni inventes archivos, mensajes, cifras o URLs no verificadas.",
+                    scopeBotId = "ALL",
+                )
+            }
+            if (container.customSkillsStore.guidelines.value.none { it.title == "Modo Compañero Proactivo" }) {
+                container.customSkillsStore.saveGuideline(
+                    title = "Modo Compañero Proactivo",
+                    ruleText = "Cuando ayudes en organización diaria o estudio, sugiere el siguiente paso útil (briefing del día, sesión de enfoque Pomodoro, racha de hábitos o flashcards PDF) sin rodeos ni relleno.",
+                    scopeBotId = "ALL",
+                )
+            }
+            container.db.setSetting("seeded_anti_hallucination_v1", "1")
+        }
         if (container.db.getSetting("seeded_control_telefono_bot_v1", "0") != "1") {
             val currentBots = container.botsFlow.value
             if (currentBots.none { it.id == "control_telefono" }) {
@@ -1486,6 +1718,33 @@ class MobileBotApplication : Application() {
                 container.updateAndPersistBotState(currentBots + template, updatedThemes)
             }
             container.db.setSetting("seeded_control_telefono_bot_v1", "1")
+        }
+        if (container.db.getSetting("seeded_companion_pro_bot_v1", "0") != "1") {
+            val currentBots = container.botsFlow.value
+            if (currentBots.none { it.id == "companion_pro" }) {
+                val companion = BotProfile(
+                    id = "companion_pro",
+                    name = "Compañero Pro",
+                    role = "Briefing Diario, Enfoque & Hábitos",
+                    systemPrompt = "Eres Compañero Pro, tu asistente personal diario en español. Eres claro, directo, proactivo y honesto: resumes agenda y pendientes, activas sesiones de enfoque Pomodoro, registras rachas de hábitos, creas flashcards de estudio y verificas hechos sin alucinar jamás.",
+                    brainConfig = BotBrainConfig(
+                        mode = BrainMode.LOCAL_ONLY,
+                        localModelId = ModelCatalog.starterTextModel().id,
+                    ),
+                    avatarShape = "sphere",
+                    avatarSeed = 42,
+                    accentArgb = 0xFF06B6D4.toInt(),
+                )
+                val updatedThemes = container.themesFlow.value + (
+                    "companion_pro" to BotAvatarTheme(
+                        shapeName = "sphere",
+                        glow = GlowPresets.BOT_BLUE,
+                        accentArgb = 0xFF06B6D4.toInt(),
+                    )
+                )
+                container.updateAndPersistBotState(currentBots + companion, updatedThemes)
+            }
+            container.db.setSetting("seeded_companion_pro_bot_v1", "1")
         }
     }
 

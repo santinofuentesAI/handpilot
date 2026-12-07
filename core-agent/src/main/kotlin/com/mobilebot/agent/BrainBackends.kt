@@ -245,6 +245,16 @@ class LocalSlotLlmBackend(
 
         val spec = activeCatalog.firstOrNull { it.id == config.localModelId }
             ?: ModelCatalog.recommendedTextModel(com.mobilebot.runtime.DeviceTier.TIER_ULTRA_LITE)
+        val isTinySlm = listOf("0.6b", "0.8b", "350m", "500m", "1b").any { it in spec.id.lowercase() }
+        val effectiveTemp = if (isTinySlm && config.temperature <= 0.45) {
+            if (request.tools.isNotEmpty() || request.messages.lastOrNull()?.content?.contains("[") == true) {
+                0.12f
+            } else {
+                0.24f
+            }
+        } else {
+            config.temperature.toFloat()
+        }
 
         val prompt = buildPromptForModel(spec.id, request.messages, request.tools)
         val started = System.nanoTime()
@@ -258,7 +268,7 @@ class LocalSlotLlmBackend(
                 prompt = prompt,
                 gbnfGrammar = request.gbnfGrammar,
                 maxTokens = request.maxTokens.coerceIn(128, 1024),
-                temperature = config.temperature.toFloat(),
+                temperature = effectiveTemp,
             ) { token ->
                 tokenCount++
                 if (token.isNotEmpty()) {

@@ -120,6 +120,14 @@ object ToolArgumentGuard {
         "add_calendar_event",
         "reply_notification",
         "code_calc",
+        "device_system_status",
+        "device_files_inspect",
+        "read_recent_notifications",
+        "read_calendar_events",
+        "companion_daily_briefing",
+        "start_focus_session",
+        "habit_streak_tracker",
+        "create_study_flashcards",
     )
 
     fun validateAndRepair(

@@ -86,6 +86,39 @@ object SkillManager {
                 2. Redacta secretos (`sk-`, `gho_`, `hf_`, JWT, `AKIA`) antes de guardar o compartir.
                 """.trimIndent()
             ),
+            parseSkillMarkdown(
+                """
+                ---
+                name: briefing-companero
+                description: Resume agenda del día, mensajes recientes, memoria personal y estado de batería/RAM en un solo toque.
+                ---
+                # Resumen del Día (Compañero Pro)
+                1. Ejecuta `companion_daily_briefing` para reunir eventos del calendario, alertas y salud del dispositivo.
+                2. Presenta prioridades claras sin inventar citas ni notificaciones inexistentes.
+                """.trimIndent()
+            ),
+            parseSkillMarkdown(
+                """
+                ---
+                name: enfoque-pomodoro
+                description: Inicia sesiones cronometradas de estudio o trabajo (25-60 min) con alarma local y registro en workspace.
+                ---
+                # Modo Enfoque Activo
+                1. Activa `start_focus_session` indicando duración en minutos y tema a trabajar.
+                2. Registra el avance en `focus/sesiones.md` y avisa al finalizar con una notificación local.
+                """.trimIndent()
+            ),
+            parseSkillMarkdown(
+                """
+                ---
+                name: habitos-y-flashcards
+                description: Lleva racha diaria de hábitos positivos y crea flashcards/quiz de estudio en Markdown o PDF.
+                ---
+                # Hábitos y Estudio Activo
+                1. Usa `habit_streak_tracker` para registrar metas diarias y calcular tu racha sin salir del teléfono.
+                2. Usa `create_study_flashcards` para generar tarjetas pregunta/respuesta listas para estudiar offline.
+                """.trimIndent()
+            ),
         )
     }
 

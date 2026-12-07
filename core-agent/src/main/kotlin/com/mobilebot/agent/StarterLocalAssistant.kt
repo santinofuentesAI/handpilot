@@ -49,48 +49,8 @@ object StarterLocalAssistant {
         // 0. Active Custom User Skill invocation ("Usa mi skill <nombre>: ...")
         tryCustomSkillInvocation(lastUser, systemText)?.let { return it }
 
-        // 0.5 Reply to incoming notification (WhatsApp / Telegram / SMS) -> EXTERNAL_SEND (requires fingerprint!)
-        tryReplyNotificationToolCall(lastUser, availableTools)?.let { return it }
-
-        // 0.6 Personal Encrypted Memory ("recuerda que...", "qué recuerdas de...", "olvida lo de...")
-        tryPersonalMemoryToolCall(lastUser, availableTools)?.let { return it }
-
-        // 0.7 Add Calendar event ("agrega al calendario mañana a las 7 ...")
-        tryAddCalendarEventToolCall(lastUser, availableTools)?.let { return it }
-
-        // 1. Reminders & local alarms -> invoke create_reminder
-        if ("create_reminder" in availableTools) {
-            tryReminderToolCall(lastUser)?.let { return it }
-        }
-
-        // 1.1 Link / URL safety audit -> invoke check_url_safety
-        if ("check_url_safety" in availableTools) {
-            tryUrlSafetyToolCall(lastUser)?.let { return it }
-        }
-
-        // 1.15 Read Android Calendar or Recent Notifications (WhatsApp / Telegram / Mail)
-        if ("read_calendar_events" in availableTools &&
-            listOf("calendario", "mi agenda", "tengo citas", "qué tengo hoy", "que tengo hoy", "qué tengo mañana", "que tengo manana", "eventos de la semana", "próximos eventos", "proximos eventos").any { it in lower }
-        ) {
-            val days = if ("hoy" in lower || "mañana" in lower || "manana" in lower) 2 else 7
-            return """<tool_call>{"name":"read_calendar_events","arguments":{"days":$days}}</tool_call>"""
-        }
-        if ("read_recent_notifications" in availableTools &&
-            listOf("notificaciones", "mensajes recientes", "whatsapp", "telegram", "qué me escribieron", "que me escribieron").any { it in lower }
-        ) {
-            val appFilter = when {
-                "whatsapp" in lower -> "whatsapp"
-                "telegram" in lower -> "telegram"
-                "correo" in lower || "gmail" in lower -> "correo"
-                else -> ""
-            }
-            return """<tool_call>{"name":"read_recent_notifications","arguments":{"app":${jsonString(appFilter)}}}</tool_call>"""
-        }
-
-        // 1.2 Create PDF presentation -> invoke export_slides_pdf
-        if ("export_slides_pdf" in availableTools) {
-            trySlidesPdfToolCall(lastUser)?.let { return it }
-        }
+        // 0.1 Shared deterministic tool extraction (calendar, reminders, device, files, math, notifications, PDFs)
+        extractUnambiguousToolCallXml(lastUser, availableTools)?.let { return it }
 
         // 1.3 Save / create local note intent -> invoke workspace_write
         val noteRegex = Regex("(?i)^(?:guarda|crea|anota)(?:\\s+una?)?\\s+nota(?:\\s+sobre|\\s+de)?\\s*:?\\s*(.+)$", RegexOption.DOT_MATCHES_ALL)
@@ -105,8 +65,8 @@ object StarterLocalAssistant {
             }
         }
 
-        // 1.4 Read / open local note or file -> invoke workspace_read
-        val readFileRegex = Regex("(?i)^(?:lee|abre|muestra|ver)(?:\\s+(?:mi|el|la))?\\s+(?:nota|archivo|documento)\\s+([a-zA-Z0-9_./-]+)$")
+        // 1.4 Read / open / summarize local note or file -> invoke workspace_read
+        val readFileRegex = Regex("(?i)(?:lee|abre|muestra|ver|resume|resumeme|resúmeme)(?:\\s+(?:mi|el|la))?\\s+(?:nota|archivo|documento|pdf)\\s+([a-zA-Z0-9_./-]+)")
         val readFileMatch = readFileRegex.find(lastUser)
         if ("workspace_read" in availableTools && readFileMatch != null) {
             val rawPath = readFileMatch.groupValues[1].trim()
@@ -116,30 +76,14 @@ object StarterLocalAssistant {
 
         // 2. Everyday real-code calculations & verifications (via `code_calc` sandboxed JS!)
         if (hasCodeCalc) {
-            tryJsonValidationCodeCall(lastUser)?.let { return it }
-            tryPasswordOrRandomCodeCall(lastUser)?.let { return it }
-            tryDateMathCodeCall(lastUser)?.let { return it }
-            tryCompoundInterestCodeCall(lastUser)?.let { return it }
-            tryProfitMarginCodeCall(lastUser)?.let { return it }
-            tryBillSplitCodeCall(lastUser)?.let { return it }
-            tryTaxIvaCodeCall(lastUser)?.let { return it }
-            tryRuleOfThreeCodeCall(lastUser)?.let { return it }
-            tryLoanOrSavingsCodeCall(lastUser)?.let { return it }
-            tryBmiCodeCall(lastUser)?.let { return it }
-            tryPrimeCheckCodeCall(lastUser)?.let { return it }
-            tryBirthYearAgeCodeCall(lastUser)?.let { return it }
+            tryMathOrCodeToolCallXml(lastUser)?.let { return it }
         }
 
-        // 3. Percentages, discounts & tips -> run real sandboxed JS via `code_calc` when available
+        // 3. Percentages, discounts & tips fallback when code_calc is unavailable
         tryPercentageToolOrText(lastUser, hasCodeCalc = hasCodeCalc)?.let { return it }
 
-        // 4. Unit conversions -> run real sandboxed JS via `code_calc` when available
+        // 4. Unit conversions fallback when code_calc is unavailable
         tryUnitConversionToolOrText(lastUser, hasCodeCalc = hasCodeCalc)?.let { return it }
-
-        // 5. Natural math helpers (square root, stats/average/median/sum, Spanish math words)
-        if (hasCodeCalc) {
-            tryNaturalMathCodeCall(lastUser)?.let { return it }
-        }
 
         // 6. Real device date & time (zero hallucination)
         if (listOf("qué día es", "que dia es", "fecha de hoy", "qué fecha", "que fecha", "qué hora es", "que hora es").any { it in lower }) {
@@ -362,6 +306,128 @@ object StarterLocalAssistant {
 
     private fun emitCodeCalc(jsCode: String): String =
         """<tool_call>{"name":"code_calc","arguments":{"code":${jsonString(jsCode)}}}</tool_call>"""
+
+    /**
+     * Public shared deterministic tool extractor used both by [StarterLocalAssistant] and as a
+     * pre-LLM fast path in [AgentOrchestrator] so tiny 0.6B–1.7B models never hallucinate dates,
+     * arithmetic, missing files, notifications, or system metrics.
+     */
+    fun extractUnambiguousToolCall(userPrompt: String, availableTools: Set<String>): ParsedToolCall? {
+        val xml = extractUnambiguousToolCallXml(userPrompt, availableTools) ?: return null
+        return ToolCallParser.extract(xml)
+    }
+
+    private fun extractUnambiguousToolCallXml(userPrompt: String, availableTools: Set<String>): String? {
+        val trimmed = userPrompt.trim()
+        if (trimmed.isBlank()) return null
+        val lower = trimmed.lowercase()
+
+        tryReplyNotificationToolCall(trimmed, availableTools)?.let { return it }
+        tryPersonalMemoryToolCall(trimmed, availableTools)?.let { return it }
+        tryAddCalendarEventToolCall(trimmed, availableTools)?.let { return it }
+        if ("create_reminder" in availableTools) {
+            tryReminderToolCall(trimmed)?.let { return it }
+        }
+        if ("check_url_safety" in availableTools) {
+            tryUrlSafetyToolCall(trimmed)?.let { return it }
+        }
+        if ("device_system_status" in availableTools &&
+            listOf("ram", "almacenamiento", "espacio libre", "batería", "bateria", "memoria del celular", "memoria del teléfono", "estado del celular", "estado del teléfono", "estado del telefono").any { it in lower }
+        ) {
+            return """<tool_call>{"name":"device_system_status","arguments":{}}</tool_call>"""
+        }
+        if ("export_slides_pdf" in availableTools) {
+            trySlidesPdfToolCall(trimmed)?.let { return it }
+        }
+        if ("create_pdf_document" in availableTools) {
+            val pdfDocRx = Regex("(?i)^(?:crea|genera|haz|hazme|prepara|exporta)(?:\\s+un)?\\s+(?:informe|reporte|documento|resumen|gu[ií]a)\\s+(?:en\\s+)?pdf\\s+(?:sobre|de|acerca\\s+de)\\s*:?\\s*(.+)$")
+            pdfDocRx.find(trimmed)?.let { m ->
+                val topic = m.groupValues[1].trim().trimEnd('.', '?', '!')
+                if (topic.isNotBlank()) {
+                    val title = topic.replaceFirstChar { it.uppercase() }
+                    return """<tool_call>{"name":"create_pdf_document","arguments":{"title":${jsonString(title)},"content":""}}</tool_call>"""
+                }
+            }
+        }
+        if ("companion_daily_briefing" in availableTools &&
+            listOf("resumen del día", "resumen del dia", "briefing", "qué tengo pendiente hoy", "que tengo pendiente hoy", "cómo va mi día", "como va mi dia", "mi jornada").any { it in lower }
+        ) {
+            return """<tool_call>{"name":"companion_daily_briefing","arguments":{}}</tool_call>"""
+        }
+        if ("start_focus_session" in availableTools &&
+            listOf("modo enfoque", "pomodoro", "sesión de enfoque", "sesion de enfoque", "concéntrame", "concentrame").any { it in lower }
+        ) {
+            val mins = Regex("\\b([0-9]{1,3})\\s*(?:min|minutos?)\\b").find(lower)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(5, 180) ?: 25
+            val topic = trimmed.replace(Regex("(?i).*?(?:para|sobre|de)\\s+"), "").take(80).ifBlank { "Enfoque HandPilot" }
+            return """<tool_call>{"name":"start_focus_session","arguments":{"minutes":$mins,"topic":${jsonString(topic)}}}</tool_call>"""
+        }
+        if ("habit_streak_tracker" in availableTools &&
+            Regex("\\b(?:racha|h[aá]bitos?|diario\\s+r[aá]pido)\\b").containsMatchIn(lower) &&
+            "pdf" !in lower
+        ) {
+            val mode = if (listOf("registra", "completé", "complete", "anota", "hice").any { it in lower }) "log" else "status"
+            return """<tool_call>{"name":"habit_streak_tracker","arguments":{"action":${jsonString(mode)},"entry":${jsonString(trimmed.take(160))}}}</tool_call>"""
+        }
+        if ("create_study_flashcards" in availableTools &&
+            listOf("flashcards", "tarjetas de estudio", "quiz de estudio", "examen rápido", "examen rapido", "repaso de").any { it in lower }
+        ) {
+            val topic = trimmed.replace(Regex("(?i)^.*?(?:flashcards|tarjetas\\s+de\\s+estudio|quiz\\s+de\\s+estudio|repaso)\\s+(?:de\\s+estudio\\s+)?(?:de|sobre)?\\s*"), "").trim().ifBlank { "Estudio general" }
+            return """<tool_call>{"name":"create_study_flashcards","arguments":{"topic":${jsonString(topic)}}}</tool_call>"""
+        }
+        if ("device_files_inspect" in availableTools &&
+            listOf("en descargas", "en downloads", "carpeta descargas", "mis descargas", "en documentos", "mis documentos").any { it in lower }
+        ) {
+            val folder = if ("documentos" in lower) "documents" else "downloads"
+            return """<tool_call>{"name":"device_files_inspect","arguments":{"folder":${jsonString(folder)}}}</tool_call>"""
+        }
+        if ("read_calendar_events" in availableTools &&
+            listOf("calendario", "mi agenda", "tengo citas", "qué tengo hoy", "que tengo hoy", "qué tengo mañana", "que tengo manana", "eventos de la semana", "próximos eventos", "proximos eventos").any { it in lower }
+        ) {
+            val days = if ("hoy" in lower || "mañana" in lower || "manana" in lower) 2 else 7
+            return """<tool_call>{"name":"read_calendar_events","arguments":{"days":$days}}</tool_call>"""
+        }
+        if ("read_recent_notifications" in availableTools &&
+            listOf("notificaciones", "mensajes recientes", "qué me escribieron", "que me escribieron", "último whatsapp", "ultimo whatsapp", "último mensaje", "ultimo mensaje").any { it in lower }
+        ) {
+            val appFilter = when {
+                "whatsapp" in lower -> "whatsapp"
+                "telegram" in lower -> "telegram"
+                "correo" in lower || "gmail" in lower -> "correo"
+                else -> ""
+            }
+            return """<tool_call>{"name":"read_recent_notifications","arguments":{"app":${jsonString(appFilter)}}}</tool_call>"""
+        }
+        val readFileRegex = Regex("(?i)(?:lee|abre|muestra|ver|resume|resumeme|resúmeme)(?:\\s+(?:mi|el|la))?\\s+(?:nota|archivo|documento|pdf)\\s+([a-zA-Z0-9_./-]+)")
+        val readFileMatch = readFileRegex.find(trimmed)
+        if ("workspace_read" in availableTools && readFileMatch != null) {
+            val rawPath = readFileMatch.groupValues[1].trim()
+            val normalizedPath = if ("/" in rawPath || "." in rawPath) rawPath else "notas/$rawPath.md"
+            return """<tool_call>{"name":"workspace_read","arguments":{"path":${jsonString(normalizedPath)}}}</tool_call>"""
+        }
+        if ("code_calc" in availableTools) {
+            tryMathOrCodeToolCallXml(trimmed)?.let { return it }
+        }
+        return null
+    }
+
+    private fun tryMathOrCodeToolCallXml(text: String): String? {
+        tryJsonValidationCodeCall(text)?.let { return it }
+        tryPasswordOrRandomCodeCall(text)?.let { return it }
+        tryDateMathCodeCall(text)?.let { return it }
+        tryCompoundInterestCodeCall(text)?.let { return it }
+        tryProfitMarginCodeCall(text)?.let { return it }
+        tryBillSplitCodeCall(text)?.let { return it }
+        tryTaxIvaCodeCall(text)?.let { return it }
+        tryRuleOfThreeCodeCall(text)?.let { return it }
+        tryLoanOrSavingsCodeCall(text)?.let { return it }
+        tryBmiCodeCall(text)?.let { return it }
+        tryPrimeCheckCodeCall(text)?.let { return it }
+        tryBirthYearAgeCodeCall(text)?.let { return it }
+        tryPercentageToolOrText(text, hasCodeCalc = true)?.let { return it }
+        tryUnitConversionToolOrText(text, hasCodeCalc = true)?.let { return it }
+        tryNaturalMathCodeCall(text)?.let { return it }
+        return null
+    }
 
     private fun tryConversationalSpanish(lower: String): String? {
         return when {
@@ -801,9 +867,10 @@ object StarterLocalAssistant {
 
     private fun tryBirthYearAgeCodeCall(text: String): String? {
         val clean = text.lowercase()
-        if (!listOf("nací", "naci", "nacido", "edad").any { it in clean }) return null
+        if (!Regex("\\b(?:nac[ií]|nacido|naciste|edad|a[nñ]os\\s+tengo)\\b").containsMatchIn(clean)) return null
         val year = Regex("\\b(19[2-9][0-9]|20[0-2][0-9])\\b").find(clean)?.groupValues?.get(1)?.toIntOrNull() ?: return null
         val currentYear = SimpleDateFormat("yyyy", Locale.US).format(Date()).toIntOrNull() ?: 2026
+        if (year > currentYear) return null
         val jsCode = "const anioNac = $year, actual = $currentYear, edad = actual - anioNac; " +
             "`Si naciste en \${anioNac}, en \${actual} cumples \${edad} años (o tienes \${edad - 1} si aún no pasa tu cumpleaños).`;"
         return emitCodeCalc(jsCode)
@@ -811,14 +878,14 @@ object StarterLocalAssistant {
 
     private fun tryPercentageToolOrText(text: String, hasCodeCalc: Boolean): String? {
         val clean = text.replace(",", ".")
-        // Pattern A: "500 menos 15%", "500 más 16%", "850 con 20% de descuento", "300 más 10% propina"
-        val deltaRegex = Regex("(?i)(?:cu[aá]nto\\s+es\\s+|calcula\\s+|precio\\s+)?\\$?([0-9]+(?:\\.[0-9]+)?)\\s+(menos|m[aá]s|mas|con)\\s+(?:un\\s+)?([0-9]+(?:\\.[0-9]+)?)\\s*%(?:\\s+(?:de\\s+)?(descuento|propina|iva|aumento))?")
+        // Pattern A: "500 menos 15%", "500 más 16%", "850 con 20% de descuento", "cuesta 24500 y tiene 35% de descuento"
+        val deltaRegex = Regex("(?i)(?:cu[aá]nto\\s+es\\s+|calcula\\s+|precio\\s+|vale\\s+|cuesta\\s+)?\\$?([0-9]+(?:\\.[0-9]+)?)\\s+(?:(y\\s+tiene|menos|m[aá]s|mas|con))\\s+(?:un\\s+)?([0-9]+(?:\\.[0-9]+)?)\\s*%(?:\\s+(?:de\\s+)?(descuento|propina|iva|aumento))?")
         deltaRegex.find(clean)?.let { dm ->
             val base = dm.groupValues[1].toDoubleOrNull() ?: return@let
             val op = dm.groupValues[2].lowercase()
             val pct = dm.groupValues[3].toDoubleOrNull() ?: return@let
             val label = dm.groupValues[4].lowercase()
-            val isSubtract = op == "menos" || (op == "con" && label == "descuento")
+            val isSubtract = op == "menos" || label == "descuento"
             if (hasCodeCalc) {
                 val jsCode = if (isSubtract) {
                     "const base = $base, pct = $pct, desc = +(base * pct / 100).toFixed(2), total = +(base - desc).toFixed(2); " +
@@ -837,12 +904,12 @@ object StarterLocalAssistant {
             }
         }
 
-        // Pattern B: "20% de 450", "descuento 30% de 1000", "propina 15% de 800"
-        val pctRegex = Regex("(?i)(?:cu[aá]nto\\s+es\\s+|calcula\\s+)?(?:(descuento|propina)\\s+(?:de\\s+|del\\s+)?)?([0-9]+(?:\\.[0-9]+)?)\\s*%\\s*(?:de|del|sobre|para)\\s*\\$?([0-9]+(?:\\.[0-9]+)?)")
+        // Pattern B: "20% de 450", "descuento 30% de 1000", "18% de propina sobre 47850"
+        val pctRegex = Regex("(?i)(?:cu[aá]nto\\s+es\\s+|calcula\\s+)?(?:(descuento|propina)\\s+(?:de\\s+|del\\s+)?)?([0-9]+(?:\\.[0-9]+)?)\\s*%\\s*(?:(?:de|del)\\s+(propina|descuento|iva)\\s+)?(?:de|del|sobre|para)\\s*\\$?([0-9]+(?:\\.[0-9]+)?)")
         val m = pctRegex.find(clean) ?: return null
-        val kind = m.groupValues[1].lowercase()
+        val kind = (m.groupValues[1].ifBlank { m.groupValues[3] }).lowercase()
         val pct = m.groupValues[2].toDoubleOrNull() ?: return null
-        val base = m.groupValues[3].toDoubleOrNull() ?: return null
+        val base = m.groupValues[4].toDoubleOrNull() ?: return null
         if (hasCodeCalc) {
             val jsCode = when (kind) {
                 "descuento" ->
