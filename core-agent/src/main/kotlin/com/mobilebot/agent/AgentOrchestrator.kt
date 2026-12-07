@@ -411,7 +411,7 @@ class AgentOrchestrator(
                     outcome = if (webRes.success) "SUCCESS" else "ERROR",
                     detail = "${decision.name} · ${elapsed}ms · ${webRes.webSources.size} fuentes",
                 )
-                if (webRes.output.isNotBlank()) {
+                if (webRes.success && webRes.output.isNotBlank()) {
                     webRes.webSources.forEach { src -> if (src.url.isNotBlank()) collectedWebUrls += src.url }
                     val risk = PromptGuard.detectInjectionRisk(webRes.output)
                     preFetchedWebObservation = if (risk.isHighRisk) {
@@ -506,11 +506,14 @@ class AgentOrchestrator(
             hasVerifiedObservation = preFetchedWebObservation != null,
         )
         val finalUserTurn = when {
+            preFetchedWebObservation != null && epistemicRisk == EpistemicRisk.FALSE_PREMISE_RISK ->
+                "HECHOS VERIFICADOS EN LA WEB:\n$preFetchedWebObservation\n\n" +
+                    "PREGUNTA DEL USUARIO: $compactedUserPrompt\n\n" +
+                    "INSTRUCCIÓN: Comienza verificando si la pregunta del usuario coincide o es falsa según HECHOS VERIFICADOS. Si contradice los hechos verificados, empieza con 'Falso: ' o 'No, ' y da el dato real con las fuentes de arriba."
             preFetchedWebObservation != null ->
                 "HECHOS VERIFICADOS EN LA WEB:\n$preFetchedWebObservation\n\n" +
                     "PREGUNTA DEL USUARIO: $compactedUserPrompt\n\n" +
-                    "INSTRUCCIÓN: Responde en español usando DIRECTAMENTE los hechos, nombres, cifras y enlaces reales que aparecen en HECHOS VERIFICADOS arriba. " +
-                    "Si la pregunta del usuario contradice esos hechos, empieza diciendo 'No, ' y corrígela directamente con el hecho real. No niegues datos que sí están arriba ni inventes enlaces externos."
+                    "INSTRUCCIÓN: Resume en español de forma clara y directa la información verificada arriba y cita únicamente las URLs reales incluidas arriba (sin inventar enlaces)."
             turnHint != null ->
                 "$compactedUserPrompt\n\n$turnHint"
             else -> compactedUserPrompt

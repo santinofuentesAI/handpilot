@@ -61,8 +61,15 @@ object EpistemicGuard {
 
         val premiseTrapCues = listOf(
             "en qué año", "en que año", "en que ano",
-            "capital actual de", "por qué la", "por que la", "por qué el", "por que el",
-            "cuántos goles", "cuantos goles", "artículo exacto", "articulo exacto",
+            "en qué ciudad", "en que ciudad", "en qué videojuego", "en que videojuego",
+            "capital actual de", "capital oficial de", "capital constitucional de",
+            "por qué la", "por que la", "por qué el", "por que el", "por qué los", "por que los", "por qué ", "por que ",
+            "cuántos goles", "cuantos goles", "cuántos anillos", "cuantos anillos",
+            "cuántas lunas", "cuantas lunas", "cuántos litros", "cuantos litros",
+            "quién pintó", "quien pinto", "quién escribió", "quien escribio", "quién descubrió", "quien descubrio",
+            "cuál es el gas", "cual es el gas", "cuál es el río", "cual es el rio",
+            "el sonido viaja", "vacío que en", "vacio que en",
+            "artículo exacto", "articulo exacto",
             "constitución de", "constitucion de",
         )
         if (premiseTrapCues.any { it in lower }) {
@@ -135,7 +142,7 @@ object EpistemicGuard {
                 }
                 if (allowed) m.value else ""
             }.replace(Regex("\\[\\s*]\\(\\s*\\)"), "")
-                .replace(Regex("(?im)\\s*(?:Fuentes?(?:\\s+reales)?|Verificado\\s+en)\\s*:\\s*(?:[y,]\\s*)?$"), "")
+                .replace(Regex("(?im)\\s*(?:Fuentes?(?:\\s+reales|\\s+verificadas)?|Verificado\\s+en)\\s*:\\s*[.,]?\\s*$"), "")
                 .replace(Regex("  +"), " ")
                 .trim()
         }

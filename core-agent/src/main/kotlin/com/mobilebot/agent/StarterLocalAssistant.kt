@@ -332,7 +332,8 @@ object StarterLocalAssistant {
             tryUrlSafetyToolCall(trimmed)?.let { return it }
         }
         if ("device_system_status" in availableTools &&
-            listOf("ram", "almacenamiento", "espacio libre", "batería", "bateria", "memoria del celular", "memoria del teléfono", "estado del celular", "estado del teléfono", "estado del telefono").any { it in lower }
+            (Regex("\\b(?:ram|almacenamiento|bater[ií]a)\\b").containsMatchIn(lower) ||
+                listOf("espacio libre", "memoria del celular", "memoria del teléfono", "memoria libre", "estado del celular", "estado del teléfono", "estado del telefono").any { it in lower })
         ) {
             return """<tool_call>{"name":"device_system_status","arguments":{}}</tool_call>"""
         }
@@ -411,6 +412,7 @@ object StarterLocalAssistant {
     }
 
     private fun tryMathOrCodeToolCallXml(text: String): String? {
+        tryLetterCountCodeCall(text)?.let { return it }
         tryJsonValidationCodeCall(text)?.let { return it }
         tryPasswordOrRandomCodeCall(text)?.let { return it }
         tryDateMathCodeCall(text)?.let { return it }
@@ -742,8 +744,8 @@ object StarterLocalAssistant {
 
     private fun tryBillSplitCodeCall(text: String): String? {
         val clean = text.lowercase().replace(",", ".")
-        if (!listOf("dividir", "divide", "repartir", "reparte").any { it in clean }) return null
-        val m = Regex("(?:dividir|divide|repartir|reparte)\\s+(?:una?\\s+cuenta\\s+de\\s+|cuenta\\s+de\\s+)?\\$?([0-9]+(?:\\.[0-9]+)?)\\s+(?:entre|para)\\s+([0-9]+)(?:\\s+personas?)?(?:.*?([0-9]+(?:\\.[0-9]+)?)\\s*%\\s*(?:de\\s+)?propina)?").find(clean)
+        if (!Regex("\\b(?:divid(?:ir|imos|e|a)|repart(?:ir|imos|e|a))\\b").containsMatchIn(clean)) return null
+        val m = Regex("(?:divid(?:ir|imos|e|a)|repart(?:ir|imos|e|a))\\s+(?:una?\\s+cuenta\\s+de\\s+|cuenta\\s+de\\s+)?\\$?([0-9]+(?:\\.[0-9]+)?)\\s+(?:entre|para)\\s+([0-9]+)(?:\\s+personas?)?(?:.*?([0-9]+(?:\\.[0-9]+)?)\\s*%\\s*(?:de\\s+)?propina)?").find(clean)
             ?: return null
         val total = m.groupValues[1].toDoubleOrNull() ?: return null
         val people = m.groupValues[2].toIntOrNull()?.coerceAtLeast(1) ?: return null
@@ -932,9 +934,19 @@ object StarterLocalAssistant {
         }
     }
 
+    private fun tryLetterCountCodeCall(text: String): String? {
+        val rx = Regex("(?i)cu[aá]ntas\\s+(?:veces\\s+aparece|hay)\\s+(?:la\\s+)?letra\\s+[\"']?([a-zñáéíóú])[\"']?\\s+en\\s+(?:la\\s+palabra\\s+)?[\"']?([a-zñáéíóú]+)[\"']?")
+        val m = rx.find(text) ?: return null
+        val letter = m.groupValues[1].lowercase()
+        val word = m.groupValues[2].lowercase()
+        val jsCode = "const w = ${jsonString(word)}, c = ${jsonString(letter)}, count = w.split(c).length - 1; " +
+            "`La letra '\${c}' aparece exactamente **\${count} veces** en \"\${w}\".`;"
+        return emitCodeCalc(jsCode)
+    }
+
     private fun tryUnitConversionToolOrText(text: String, hasCodeCalc: Boolean): String? {
         val clean = text.lowercase().replace(",", ".")
-        val unitToken = "(?:km/h|m/s|mph|km|kil[oó]metros?|mi|millas?|m|metros?|ft|pies?|cm|cent[ií]metros?|in|pulgadas?|kg|kilos?|kilogramos?|g|gramos?|oz|onzas?|lb|libras?|c|°c|celsius|f|°f|fahrenheit|l|litros?|ml|mililitros?|tazas?|tb|gb|mb|kb|d[ií]as?|horas?|hrs?|minutos?|min|segundos?|seg)"
+        val unitToken = "(?:km/h|m/s|mph|km|kil[oó]metros?|mi|millas?|m|metros?|ft|pies?|cm|cent[ií]metros?|in|pulgadas?|kg|kilos?|kilogramos?|g|gramos?|oz|onzas?|lb|libras?|grados?\\s+celsius|grados?\\s+cent[ií]grados?|grados?\\s+fahrenheit|c|°c|celsius|f|°f|fahrenheit|l|litros?|ml|mililitros?|tazas?|tb|gb|mb|kb|d[ií]as?|horas?|hrs?|minutos?|min|segundos?|seg)"
         val rx = Regex("(?:convierte\\s+|cu[aá]nto\\s+(?:es|son)\\s+)?(-?[0-9]+(?:\\.[0-9]+)?)\\s*($unitToken)\\s+(?:a|en)\\s+($unitToken)(?=\\s|[?.!,;]|$)")
         val m = rx.find(clean) ?: return null
         val value = m.groupValues[1].toDoubleOrNull() ?: return null
@@ -1089,8 +1101,8 @@ object StarterLocalAssistant {
         raw == "g" || raw.startsWith("gram") -> "g"
         raw == "oz" || raw.startsWith("onza") -> "oz"
         raw == "lb" || raw.startsWith("libra") -> "lb"
-        raw == "c" || raw == "°c" || raw == "celsius" -> "c"
-        raw == "f" || raw == "°f" || raw == "fahrenheit" -> "f"
+        raw == "c" || raw == "°c" || "celsius" in raw || "centígrad" in raw || "centigrad" in raw -> "c"
+        raw == "f" || raw == "°f" || "fahrenheit" in raw -> "f"
         raw == "l" || raw.startsWith("litro") -> "l"
         raw == "ml" || raw.startsWith("mili") -> "ml"
         raw.startsWith("taza") -> "tazas"

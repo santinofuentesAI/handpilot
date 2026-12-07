@@ -247,10 +247,11 @@ class LocalSlotLlmBackend(
             ?: ModelCatalog.recommendedTextModel(com.mobilebot.runtime.DeviceTier.TIER_ULTRA_LITE)
         val isTinySlm = listOf("0.6b", "0.8b", "350m", "500m", "1b").any { it in spec.id.lowercase() }
         val effectiveTemp = if (isTinySlm && config.temperature <= 0.45) {
-            if (request.tools.isNotEmpty() || request.messages.lastOrNull()?.content?.contains("[") == true) {
-                0.12f
+            val lastUserMsg = request.messages.lastOrNull()?.content.orEmpty()
+            if (request.tools.isNotEmpty() || "HECHOS VERIFICADOS" in lastUserMsg || "[" in lastUserMsg) {
+                0.05f
             } else {
-                0.24f
+                0.15f
             }
         } else {
             config.temperature.toFloat()
