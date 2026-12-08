@@ -790,6 +790,15 @@ class AgentOrchestrator(
             finalText = lastToolOutput.ifBlank { "Completé los pasos solicitados." }
         }
         finalText = EpistemicGuard.sanitizeAndVerifyReply(finalText, epistemicRisk, collectedWebUrls)
+        val isTinyOfflineSlm = listOf("0.6b", "0.8b").any { it in bot.brainConfig.localModelId.lowercase() }
+        if (isTinyOfflineSlm &&
+            epistemicRisk == EpistemicRisk.FALSE_PREMISE_RISK &&
+            preFetchedWebObservation == null &&
+            collectedWebUrls.isEmpty() &&
+            lastToolOutput.isBlank()
+        ) {
+            finalText += "\n\n⚠️ _Modo local 0.6B sin respaldo web: verifica fechas, nombres propios o datos externos cuando tengas conexión._"
+        }
         // Outbound secret leak defense: if untrusted external data carried a high-risk prompt-injection signal,
         // automatically redact any credential-like tokens before delivering the final reply.
         if (sawHighRiskUntrusted && PromptGuard.detectLeakedSecrets(finalText).isNotEmpty()) {

@@ -1055,4 +1055,16 @@ class CoreAgentTest {
         assertEquals("device_files_inspect", tf.selectTopTools("qué archivos tengo en descargas", deviceAndPdfTools, null, maxTools = 3).first().spec.name)
         assertEquals("device_safe_file_action", tf.selectTopTools("haz un respaldo backup del archivo notas.md", deviceAndPdfTools, null, maxTools = 3).first().spec.name)
     }
+
+    @Test
+    fun `StarterLocalAssistant routes symbolic arithmetic and word counts to code_calc`() {
+        val tools = setOf("code_calc")
+        val arith = StarterLocalAssistant.extractUnambiguousToolCall("cuanto es 45 * 18 + 320", tools)
+        assertEquals("code_calc", arith?.name)
+        assertTrue(arith?.arguments?.get("code")?.jsonPrimitive?.content?.contains("45 * 18 + 320") == true)
+
+        val words = StarterLocalAssistant.extractUnambiguousToolCall("cuantas palabras tiene este texto: hola mundo kotlin rapido", tools)
+        assertEquals("code_calc", words?.name)
+        assertTrue(words?.arguments?.get("code")?.jsonPrimitive?.content?.contains("split(") == true)
+    }
 }

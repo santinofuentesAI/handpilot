@@ -82,4 +82,11 @@ class SafeWebSearchSandboxTest {
         val blockedHomograph = sandbox.fetchPage("https://xn--pple-43d.com/login")
         assertFalse(blockedHomograph.success)
     }
+
+    @Test
+    fun `cleanKeywordsForEncyclopedia strips Spanish question filler words cleanly`() {
+        val sandbox = SafeWebSearchSandbox()
+        val cleaned = sandbox.cleanKeywordsForEncyclopedia("¿Cuál es la capital oficial de Australia hoy?")
+        assertEquals("capital Australia", cleaned)
+    }
 }

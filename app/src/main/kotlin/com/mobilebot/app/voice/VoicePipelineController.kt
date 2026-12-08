@@ -872,6 +872,8 @@ class VoicePipelineController(
             !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
+    fun isSpeechRecognitionSupported(): Boolean = isAnySpeechRecognitionAvailable()
+
     private fun isAnySpeechRecognitionAvailable(): Boolean {
         if (SpeechRecognizer.isRecognitionAvailable(context)) return true
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&

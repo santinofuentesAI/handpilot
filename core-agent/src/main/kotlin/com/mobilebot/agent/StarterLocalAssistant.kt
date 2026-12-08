@@ -935,13 +935,24 @@ object StarterLocalAssistant {
     }
 
     private fun tryLetterCountCodeCall(text: String): String? {
-        val rx = Regex("(?i)cu[aá]ntas\\s+(?:veces\\s+aparece|hay)\\s+(?:la\\s+)?letra\\s+[\"']?([a-zñáéíóú])[\"']?\\s+en\\s+(?:la\\s+palabra\\s+)?[\"']?([a-zñáéíóú]+)[\"']?")
-        val m = rx.find(text) ?: return null
-        val letter = m.groupValues[1].lowercase()
-        val word = m.groupValues[2].lowercase()
-        val jsCode = "const w = ${jsonString(word)}, c = ${jsonString(letter)}, count = w.split(c).length - 1; " +
-            "`La letra '\${c}' aparece exactamente **\${count} veces** en \"\${w}\".`;"
-        return emitCodeCalc(jsCode)
+        val letterRx = Regex("(?i)cu[aá]ntas\\s+(?:veces\\s+aparece|hay)\\s+(?:la\\s+)?letra\\s+[\"']?([a-zñáéíóú])[\"']?\\s+en\\s+(?:la\\s+palabra\\s+)?[\"']?([a-zñáéíóú]+)[\"']?")
+        letterRx.find(text)?.let { m ->
+            val letter = m.groupValues[1].lowercase()
+            val word = m.groupValues[2].lowercase()
+            val jsCode = "const w = ${jsonString(word)}, c = ${jsonString(letter)}, count = w.split(c).length - 1; " +
+                "`La letra '\${c}' aparece exactamente **\${count} veces** en \"\${w}\".`;"
+            return emitCodeCalc(jsCode)
+        }
+        val wordsRx = Regex("(?i)cu[aá]ntas\\s+palabras\\s+tiene\\s*:?\\s*(.+)$")
+        wordsRx.find(text)?.let { m ->
+            val target = m.groupValues[1].trim().trim('"', '\'')
+            if (target.isNotBlank()) {
+                val jsCode = "const t = ${jsonString(target)}.trim(); const parts = t ? t.split(/\\s+/) : []; " +
+                    "`El texto tiene exactamente **\${parts.length} palabras**.`;"
+                return emitCodeCalc(jsCode)
+            }
+        }
+        return null
     }
 
     private fun tryUnitConversionToolOrText(text: String, hasCodeCalc: Boolean): String? {
@@ -1065,24 +1076,27 @@ object StarterLocalAssistant {
             val arr = nums.joinToString(", ")
             return emitCodeCalc("const vals = [$arr]; const sum = +vals.reduce((a,b) => a+b, 0).toFixed(2); `Elementos: \${vals.length}\\nSuma total: \${sum}`;")
         }
-        // Natural Spanish arithmetic words: "cuánto es 15 por 8 más 40", "200 dividido entre 8", "3 elevado a 5"
-        if (listOf(" por ", " entre ", " dividido ", " más ", " mas ", " menos ", " elevado a ").any { it in lower }) {
-            val translated = lower
-                .replace(Regex("^(?:calcula|cu[aá]nto\\s+es|resuelve)\\s+"), "")
-                .replace("?", "")
-                .replace(" elevado a la ", " ** ")
-                .replace(" elevado a ", " ** ")
-                .replace(" dividido entre ", " / ")
-                .replace(" dividido por ", " / ")
-                .replace(" entre ", " / ")
-                .replace(" por ", " * ")
-                .replace(" más ", " + ")
-                .replace(" mas ", " + ")
-                .replace(" menos ", " - ")
-                .trim()
-            if (Regex("^[0-9.+\\-*/()\\s]+$").matches(translated) && Regex("[+\\-*/]").containsMatchIn(translated)) {
-                return emitCodeCalc("const r = ($translated); `Resultado exacto: \${Number(r.toFixed(6))}`;")
-            }
+        // Natural or symbolic arithmetic: "cuánto es 15 por 8 más 40", "45 * 18 + 320", "12500 / 8", "2 ^ 10"
+        val normalizedSymbolic = lower
+            .replace(Regex("^(?:calcula|cu[aá]nto\\s+es|resuelve)\\s+"), "")
+            .replace("?", "")
+            .replace("×", "*")
+            .replace("÷", "/")
+            .replace("^", "**")
+            .replace(" elevado a la ", " ** ")
+            .replace(" elevado a ", " ** ")
+            .replace(" dividido entre ", " / ")
+            .replace(" dividido por ", " / ")
+            .replace(" entre ", " / ")
+            .replace(" por ", " * ")
+            .replace(" más ", " + ")
+            .replace(" mas ", " + ")
+            .replace(" menos ", " - ")
+            .trim()
+        if (Regex("^[0-9.+\\-*/()\\s]+$").matches(normalizedSymbolic) &&
+            Regex("[0-9]\\s*(?:\\*\\*|[+\\-*/])\\s*[0-9(]").containsMatchIn(normalizedSymbolic)
+        ) {
+            return emitCodeCalc("const r = ($normalizedSymbolic); `Resultado exacto: \${Number(r.toFixed(6))}`;")
         }
         return null
     }

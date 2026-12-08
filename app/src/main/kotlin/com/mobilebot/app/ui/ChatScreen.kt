@@ -64,6 +64,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -71,6 +72,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -81,6 +83,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Psychology
@@ -89,7 +92,9 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -1046,7 +1051,7 @@ fun ChatScreen(
                     )
                     Spacer(Modifier.height(18.dp))
 
-                    // Big 2x3 1-Tap Action Grid for non-technical everyday tasks
+                    // Big 2x4 1-Tap Action Grid showcasing everyday + Companion + Device features
                     Column(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -1059,13 +1064,13 @@ fun ChatScreen(
                                 title = "Resumen de mi día",
                                 subtitle = "Agenda, notas y alertas",
                                 icon = Icons.Rounded.CalendarToday,
-                                onClick = { vm.showMorningBriefingInChat() },
+                                onClick = { vm.sendMessage("dame mi resumen del día con lo que tengo pendiente hoy") },
                                 modifier = Modifier.weight(1f),
                             )
                             QuickActionTile(
-                                title = "Crear imagen",
-                                subtitle = "Dibujar en tu celular",
-                                icon = Icons.Rounded.AutoAwesome,
+                                title = "Llamada Voz IA",
+                                subtitle = "Habla en vivo con avatar",
+                                icon = Icons.Rounded.Call,
                                 onClick = { onNavigateTab(2) },
                                 modifier = Modifier.weight(1f),
                             )
@@ -1075,12 +1080,43 @@ fun ChatScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             QuickActionTile(
+                                title = "Control Teléfono",
+                                subtitle = "RAM, batería y archivos",
+                                icon = Icons.Rounded.PhoneAndroid,
+                                onClick = { vm.sendMessage("revisa cuánta memoria RAM, almacenamiento y batería tiene mi celular") },
+                                modifier = Modifier.weight(1f),
+                            )
+                            QuickActionTile(
+                                title = "Modo Enfoque 25m",
+                                subtitle = "Pomodoro con alarma",
+                                icon = Icons.Rounded.Timer,
+                                onClick = { vm.sendMessage("ponme modo enfoque 25 minutos para avanzar en mis tareas") },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            QuickActionTile(
+                                title = "Crear imagen",
+                                subtitle = "Dibujar en tu celular",
+                                icon = Icons.Rounded.AutoAwesome,
+                                onClick = { onNavigateTab(2) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            QuickActionTile(
                                 title = "Leer PDF o doc",
                                 subtitle = "Resumir y preguntar",
                                 icon = Icons.Rounded.PictureAsPdf,
                                 onClick = { launchDocumentPicker() },
                                 modifier = Modifier.weight(1f),
                             )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
                             QuickActionTile(
                                 title = "Analizar foto",
                                 subtitle = "Leer texto o describir",
@@ -1090,19 +1126,14 @@ fun ChatScreen(
                                 },
                                 modifier = Modifier.weight(1f),
                             )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
                             QuickActionTile(
-                                title = "Hablar por voz",
-                                subtitle = "Dicta sin escribir",
+                                title = "Dictar por voz",
+                                subtitle = "Offline o sistema",
                                 icon = Icons.Rounded.Mic,
                                 onClick = {
                                     if (!vm.voiceController.hasMicPermission()) {
                                         micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    } else if (SpeechRecognizer.isRecognitionAvailable(context)) {
+                                    } else if (vm.voiceController.isSpeechRecognitionSupported()) {
                                         vm.triggerVoiceDictation()
                                     } else {
                                         runCatching {
@@ -1112,13 +1143,6 @@ fun ChatScreen(
                                         }
                                     }
                                 },
-                                modifier = Modifier.weight(1f),
-                            )
-                            QuickActionTile(
-                                title = "Recordatorio",
-                                subtitle = "Aviso en 15 min",
-                                icon = Icons.Rounded.Alarm,
-                                onClick = { vm.sendMessage("recuérdame tomar agua en 15 minutos") },
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -1133,11 +1157,29 @@ fun ChatScreen(
                 ) {
                     item {
                         MbPillChip(
-                            text = "Crear PDF",
+                            text = "Informe PDF → Descargas",
                             leadingIcon = {
                                 Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
                             },
-                            onClick = { vm.sendMessage("crea una presentación pdf sobre productividad diaria") },
+                            onClick = { vm.sendMessage("crea un informe en pdf sobre productividad diaria") },
+                        )
+                    }
+                    item {
+                        MbPillChip(
+                            text = "Flashcards de estudio",
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Psychology, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
+                            },
+                            onClick = { vm.sendMessage("crea flashcards de estudio sobre hábitos efectivos") },
+                        )
+                    }
+                    item {
+                        MbPillChip(
+                            text = "Buscar en internet",
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Public, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
+                            },
+                            onClick = { vm.sendMessage("busca en internet noticias de tecnología hoy") },
                         )
                     }
                     item {
@@ -1151,20 +1193,11 @@ fun ChatScreen(
                     }
                     item {
                         MbPillChip(
-                            text = "Guardar memoria",
+                            text = "Wallet Stellar",
                             leadingIcon = {
-                                Icon(Icons.Rounded.Psychology, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
                             },
-                            onClick = { vm.sendMessage("recuerda que prefiero respuestas breves y claras") },
-                        )
-                    }
-                    item {
-                        MbPillChip(
-                            text = "Auditar enlace",
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Security, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
-                            },
-                            onClick = { vm.sendMessage("verifica si este enlace es seguro https://github.com/santinofuentesAI/mobilebot") },
+                            onClick = { vm.sendMessage("cuál es mi saldo en Stellar Testnet USDC") },
                         )
                     }
                     item {
@@ -1325,7 +1358,42 @@ fun ChatScreen(
                                         onClick = { onNavigateTab(2) },
                                     )
                                 }
-                                // Quiet monochrome action bar (+ Regenerate)
+                                // Verification trust pill for grounded tool runs
+                                val trustBadgeText = remember(msg.executionSteps) {
+                                    val titles = msg.executionSteps.map { it.title.lowercase() }
+                                    when {
+                                        msg.executionSteps.any { it.sourceLinks.isNotEmpty() } -> "Fuentes web verificadas"
+                                        titles.any { "código js" in it } -> "Calculado con JS sandbox"
+                                        titles.any { "teléfono" in it || "archivos seguros" in it } -> "Sistema seguro del dispositivo"
+                                        titles.any { "pdf" in it } -> "PDF en Descargas/HandPilot"
+                                        else -> null
+                                    }
+                                }
+                                if (trustBadgeText != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(MbColors.SurfaceElevated)
+                                            .border(0.5.dp, MbColors.BorderSubtle, RoundedCornerShape(999.dp))
+                                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Verified,
+                                            contentDescription = null,
+                                            tint = MbColors.Success,
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                        Text(
+                                            trustBadgeText,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MbColors.TextSecondary,
+                                        )
+                                    }
+                                }
+                                // Quiet monochrome action bar (+ PDF export & Regenerate)
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1359,6 +1427,15 @@ fun ChatScreen(
                                         modifier = Modifier.size(16.dp).mbClickable(pressedScale = 0.88f) {
                                             val saved = vm.saveReplyAsNote(msg.content, indexInRag = false)
                                             actionFeedback = "Guardado en $saved"
+                                        },
+                                    )
+                                    Icon(
+                                        Icons.Rounded.PictureAsPdf,
+                                        contentDescription = "Exportar a PDF en Descargas",
+                                        tint = MbColors.TextMuted,
+                                        modifier = Modifier.size(16.5.dp).mbClickable(pressedScale = 0.88f) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            vm.exportReplyToPdf(msg.content) { status -> actionFeedback = status }
                                         },
                                     )
                                     Icon(
@@ -1790,11 +1867,17 @@ fun ChatScreen(
                                 }
                             } else {
                                 ComposerCircleIcon(
+                                    contentDescription = "Modo Llamada de voz",
+                                    onClick = { onNavigateTab(2) },
+                                ) {
+                                    Icon(Icons.Rounded.Call, contentDescription = null, tint = MbColors.TextSecondary, modifier = Modifier.size(19.dp))
+                                }
+                                ComposerCircleIcon(
                                     contentDescription = "Dictar",
                                     onClick = {
                                         if (!vm.voiceController.hasMicPermission()) {
                                             micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        } else if (SpeechRecognizer.isRecognitionAvailable(context)) {
+                                        } else if (vm.voiceController.isSpeechRecognitionSupported()) {
                                             vm.triggerVoiceDictation()
                                         } else {
                                             runCatching {

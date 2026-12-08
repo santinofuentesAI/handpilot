@@ -2748,6 +2748,40 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun exportReplyToPdf(
+        content: String,
+        titleHint: String = "Respuesta HandPilot",
+        onResult: (String) -> Unit = {},
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val clean = content.trim()
+            if (clean.isBlank()) {
+                withContext(Dispatchers.Main) { onResult("La respuesta está vacía.") }
+                return@launch
+            }
+            val firstLine = clean.lineSequence()
+                .map { it.trim().trimStart('#', '-', '*', ' ').replace("**", "") }
+                .firstOrNull { it.length >= 6 }
+                ?.take(48)
+                .orEmpty()
+            val finalTitle = firstLine.ifBlank { titleHint }
+            val slug = finalTitle.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(26).ifBlank { "respuesta" }
+            val relPath = "pdfs/${slug}_${System.currentTimeMillis() / 1000}.pdf"
+            val outFile = c.workspace.resolveSafe(relPath)
+            val resultMsg = runCatching {
+                ChatExporter.exportDocumentToPdf(finalTitle, clean, outFile)
+                refreshWorkspace()
+                val dl = ChatExporter.savePdfToDownloads(getApplication(), outFile).getOrNull()
+                if (dl != null) "PDF guardado en $dl" else "PDF guardado en workspace ($relPath)"
+            }.getOrElse { err ->
+                "Error exportando PDF: ${err.message}"
+            }
+            withContext(Dispatchers.Main) {
+                onResult(resultMsg)
+            }
+        }
+    }
+
     fun loadSampleStudyGuide() {
         viewModelScope.launch(Dispatchers.IO) {
             val file = StarterModelsInstaller.copySampleStudyGuide(getApplication(), c.booksLibraryDir)

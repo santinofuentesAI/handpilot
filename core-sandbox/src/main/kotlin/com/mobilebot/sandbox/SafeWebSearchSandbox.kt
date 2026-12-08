@@ -83,9 +83,11 @@ class SafeWebSearchSandbox(
             }
         }
 
-        // 2) Fallback via Wikipedia HTTPS API if DuckDuckGo returned nothing
+        // 2) Fallback via Wikipedia HTTPS API using concise keywords if DuckDuckGo returned nothing
         if (candidates.isEmpty()) {
-            val wikiUrl = "${wikipediaEndpointBase.trimEnd('/')}/w/api.php?action=query&list=search&srsearch=$encoded&srlimit=$maxResults&format=json&utf8=1"
+            val wikiKeywords = cleanKeywordsForEncyclopedia(cleanQuery)
+            val wikiEncoded = URLEncoder.encode(wikiKeywords, StandardCharsets.UTF_8.name())
+            val wikiUrl = "${wikipediaEndpointBase.trimEnd('/')}/w/api.php?action=query&list=search&srsearch=$wikiEncoded&srlimit=$maxResults&format=json&utf8=1"
             val wikiJson = fetchRawSafe(wikiUrl, maxBytes = MAX_BYTES).getOrNull()?.body
             if (!wikiJson.isNullOrBlank()) {
                 val parsedWiki = parseWikipediaResults(wikiJson)
@@ -352,6 +354,22 @@ class SafeWebSearchSandbox(
 
     private fun extractDomain(rawUrl: String): String =
         runCatching { URI.create(rawUrl).host?.removePrefix("www.").orEmpty() }.getOrDefault("")
+
+    internal fun cleanKeywordsForEncyclopedia(query: String): String {
+        val stop = setOf(
+            "quien", "quién", "cual", "cuál", "como", "cómo", "donde", "dónde", "cuando", "cuándo",
+            "por", "que", "qué", "cuales", "cuáles", "cuanto", "cuánto", "cuantos", "cuántos", "cuantas", "cuántas",
+            "es", "son", "fue", "fueron", "era", "esta", "está", "estan", "están", "hay", "tiene", "tienen",
+            "el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "en", "al", "con", "para", "sobre",
+            "busca", "buscar", "internet", "web", "actual", "oficial", "hoy", "exacto", "promedio",
+        )
+        val tokens = query
+            .replace(Regex("[¿?¡!.,:;\"'()]"), " ")
+            .trim()
+            .split(Regex("\\s+"))
+            .filter { it.length >= 2 && it.lowercase() !in stop }
+        return if (tokens.isNotEmpty()) tokens.joinToString(" ") else query
+    }
 
     companion object {
         private const val MAX_BYTES = 512 * 1024
