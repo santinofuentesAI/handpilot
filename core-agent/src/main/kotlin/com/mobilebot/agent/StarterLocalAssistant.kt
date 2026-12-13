@@ -341,9 +341,12 @@ object StarterLocalAssistant {
             trySlidesPdfToolCall(trimmed)?.let { return it }
         }
         if ("create_pdf_document" in availableTools) {
-            val pdfDocRx = Regex("(?i)^(?:crea|genera|haz|hazme|prepara|exporta)(?:\\s+un)?\\s+(?:informe|reporte|documento|resumen|gu[ií]a)\\s+(?:en\\s+)?pdf\\s+(?:sobre|de|acerca\\s+de)\\s*:?\\s*(.+)$")
+            val pdfDocRx = Regex("(?i)^(?:crea|genera|haz|hazme|prepara|exporta)(?:\\s+un)?\\s+(?:informe|reporte|documento|resumen|gu[ií]a|archivo)\\s+(?:en\\s+)?pdf\\s+(?:sobre|de|acerca\\s+de|titulado|llamado|con\\s+t[ií]tulo)\\s*:?\\s*(.+)$")
             pdfDocRx.find(trimmed)?.let { m ->
-                val topic = m.groupValues[1].trim().trimEnd('.', '?', '!')
+                val topic = m.groupValues[1]
+                    .replace(Regex("(?i)\\s+y\\s+gu[aá]rdalo\\s+en\\s+descargas.*$"), "")
+                    .trim()
+                    .trim('"', '\'', '.', '?', '!')
                 if (topic.isNotBlank()) {
                     val title = topic.replaceFirstChar { it.uppercase() }
                     return """<tool_call>{"name":"create_pdf_document","arguments":{"title":${jsonString(title)},"content":""}}</tool_call>"""
@@ -943,9 +946,26 @@ object StarterLocalAssistant {
                 "`La letra '\${c}' aparece exactamente **\${count} veces** en \"\${w}\".`;"
             return emitCodeCalc(jsCode)
         }
+        val vowelRx = Regex("(?i)cu[aá]ntas\\s+vocales\\s+tiene\\s+(?:la\\s+palabra\\s+|la\\s+frase\\s+)?[\"']?([^\"'?]+)[\"']?\\??$")
+        vowelRx.find(text)?.let { m ->
+            val word = m.groupValues[1].trim()
+            if (word.isNotBlank()) {
+                val jsCode = "const s = ${jsonString(word)}; const matches = s.match(/[aeiouáéíóúü]/gi) || []; " +
+                    "`\"${'$'}{s}\" tiene exactamente **${'$'}{matches.length} vocales** (${'$'}{matches.join(', ')}).`;"
+                return emitCodeCalc(jsCode)
+            }
+        }
+        val charCountRx = Regex("(?i)cu[aá]nt(?:os|as)\\s+(?:caracteres|letras)\\s+tiene\\s+(?:la\\s+palabra\\s+)?[\"']?([^\"'?]+)[\"']?\\??$")
+        charCountRx.find(text)?.let { m ->
+            val word = m.groupValues[1].trim()
+            if (word.isNotBlank() && ' ' !in word) {
+                val jsCode = "const w = ${jsonString(word)}; `La palabra \"\${w}\" tiene exactamente **\${w.length} letras**.`;"
+                return emitCodeCalc(jsCode)
+            }
+        }
         val wordsRx = Regex("(?i)cu[aá]ntas\\s+palabras\\s+tiene\\s*:?\\s*(.+)$")
         wordsRx.find(text)?.let { m ->
-            val target = m.groupValues[1].trim().trim('"', '\'')
+            val target = m.groupValues[1].trim().trim('"', '\'', '?')
             if (target.isNotBlank()) {
                 val jsCode = "const t = ${jsonString(target)}.trim(); const parts = t ? t.split(/\\s+/) : []; " +
                     "`El texto tiene exactamente **\${parts.length} palabras**.`;"
@@ -1078,7 +1098,7 @@ object StarterLocalAssistant {
         }
         // Natural or symbolic arithmetic: "cuánto es 15 por 8 más 40", "45 * 18 + 320", "12500 / 8", "2 ^ 10"
         val normalizedSymbolic = lower
-            .replace(Regex("^(?:calcula|cu[aá]nto\\s+es|resuelve)\\s+"), "")
+            .replace(Regex("^(?:por\\s+favor\\s+)?(?:calcula|resuelve|dime)(?:\\s+exactamente)?\\s+(?:cu[aá]nto\\s+es\\s+)?|^cu[aá]nto\\s+es\\s+(?:exactamente\\s+)?"), "")
             .replace("?", "")
             .replace("×", "*")
             .replace("÷", "/")

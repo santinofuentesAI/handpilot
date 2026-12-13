@@ -193,6 +193,7 @@ class ToolFilter {
             "clima hoy", "clima de", "clima en", "última versión", "ultima version", "quién ganó", "quien gano",
             "última final", "ultima final", "presidente actual", "quién es el presidente", "quien es el presidente",
             "primer ministro actual", "papa actual", "anfitriones oficiales", "anfitriones del",
+            "capital oficial de", "capital constitucional de", "cuántos corazones tiene", "cuantos corazones tiene",
         )
         if (currentCues.any { it in lower }) return trimmed
         return null

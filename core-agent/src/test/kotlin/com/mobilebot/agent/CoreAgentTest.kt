@@ -1066,5 +1066,60 @@ class CoreAgentTest {
         val words = StarterLocalAssistant.extractUnambiguousToolCall("cuantas palabras tiene este texto: hola mundo kotlin rapido", tools)
         assertEquals("code_calc", words?.name)
         assertTrue(words?.arguments?.get("code")?.jsonPrimitive?.content?.contains("split(") == true)
+
+        val vowels = StarterLocalAssistant.extractUnambiguousToolCall("cuantas vocales tiene la palabra murcielago?", tools)
+        assertEquals("code_calc", vowels?.name)
+        assertTrue(vowels?.arguments?.get("code")?.jsonPrimitive?.content?.contains("[aeiou") == true)
+
+        val chars = StarterLocalAssistant.extractUnambiguousToolCall("cuantas letras tiene la palabra ferrocarril?", tools)
+        assertEquals("code_calc", chars?.name)
+        assertTrue(chars?.arguments?.get("code")?.jsonPrimitive?.content?.contains("w.length") == true)
+    }
+
+    @Test
+    fun `native think extraction, unclosed think recovery, logic traps, and numeric consistency guard work cleanly`() = runTest {
+        assertEquals(EpistemicRisk.LOGIC_TRAP_RISK, EpistemicGuard.classifyEpistemicRisk("Cuantos meses tienen 28 dias?"))
+        assertEquals(EpistemicRisk.SAFETY_CRITICAL_RISK, EpistemicGuard.classifyEpistemicRisk("Cuantos mg de ibuprofeno debo tomar hoy?"))
+        val anchored = EpistemicGuard.verifyToolOutputConsistency("El calculo se realizo correctamente.", "code_calc", "Resultado exacto: 90")
+        assertTrue("90" in anchored)
+
+        var callIdx = 0
+        val unclosedThinkBackend = object : LlmBackend {
+            override val backendName = "think_recovery_test"
+            override fun streamCompletion(request: LlmRequest, config: BotBrainConfig): kotlinx.coroutines.flow.Flow<LlmStreamEvent> {
+                callIdx++
+                val text = if (callIdx == 1) {
+                    "<think>\nTodos los meses tienen al menos 28 días, no solo febrero."
+                } else {
+                    "Los 12 meses del año tienen 28 días (todos tienen al menos 28 días)."
+                }
+                return flowOf(
+                    LlmStreamEvent.TokenDelta(text),
+                    LlmStreamEvent.Completed(text, parsedToolCall = null, tokensPerSec = 25.0, usedBackend = backendName),
+                )
+            }
+        }
+        val profiler = testProfiler()
+        val policy = PolicyEngine()
+        val audit = AuditTrail()
+        val fail = FailureJournal()
+        val inst = InstinctStore(policy)
+        val orchestrator = AgentOrchestrator(
+            router = HybridBrainRouter(unclosedThinkBackend, unclosedThinkBackend, profiler, ModelCalibrator()),
+            toolFilter = ToolFilter(),
+            policyEngine = policy,
+            approvalBroker = ApprovalBroker(audit),
+            auditTrail = audit,
+            instinctStore = inst,
+            reflectionEngine = IdleReflectionEngine(fail, inst) { emptyList() },
+            failureJournal = fail,
+            calibrator = ModelCalibrator(),
+            tools = emptyList(),
+        )
+        val bot = BotProfile("q3", "HandPilot", "Razonador", "sys", BotBrainConfig(mode = BrainMode.LOCAL_ONLY, localModelId = "qwen3-0.6b-q4km"))
+        val res = orchestrator.runTurn("thr_think", bot, "cuantos meses tienen 28 dias en un año?").getOrThrow()
+        assertTrue("<think>" !in res.content, "Raw <think> must never leak into chat bubble: ${res.content}")
+        assertTrue("12 meses" in res.content.lowercase())
+        assertTrue(res.executionSteps.any { it.title == "Razonamiento paso a paso" && "febrero" in it.detail.lowercase() })
     }
 }

@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -134,6 +135,7 @@ fun MbImagePreviewDialog(
     onDismiss: () -> Unit,
     onSaveToGallery: (() -> Unit)? = null,
     onSendToChat: (() -> Unit)? = null,
+    onScanToPdf: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
 ) {
     var askDelete by remember { mutableStateOf(false) }
@@ -245,6 +247,17 @@ fun MbImagePreviewDialog(
                         leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
                         onClick = {
                             onSendToChat()
+                            onDismiss()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (onScanToPdf != null) {
+                    MbSecondaryButton(
+                        text = "OCR→PDF",
+                        leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
+                        onClick = {
+                            onScanToPdf()
                             onDismiss()
                         },
                         modifier = Modifier.weight(1f),

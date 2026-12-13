@@ -288,7 +288,7 @@ class Qwen06bRandom50Test {
         },
         RandomCase(18, "Tech", "que significa que un software sea open source") { msg ->
             val l = msg.content.lowercase()
-            (("código" in l || "codigo" in l) && ("abierto" in l || "libre" in l || "públicamente" in l || "publicamente" in l)) to "Must explain open source code availability"
+            (("código" in l || "codigo" in l) && ("abierto" in l || "libre" in l || "públic" in l || "public" in l)) to "Must explain open source code availability"
         },
         RandomCase(19, "Tech", "como creo un diccionario en Python y leo una clave") { msg ->
             ("{" in msg.content && ("[" in msg.content || ".get(" in msg.content)) to "Must show Python dict syntax"

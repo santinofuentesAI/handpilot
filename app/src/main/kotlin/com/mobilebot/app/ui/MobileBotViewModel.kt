@@ -2782,6 +2782,36 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun scanPhotoToPdf(
+        imageFile: File,
+        onResult: (String) -> Unit = {},
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val extracted = c.visionOcr.extractText(imageFile).getOrNull()?.trim().orEmpty()
+                .ifBlank { c.visionOcr.inspectImage(imageFile).trim() }
+            val title = "Escaneo OCR · ${imageFile.nameWithoutExtension}"
+            val body = if (extracted.isBlank()) {
+                "# $title\n\nNo se detectó texto legible en `${imageFile.name}`."
+            } else {
+                "# $title\n\nTexto extraído localmente (sin subir a la nube):\n\n$extracted"
+            }
+            val slug = imageFile.nameWithoutExtension.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(24).ifBlank { "scan" }
+            val relPath = "pdfs/ocr_${slug}_${System.currentTimeMillis() / 1000}.pdf"
+            val outFile = c.workspace.resolveSafe(relPath)
+            val resultMsg = runCatching {
+                ChatExporter.exportDocumentToPdf(title, body, outFile)
+                refreshWorkspace()
+                val dl = ChatExporter.savePdfToDownloads(getApplication(), outFile).getOrNull()
+                if (dl != null) "PDF OCR guardado en $dl" else "PDF OCR guardado en workspace ($relPath)"
+            }.getOrElse { err ->
+                "Error creando PDF OCR: ${err.message}"
+            }
+            withContext(Dispatchers.Main) {
+                onResult(resultMsg)
+            }
+        }
+    }
+
     fun loadSampleStudyGuide() {
         viewModelScope.launch(Dispatchers.IO) {
             val file = StarterModelsInstaller.copySampleStudyGuide(getApplication(), c.booksLibraryDir)

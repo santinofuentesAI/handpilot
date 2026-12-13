@@ -71,6 +71,7 @@ data class LlmRequest(
     val temperature: Double = 0.35,
     val maxTokens: Int = 1024,
     val taskCategory: String = "general",
+    val enableThinking: Boolean = false,
 ) {
     val hasImages: Boolean get() = messages.any { it.imagePaths.isNotEmpty() }
 }
@@ -248,16 +249,16 @@ class LocalSlotLlmBackend(
         val isTinySlm = listOf("0.6b", "0.8b", "350m", "500m", "1b").any { it in spec.id.lowercase() }
         val effectiveTemp = if (isTinySlm && config.temperature <= 0.45) {
             val lastUserMsg = request.messages.lastOrNull()?.content.orEmpty()
-            if (request.tools.isNotEmpty() || "HECHOS VERIFICADOS" in lastUserMsg || "[" in lastUserMsg) {
-                0.05f
-            } else {
-                0.15f
+            when {
+                request.tools.isNotEmpty() || "HECHOS VERIFICADOS" in lastUserMsg || "[" in lastUserMsg -> 0.05f
+                request.enableThinking -> 0.06f
+                else -> 0.08f
             }
         } else {
             config.temperature.toFloat()
         }
 
-        val prompt = buildPromptForModel(spec.id, request.messages, request.tools)
+        val prompt = buildPromptForModel(spec.id, request.messages, request.tools, request.enableThinking)
         val started = System.nanoTime()
         var tokenCount = 0
         var streamedAny = false
@@ -302,6 +303,7 @@ class LocalSlotLlmBackend(
         modelId: String,
         messages: List<ChatTurnMessage>,
         tools: List<AgentToolSpec>,
+        enableThinking: Boolean = false,
     ): String {
         val lower = modelId.lowercase()
         if (lower.startsWith("gemma")) {
@@ -311,8 +313,13 @@ class LocalSlotLlmBackend(
             return buildLlama3Prompt(messages, tools)
         }
         val chatMl = buildChatMlPrompt(messages, tools)
-        // Skip empty reasoning chains on Qwen3/Qwen3.5/Bonsai so mobile phones respond 3-4x faster
-        return if (lower.startsWith("qwen3") || "bonsai" in lower) "${chatMl}<think>\n\n</think>\n" else chatMl
+        // Enable native <think>...</think> reasoning when requested for tool-free deep thinking turns;
+        // otherwise skip empty reasoning chains on Qwen3/Qwen3.5/Bonsai so GBNF tool calls & web synthesis stay fast.
+        return if (lower.startsWith("qwen3") || "bonsai" in lower) {
+            if (enableThinking && tools.isEmpty()) chatMl else "${chatMl}<think>\n\n</think>\n"
+        } else {
+            chatMl
+        }
     }
 
     private fun buildLlama3Prompt(messages: List<ChatTurnMessage>, tools: List<AgentToolSpec>): String = buildString {

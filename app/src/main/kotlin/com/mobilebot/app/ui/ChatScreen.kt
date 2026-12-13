@@ -344,6 +344,9 @@ fun ChatScreen(
                 vm.saveImageToDeviceGallery(imgFile)
                 actionFeedback = "Guardada en Pictures/MobileBot"
             },
+            onScanToPdf = {
+                vm.scanPhotoToPdf(imgFile) { status -> actionFeedback = status }
+            },
             onDelete = {
                 vm.deleteGeneratedImage(imgFile)
                 actionFeedback = "Imagen eliminada"
@@ -2008,6 +2011,8 @@ private fun ExecutionStepsDisclosure(
     val hasCode = steps.any { it.kind == "CODE" }
     val hasImage = steps.any { "imagen" in it.title.lowercase() }
     val hasWeb = webSources.isNotEmpty() || steps.any { "internet" in it.title.lowercase() || "página web" in it.title.lowercase() }
+    val hasTools = steps.any { it.kind == "TOOL" || it.kind == "CODE" }
+    val hasThinking = steps.any { "razonamiento" in it.title.lowercase() }
     val totalMs = steps.sumOf { it.durationMs }
     val summaryLabel = buildString {
         append(
@@ -2016,6 +2021,8 @@ private fun ExecutionStepsDisclosure(
                 hasWeb && webSources.isNotEmpty() -> "Buscó en ${webSources.size} ${if (webSources.size == 1) "página web" else "páginas web"}"
                 hasWeb -> "Consultó internet (sandbox)"
                 hasCode -> "Calculó con código"
+                hasThinking && !hasTools -> "Pensó paso a paso"
+                hasThinking -> "Pensó y usó herramientas"
                 else -> "Usó herramientas"
             }
         )
@@ -2038,6 +2045,7 @@ private fun ExecutionStepsDisclosure(
                     hasImage -> Icons.Rounded.AutoAwesome
                     hasWeb -> Icons.Rounded.Public
                     hasCode -> Icons.Rounded.Code
+                    hasThinking && !hasTools -> Icons.Rounded.Psychology
                     else -> Icons.Rounded.Build
                 },
                 contentDescription = null,

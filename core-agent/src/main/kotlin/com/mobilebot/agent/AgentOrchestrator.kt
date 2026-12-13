@@ -435,12 +435,22 @@ class AgentOrchestrator(
         } else {
             availableTools
         }
-        val selectedTools = if (preFetchedWebObservation != null) {
-            emptyList()
-        } else {
-            toolFilter.selectTopTools(userPrompt, prioritizedTools, bot.allowedTools, maxTools = 3)
+        val selectedTools = when {
+            preFetchedWebObservation != null -> emptyList()
+            (epistemicRisk == EpistemicRisk.LOGIC_TRAP_RISK || isConceptualOrDebugQuestion(userPrompt)) &&
+                directWebQuery == null &&
+                deterministicFallbackCall == null -> emptyList()
+            else -> toolFilter.selectTopTools(userPrompt, prioritizedTools, bot.allowedTools, maxTools = 3)
         }
         val gbnf = if (selectedTools.isNotEmpty()) GbnfSchemaGenerator.generateToolOrTextGrammar(selectedTools.map { it.spec }) else null
+        val step0NativeThinking = shouldEnableNativeThinking(
+            userPrompt = userPrompt,
+            epistemicRisk = epistemicRisk,
+            selectedTools = selectedTools,
+            gbnf = gbnf,
+            preFetchedWebObservation = preFetchedWebObservation,
+            brainConfig = bot.brainConfig,
+        )
 
         val planIdx = pushStep(
             AgentExecutionStep(
@@ -504,24 +514,26 @@ class AgentOrchestrator(
         val turnHint = EpistemicGuard.buildTurnGroundingHint(
             risk = epistemicRisk,
             hasVerifiedObservation = preFetchedWebObservation != null,
+            userPrompt = userPrompt,
         )
         val finalUserTurn = when {
             preFetchedWebObservation != null && epistemicRisk == EpistemicRisk.FALSE_PREMISE_RISK ->
                 "HECHOS VERIFICADOS EN LA WEB:\n$preFetchedWebObservation\n\n" +
                     "PREGUNTA DEL USUARIO: $compactedUserPrompt\n\n" +
-                    "INSTRUCCIÓN: Comienza verificando si la pregunta del usuario coincide o es falsa según HECHOS VERIFICADOS. Si contradice los hechos verificados, empieza con 'Falso: ' o 'No, ' y da el dato real con las fuentes de arriba."
+                    "INSTRUCCIÓN: Compara la pregunta con HECHOS VERIFICADOS arriba. Si la afirmación del usuario es falsa o imposible según HECHOS VERIFICADOS, empieza DIRECTAMENTE con 'Falso: ' o 'No, ' y corrige el error con las fuentes de arriba (jamás digas que los hechos la confirman cuando la desmienten)."
             preFetchedWebObservation != null ->
                 "HECHOS VERIFICADOS EN LA WEB:\n$preFetchedWebObservation\n\n" +
                     "PREGUNTA DEL USUARIO: $compactedUserPrompt\n\n" +
                     "INSTRUCCIÓN: Resume en español de forma clara y directa la información verificada arriba y cita únicamente las URLs reales incluidas arriba (sin inventar enlaces)."
             turnHint != null ->
-                "$compactedUserPrompt\n\n$turnHint"
+                "$turnHint\n\nPREGUNTA DEL USUARIO: $compactedUserPrompt"
             else -> compactedUserPrompt
         }
         transcript += ChatTurnMessage("user", finalUserTurn, imagePaths = attachmentPaths)
 
         var lastTaint = initialTaint
         var finalText = ""
+        var lastToolName: String? = null
         var lastToolOutput = ""
         val producedAttachments = mutableListOf<String>()
 
@@ -530,13 +542,29 @@ class AgentOrchestrator(
 
             val totalChars = transcript.sumOf { it.content.length }
             val backend = router.chooseBackend(bot.brainConfig, taskCategory, totalChars)
+            val useThinkingThisStep = step == 0 && step0NativeThinking
+            val stepMessages = if (useThinkingThisStep) {
+                transcript.mapIndexed { idx, msg ->
+                    if (idx == 0 && msg.role == "system") {
+                        msg.copy(
+                            content = msg.content +
+                                "\nRazonamiento interno: analiza primero brevemente dentro de <think> (máximo 3 frases directas) verificando lógica, código o datos, cierra </think> enseguida y responde 100% en español claro."
+                        )
+                    } else {
+                        msg
+                    }
+                }
+            } else {
+                transcript
+            }
             val req = LlmRequest(
-                messages = transcript,
+                messages = stepMessages,
                 tools = selectedTools.map { it.spec },
                 gbnfGrammar = if (backend is LocalSlotLlmBackend && !transcript.any { it.imagePaths.isNotEmpty() }) gbnf else null,
                 temperature = bot.brainConfig.temperature,
-                maxTokens = bot.brainConfig.maxTokens,
+                maxTokens = if (useThinkingThisStep) maxOf(bot.brainConfig.maxTokens, 768) else bot.brainConfig.maxTokens,
                 taskCategory = taskCategory,
+                enableThinking = useThinkingThisStep,
             )
 
             var completed: LlmStreamEvent.Completed? = null
@@ -546,12 +574,27 @@ class AgentOrchestrator(
             backend.streamCompletion(req, bot.brainConfig).collect { ev ->
                 when (ev) {
                     is LlmStreamEvent.TokenDelta -> {
-                        setAvatarState(bot.id, "streaming")
                         streamBuf.append(ev.text)
                         val rawPartial = streamBuf.toString()
+                        val closeThinkIdx = rawPartial.lastIndexOf("</think>", ignoreCase = true)
+                        val afterThink = if (closeThinkIdx >= 0) {
+                            setAvatarState(bot.id, "streaming")
+                            rawPartial.substring(closeThinkIdx + "</think>".length)
+                        } else {
+                            val trimmedPartial = rawPartial.trimStart()
+                            if (trimmedPartial.contains("<think", ignoreCase = true) ||
+                                (trimmedPartial.startsWith("<") && trimmedPartial.length < 8)
+                            ) {
+                                setAvatarState(bot.id, "thinking")
+                                ""
+                            } else {
+                                setAvatarState(bot.id, "streaming")
+                                rawPartial
+                            }
+                        }
                         // Never flash raw <tool_call> XML/JSON payloads to the user while streaming
-                        val toolTagIdx = rawPartial.indexOf("<tool_call", ignoreCase = true)
-                        val cleanVisible = if (toolTagIdx >= 0) rawPartial.substring(0, toolTagIdx) else rawPartial
+                        val toolTagIdx = afterThink.indexOf("<tool_call", ignoreCase = true)
+                        val cleanVisible = if (toolTagIdx >= 0) afterThink.substring(0, toolTagIdx) else afterThink
                         _liveStreamingText.value = cleanVisible.trimStart()
                     }
                     is LlmStreamEvent.Completed -> completed = ev
@@ -601,9 +644,44 @@ class AgentOrchestrator(
                 }
             }
             if (toolCall == null) {
-                finalText = done.fullText
-                    .replace(Regex("(?s)<think>.*?</think>"), "")
-                    .trim()
+                val (capturedThought, initialVisible) = extractThinkingAndVisible(done.fullText)
+                if (capturedThought.isNotBlank()) {
+                    pushStep(
+                        AgentExecutionStep(
+                            kind = "PLAN",
+                            title = "Razonamiento paso a paso",
+                            detail = capturedThought.take(500),
+                            status = "DONE",
+                        )
+                    )
+                }
+                var resolvedVisible = initialVisible
+                if (resolvedVisible.isBlank() && capturedThought.isNotBlank()) {
+                    val recoveryReq = LlmRequest(
+                        messages = listOf(
+                            ChatTurnMessage("system", "Entrega directamente la respuesta final en español claro, preciso y completo siguiendo las verificaciones dadas. No uses etiquetas XML."),
+                            ChatTurnMessage("user", "$finalUserTurn\n\nAnálisis previo:\n${capturedThought.takeLast(500)}\n\nRespuesta final directa en español:"),
+                        ),
+                        tools = emptyList(),
+                        temperature = 0.10,
+                        maxTokens = 320,
+                        taskCategory = taskCategory,
+                        enableThinking = false,
+                    )
+                    var recoveredText = ""
+                    runCatching {
+                        backend.streamCompletion(recoveryReq, bot.brainConfig).collect { ev ->
+                            if (ev is LlmStreamEvent.Completed) {
+                                recoveredText = extractThinkingAndVisible(ev.fullText).second
+                                    .ifBlank { ev.fullText.replace(Regex("(?is)</?think>"), "").trim() }
+                            }
+                        }
+                    }
+                    if (recoveredText.isNotBlank()) {
+                        resolvedVisible = recoveredText
+                    }
+                }
+                finalText = resolvedVisible
                 if (done.tokensPerSec > 0.0) {
                     _lastTokensPerSec.value = done.tokensPerSec
                 }
@@ -755,6 +833,7 @@ class AgentOrchestrator(
             producedAttachments += execResult.artifactsProduced
             execResult.webSources.forEach { src -> if (src.url.isNotBlank()) collectedWebUrls += src.url }
             if (execResult.output.isNotBlank()) {
+                lastToolName = tool.spec.name
                 lastToolOutput = execResult.output.trim()
             }
             if (PromptGuard.isUntrusted(execResult.taint)) {
@@ -789,6 +868,7 @@ class AgentOrchestrator(
         if (finalText.isBlank()) {
             finalText = lastToolOutput.ifBlank { "Completé los pasos solicitados." }
         }
+        finalText = EpistemicGuard.verifyToolOutputConsistency(finalText, lastToolName, lastToolOutput)
         finalText = EpistemicGuard.sanitizeAndVerifyReply(finalText, epistemicRisk, collectedWebUrls)
         val isTinyOfflineSlm = listOf("0.6b", "0.8b").any { it in bot.brainConfig.localModelId.lowercase() }
         if (isTinyOfflineSlm &&
@@ -805,18 +885,22 @@ class AgentOrchestrator(
             finalText = PromptGuard.sanitizeForAudit(finalText) +
                 "\n\n_(Escudo de privacidad: se ocultaron posibles claves o tokens detectados tras leer contenido externo no confiable.)_"
         }
-        val finalSteps = if (recordedSteps.any { it.kind == "CODE" || it.kind == "TOOL" }) {
-            pushStep(
-                AgentExecutionStep(
-                    kind = "RESULT",
-                    title = "Respuesta verificada",
-                    detail = "Basada en la salida real de las herramientas",
-                    status = "DONE",
+        val finalSteps = when {
+            recordedSteps.any { it.kind == "CODE" || it.kind == "TOOL" } -> {
+                pushStep(
+                    AgentExecutionStep(
+                        kind = "RESULT",
+                        title = "Respuesta verificada",
+                        detail = "Basada en la salida real de las herramientas",
+                        status = "DONE",
+                    )
                 )
-            )
-            recordedSteps.toList()
-        } else {
-            emptyList()
+                recordedSteps.toList()
+            }
+            recordedSteps.any { it.title == "Razonamiento paso a paso" } -> {
+                recordedSteps.toList()
+            }
+            else -> emptyList()
         }
         _liveExecutionSteps.value = emptyList()
         _liveStreamingText.value = ""
@@ -911,6 +995,57 @@ class AgentOrchestrator(
         "write" in toolName || "slide" in toolName || "canvas" in toolName -> "writing"
         "shell" in toolName || "code" in toolName -> "coding"
         else -> "working"
+    }
+
+    private fun isConceptualOrDebugQuestion(userPrompt: String): Boolean {
+        val l = userPrompt.lowercase().trim()
+        val explicitToolActionCues = listOf(
+            "busca en internet", "buscar en internet", "genera un pdf", "crea un pdf",
+            "guarda en", "lee el archivo", "resume el contenido del archivo",
+            "revisa este enlace", "analiza si este enlace", "http://", "https://",
+        )
+        if (explicitToolActionCues.any { it in l }) return false
+        return listOf(
+            "qué imprime", "que imprime",
+            "cuál es el bug", "cual es el bug", "cuál es el error", "cual es el error",
+            "por qué es peligroso", "por que es peligroso",
+            "explica paso a paso cuando", "explica paso a paso cuándo",
+        ).any { it in l }
+    }
+
+    private fun shouldEnableNativeThinking(
+        userPrompt: String,
+        epistemicRisk: EpistemicRisk,
+        selectedTools: List<AgentTool>,
+        gbnf: String?,
+        preFetchedWebObservation: String?,
+        brainConfig: BotBrainConfig,
+    ): Boolean {
+        if (selectedTools.isNotEmpty() || gbnf != null || preFetchedWebObservation != null) return false
+        if (epistemicRisk == EpistemicRisk.FUTURE_UNPREDICTABLE || epistemicRisk == EpistemicRisk.PRIVACY_UNAVAILABLE) return false
+        if (brainConfig.mode == BrainMode.API_ONLY) return false
+        val lowerModel = brainConfig.localModelId.lowercase()
+        if (!lowerModel.startsWith("qwen3") && "bonsai" !in lowerModel) return false
+        if (epistemicRisk == EpistemicRisk.LOGIC_TRAP_RISK || isConceptualOrDebugQuestion(userPrompt)) return true
+        val clean = userPrompt.trim().lowercase()
+        // Keep brief single-fact lookups & compact definitions fast without risking <think> truncation
+        return clean.length >= 85
+    }
+
+    internal fun extractThinkingAndVisible(rawText: String): Pair<String, String> {
+        val closedMatches = Regex("(?s)<think>(.*?)</think>").findAll(rawText).toList()
+        if (closedMatches.isNotEmpty()) {
+            val thought = closedMatches.joinToString("\n\n") { it.groupValues[1].trim() }.trim()
+            val visible = rawText.replace(Regex("(?s)<think>.*?</think>"), "").trim()
+            return thought to visible
+        }
+        val openIdx = rawText.indexOf("<think>", ignoreCase = true)
+        if (openIdx >= 0) {
+            val before = rawText.substring(0, openIdx).trim()
+            val partialThought = rawText.substring(openIdx + "<think>".length).trim()
+            return partialThought to before
+        }
+        return "" to rawText.trim()
     }
 
     private fun setAvatarState(botId: String, state: String) {
