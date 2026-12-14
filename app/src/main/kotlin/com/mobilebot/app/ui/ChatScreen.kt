@@ -197,6 +197,7 @@ fun ChatScreen(
     val isChatVoiceActive = voiceTelemetry.phase == VoicePipelinePhase.LISTENING ||
         voiceTelemetry.phase == VoicePipelinePhase.SPEECH_ACTIVE ||
         voiceTelemetry.phase == VoicePipelinePhase.TRANSCRIBING
+    val isBotSpeaking = voiceTelemetry.phase == VoicePipelinePhase.SPEAKING
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -246,8 +247,14 @@ fun ChatScreen(
     var viewerBook by remember { mutableStateOf<IndexedBook?>(null) }
     var safePreviewSource by remember { mutableStateOf<WebSourceLink?>(null) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(actionFeedback) {
+        if (actionFeedback != null) {
+            delay(3500L)
+            actionFeedback = null
+        }
+    }
     val chatCtx = LocalContext.current
-    // Idea #3: Live Camera + Voice Copilot launcher (snap photo -> local OCR + spoken AI answer)
+    // Silent Camera OCR launcher (no unexpected auto-TTS)
     val cameraCopilotLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview(),
     ) { bitmap ->
@@ -255,7 +262,7 @@ fun ChatScreen(
             runCatching {
                 val f = File(chatCtx.cacheDir, "copilot_cam_${System.currentTimeMillis()}.png")
                 f.outputStream().use { out -> bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 92, out) }
-                vm.analyzeCameraCopilotAndSpeak(f) { msg -> actionFeedback = msg }
+                vm.analyzeCameraPhoto(f) { msg -> actionFeedback = msg }
             }.onFailure { err ->
                 actionFeedback = "No se pudo capturar cámara: ${err.message}"
             }
@@ -893,8 +900,7 @@ fun ChatScreen(
                             MbPillChip(
                                 text = "Analizar imagen",
                                 onClick = {
-                                    vm.attachChatGalleryImage(Uri.fromFile(shared.file))
-                                    vm.sendMessage("Analiza esta imagen y extrae sus datos importantes.")
+                                    vm.attachSharedImageAndAnalyze(shared.file, "Analiza esta imagen y extrae sus datos importantes.")
                                     vm.clearIncomingShare()
                                 },
                             )
@@ -976,7 +982,7 @@ fun ChatScreen(
                             },
                         )
                         MbPillChip(
-                            text = "Cámara + Voz (Copiloto)",
+                            text = "Cámara OCR",
                             onClick = { cameraCopilotLauncher.launch(null) },
                         )
                     }
@@ -1606,11 +1612,16 @@ fun ChatScreen(
                                         },
                                     )
                                     Icon(
-                                        Icons.AutoMirrored.Rounded.VolumeUp,
-                                        contentDescription = "Escuchar",
-                                        tint = MbColors.TextMuted,
+                                        if (isBotSpeaking) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
+                                        contentDescription = if (isBotSpeaking) "Silenciar voz" else "Escuchar",
+                                        tint = if (isBotSpeaking) MbColors.Danger else MbColors.TextMuted,
                                         modifier = Modifier.size(17.dp).mbClickable(pressedScale = 0.88f) {
-                                            vm.voiceController.speakReply(msg.content)
+                                            if (isBotSpeaking) {
+                                                vm.stopSpeaking()
+                                                actionFeedback = "Audio silenciado"
+                                            } else {
+                                                vm.voiceController.speakReply(msg.content)
+                                            }
                                         },
                                     )
                                     if (!msg.id.startsWith("welcome_")) {
@@ -1782,6 +1793,22 @@ fun ChatScreen(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         MbPillChip(text = "¿Qué es esto?", enabled = !busy, onClick = { vm.analyzePendingImage("describe") })
                         MbPillChip(text = "Leer texto (OCR)", enabled = !busy, onClick = { vm.analyzePendingImage("ocr") })
+                        MbPillChip(
+                            text = "OCR → PDF",
+                            enabled = !busy,
+                            onClick = {
+                                vm.scanPhotoToPdf(file) { status -> actionFeedback = status }
+                                vm.clearPendingChatImage()
+                            },
+                        )
+                        MbPillChip(
+                            text = "Registrar gasto",
+                            enabled = !busy,
+                            onClick = {
+                                vm.recordOcrReceiptExpense(file) { status -> actionFeedback = status }
+                                vm.clearPendingChatImage()
+                            },
+                        )
                     }
                 }
             }
@@ -1872,6 +1899,45 @@ fun ChatScreen(
                                 tint = MbColors.TextMuted,
                                 modifier = Modifier.size(15.dp).clickable { actionFeedback = null },
                             )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = isBotSpeaking,
+                enter = expandVertically(tween(160)) + fadeIn(tween(140)),
+                exit = shrinkVertically(tween(140)) + fadeOut(tween(120)),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MbColors.SurfaceElevated,
+                    border = BorderStroke(0.75.dp, MbColors.Warning.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, tint = MbColors.Warning, modifier = Modifier.size(16.dp))
+                            Text("Leyendo respuesta en voz alta...", fontSize = 12.sp, color = MbColors.TextPrimary)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(MbColors.Danger.copy(alpha = 0.20f))
+                                .mbClickable(pressedScale = 0.92f) {
+                                    vm.stopSpeaking()
+                                    actionFeedback = "Audio silenciado"
+                                }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Rounded.Stop, contentDescription = "Silenciar", tint = MbColors.Danger, modifier = Modifier.size(14.dp))
+                            Text("Silenciar", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = MbColors.Danger)
                         }
                     }
                 }

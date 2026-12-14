@@ -588,10 +588,30 @@ private fun StellarTestnetWalletTab(vm: MobileBotViewModel) {
         )
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    Column(Modifier.fillMaxSize()) {
+        (localNotice ?: st.statusMessage)?.let { msg ->
+            MbCard(
+                containerColor = MbColors.SurfaceElevated,
+                borderColor = MbColors.Success.copy(alpha = 0.40f),
+                contentPadding = 10.dp,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(msg, fontSize = 12.5.sp, color = MbColors.TextPrimary, modifier = Modifier.weight(1f))
+                    Text(
+                        "Cerrar",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MbColors.TextMuted,
+                        modifier = Modifier.padding(start = 8.dp).mbClickable { localNotice = null },
+                    )
+                }
+            }
+        }
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         item {
             MbCard(
                 containerColor = MbColors.SurfaceElevated,
@@ -628,14 +648,6 @@ private fun StellarTestnetWalletTab(vm: MobileBotViewModel) {
                         }
                         MbBadge(text = "$id $mark", color = color)
                     }
-                }
-            }
-        }
-
-        (localNotice ?: st.statusMessage)?.let { msg ->
-            item {
-                MbCard(containerColor = MbColors.SurfaceElevated) {
-                    Text(msg, fontSize = 13.5.sp, color = MbColors.TextPrimary)
                 }
             }
         }
@@ -1077,5 +1089,6 @@ private fun StellarTestnetWalletTab(vm: MobileBotViewModel) {
             }
         }
         item { Spacer(Modifier.height(16.dp)) }
+        }
     }
 }

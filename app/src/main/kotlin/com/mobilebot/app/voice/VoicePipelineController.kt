@@ -425,6 +425,17 @@ class VoicePipelineController(
         )
     }
 
+    /** Immediately silences any active TTS playback and returns cleanly to IDLE. */
+    fun stopSpeaking() {
+        stopSpeakingWaveAnimation()
+        tts?.stop()
+        _telemetry.value = _telemetry.value.copy(
+            phase = VoicePipelinePhase.IDLE,
+            waveLevel = 0.0,
+            statusText = "Audio silenciado.",
+        )
+    }
+
     /**
      * Dedicated live Spanish speech turn listener for Local Voice Call Mode.
      * Captures partial speech in real time and invokes [onFinalSpeech] as soon as the user finishes a phrase.

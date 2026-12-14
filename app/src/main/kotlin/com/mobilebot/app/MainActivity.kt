@@ -121,6 +121,14 @@ class MainActivity : ComponentActivity() {
         handleIncomingShareIntent(intent)
     }
 
+    override fun onStop() {
+        super.onStop()
+        // Never keep reading chat replies aloud in background when not in an active Voice Call
+        if (!mainVm.voiceCallState.value.isActive) {
+            mainVm.stopSpeaking()
+        }
+    }
+
     private fun handleIncomingShareIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND) return
         val mime = intent.type.orEmpty()

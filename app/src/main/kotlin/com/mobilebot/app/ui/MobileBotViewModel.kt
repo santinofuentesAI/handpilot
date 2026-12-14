@@ -659,7 +659,11 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setTtsAutoRead(enabled: Boolean) {
         _ttsAutoRead.value = enabled
-        if (!enabled) voiceController.interruptTtsForBargeIn()
+        if (!enabled) voiceController.stopSpeaking()
+    }
+
+    fun stopSpeaking() {
+        voiceController.stopSpeaking()
     }
 
     fun attachChatGalleryImage(uri: Uri) {
@@ -3200,23 +3204,41 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         c.updateAndPersistBotState(nextBots, themes.value)
     }
 
-    // Idea #3: Live Camera + Offline Voice Copilot (snap photo -> local OCR -> chat + spoken TTS)
-    fun analyzeCameraCopilotAndSpeak(imageFile: File, onFeedback: (String) -> Unit = {}) {
+    // Silent-by-default Camera OCR capture (no unexpected TTS; user can tap speaker icon if desired)
+    fun analyzeCameraPhoto(imageFile: File, onFeedback: (String) -> Unit = {}) {
         viewModelScope.launch(Dispatchers.IO) {
-            val ocrText = c.visionOcr.extractText(imageFile).getOrNull()?.trim().orEmpty()
-                .ifBlank { c.visionOcr.inspectImage(imageFile).trim() }
+            val saved = BitmapCodec.importUriToWorkspaceImage(
+                context = getApplication(),
+                uri = Uri.fromFile(imageFile),
+                destDir = File(c.workspaceDir, "images"),
+                maxSidePx = 1024,
+            )?.pngFile ?: imageFile
+            val ocrText = c.visionOcr.extractText(saved).getOrNull()?.trim().orEmpty()
+                .ifBlank { c.visionOcr.inspectImage(saved).trim() }
             withContext(Dispatchers.Main) {
-                attachChatGalleryImage(Uri.fromFile(imageFile))
+                setPendingChatImageFile(saved)
                 val prompt = if (ocrText.isNotBlank()) {
-                    "Copiloto Cámara (OCR local detectado): \"$ocrText\". Explícame de forma clara, breve y útil qué ves y qué debo hacer."
+                    "Foto capturada (OCR local): \"$ocrText\". Explícame de forma clara y útil qué contiene."
                 } else {
-                    "Copiloto Cámara: analiza esta captura y dime qué elementos relevantes contiene."
+                    "Analiza esta foto capturada localmente y dime qué elementos relevantes contiene."
                 }
                 sendMessage(prompt)
-                if (ocrText.isNotBlank()) {
-                    voiceController.speakReply("Leí tu foto con OCR local. Analizando: ${ocrText.take(120)}")
-                }
-                onFeedback("Foto capturada y enviada al Copiloto con voz.")
+                onFeedback("Foto procesada con OCR local (modo silencioso).")
+            }
+        }
+    }
+
+    fun attachSharedImageAndAnalyze(imageFile: File, prompt: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = BitmapCodec.importUriToWorkspaceImage(
+                context = getApplication(),
+                uri = Uri.fromFile(imageFile),
+                destDir = File(c.workspaceDir, "images"),
+                maxSidePx = 1024,
+            )?.pngFile ?: imageFile
+            withContext(Dispatchers.Main) {
+                setPendingChatImageFile(saved)
+                sendMessage(prompt)
             }
         }
     }
