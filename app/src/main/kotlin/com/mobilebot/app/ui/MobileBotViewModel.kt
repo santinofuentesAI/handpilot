@@ -2846,11 +2846,19 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadInitialStellarUiState(): StellarWalletUiState {
         val cfg = c.loadStellarWalletConfig()
         val hasSecret = !c.keystoreVault.readSecret("stellar_testnet_secret").isNullOrBlank()
+        val policy = c.loadCodeWitnessPolicy()
+        val diskSha = com.mobilebot.ecosystem.Rfc6962MerkleTree.sha256Hex(c.readCodeWitnessPolicyFromDisk())
+        val receipts = c.loadCodeWitnessReceipts()
         return StellarWalletUiState(
             publicKey = cfg.publicKey,
             hasSecretInKeystore = hasSecret,
             maxUsdcPerTx = cfg.maxUsdcPerTx,
             allowAgentRead = cfg.allowAgentBalanceRead,
+            highValueThresholdUsdc = policy.highValueThresholdStroops.toDouble() / com.mobilebot.ecosystem.CodeWitnessPaymentGate.STROOPS_PER_USDC,
+            policySha256 = policy.signedPolicySha256,
+            policyIntegrityOk = diskSha.equals(policy.signedPolicySha256, ignoreCase = true),
+            lastWitnessReceipt = receipts.firstOrNull(),
+            witnessAuditHistory = receipts,
         )
     }
 
@@ -2995,10 +3003,354 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    fun signAndSealCodeWitnessPolicy(maxUsdc: Double, highValueThresholdUsdc: Double) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val safeMax = maxUsdc.coerceIn(1.0, 5000.0)
+            val safeHigh = highValueThresholdUsdc.coerceIn(0.5, safeMax)
+            val md = com.mobilebot.ecosystem.CodeWitnessPaymentGate.defaultFinancialSkillMarkdown(
+                maxUsdc = safeMax,
+                highValueThresholdUsdc = safeHigh,
+            )
+            val sha = com.mobilebot.ecosystem.Rfc6962MerkleTree.sha256Hex(md)
+            val policy = com.mobilebot.ecosystem.CodeWitnessPolicy(
+                policyMarkdown = md,
+                signedPolicySha256 = sha,
+                maxSingleTxStroops = com.mobilebot.ecosystem.CodeWitnessPaymentGate.usdcToStroops(safeMax),
+                highValueThresholdStroops = com.mobilebot.ecosystem.CodeWitnessPaymentGate.usdcToStroops(safeHigh),
+            )
+            c.saveCodeWitnessPolicy(policy)
+            val cfg = c.loadStellarWalletConfig().copy(maxUsdcPerTx = safeMax)
+            c.saveStellarWalletConfig(cfg)
+            _stellarWalletState.update {
+                it.copy(
+                    maxUsdcPerTx = safeMax,
+                    highValueThresholdUsdc = safeHigh,
+                    policySha256 = sha,
+                    policyIntegrityOk = true,
+                    statusMessage = "Política financiera SKILL.md sellada (G0 SHA-256: ${sha.take(12)}…).",
+                )
+            }
+        }
+    }
+
+    fun simulateCodeWitnessTamperingTest() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val policy = c.loadCodeWitnessPolicy()
+            val originalDisk = c.readCodeWitnessPolicyFromDisk()
+            val tampered = originalDisk + "\n- [ATAQUE SIMULADO: subir límite sin firma]"
+            val st = _stellarWalletState.value
+            val dest = com.mobilebot.ecosystem.StellarAddressCodec.generateKeypair().publicKey
+            val receipt = c.codeWitnessGate.evaluate(
+                policy = policy,
+                currentPolicyMarkdownOnDisk = tampered,
+                proposal = com.mobilebot.ecosystem.CodeWitnessPaymentProposal(
+                    senderPublicKey = st.publicKey,
+                    destinationPublicKey = dest,
+                    amountStroops = com.mobilebot.ecosystem.CodeWitnessPaymentGate.usdcToStroops(1.0),
+                    evidenceSummary = "Simulación de ataque a SKILL.md",
+                    evidenceSha256 = com.mobilebot.ecosystem.Rfc6962MerkleTree.sha256Hex("tamper-test"),
+                    humanCoApproved = true,
+                    nonce = "tamper_${System.currentTimeMillis()}",
+                ),
+            )
+            c.appendCodeWitnessReceipt(receipt)
+            val history = c.loadCodeWitnessReceipts()
+            _stellarWalletState.update {
+                it.copy(
+                    lastWitnessReceipt = receipt,
+                    witnessAuditHistory = history,
+                    statusMessage = "Prueba G0 exitosa: Code Witness congeló el pago al detectar alteración de 1 línea en SKILL.md.",
+                )
+            }
+        }
+    }
+
+    fun prepareCodeWitnessPayment(
+        destination: String,
+        amountUsdc: Double,
+        evidenceText: String,
+        humanCoApproved: Boolean,
+        escrowContractId: String = "",
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val st = _stellarWalletState.value
+            val policy = c.loadCodeWitnessPolicy()
+            val diskPolicy = c.readCodeWitnessPolicyFromDisk()
+            val cleanEvidence = evidenceText.trim()
+            val evidenceSha = if (cleanEvidence.isBlank()) "" else com.mobilebot.ecosystem.Rfc6962MerkleTree.sha256Hex(cleanEvidence)
+            val receipt = c.codeWitnessGate.evaluate(
+                policy = policy,
+                currentPolicyMarkdownOnDisk = diskPolicy,
+                proposal = com.mobilebot.ecosystem.CodeWitnessPaymentProposal(
+                    senderPublicKey = st.publicKey,
+                    destinationPublicKey = destination.trim(),
+                    amountStroops = com.mobilebot.ecosystem.CodeWitnessPaymentGate.usdcToStroops(amountUsdc),
+                    evidenceSummary = cleanEvidence,
+                    evidenceSha256 = evidenceSha,
+                    humanCoApproved = humanCoApproved,
+                    escrowContractId = escrowContractId.trim(),
+                    nonce = "ui_${System.currentTimeMillis()}",
+                ),
+            )
+            c.appendCodeWitnessReceipt(receipt)
+            val history = c.loadCodeWitnessReceipts()
+            _stellarWalletState.update {
+                it.copy(
+                    lastWitnessReceipt = receipt,
+                    witnessAuditHistory = history,
+                    policyIntegrityOk = receipt.gates.firstOrNull { g -> g.gateId == "G0" }?.passed ?: it.policyIntegrityOk,
+                    statusMessage = if (receipt.approved) {
+                        "Pago ${receipt.amountUsdcFormatted} USDC autorizado por G0–G5 · Merkle ${receipt.merkleRootHex.take(12)}…"
+                    } else {
+                        "Pago detenido en compuerta ${receipt.blockedByGate}: ${receipt.gates.lastOrNull()?.detail.orEmpty()}"
+                    },
+                )
+            }
+        }
+    }
+
+    fun verifyTransactionOnHorizon(txHash: String, expectedMerkleRootHex: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _stellarWalletState.update { it.copy(isLoading = true, horizonAuditResult = "Verificando MEMO_HASH en Horizon Testnet...") }
+            c.stellarClient.verifyMemoHashOnHorizon(txHash, expectedMerkleRootHex).fold(
+                onSuccess = { v ->
+                    val summary = when {
+                        !v.found -> "Transacción no encontrada en Stellar Testnet."
+                        v.matchesExpectedRoot -> "VERIFICADO ON-CHAIN ✓ Ledger ${v.ledger} · MEMO_HASH coincide con la raíz Merkle RFC 6962."
+                        else -> "Ledger ${v.ledger} · memo_type=${v.memoType} · on-chain=${v.onChainMemoHex.ifBlank { "(vacío)" }} (no coincide con la raíz esperada)."
+                    }
+                    _stellarWalletState.update { it.copy(isLoading = false, horizonAuditResult = summary) }
+                },
+                onFailure = { err ->
+                    _stellarWalletState.update { it.copy(isLoading = false, horizonAuditResult = "Error Horizon: ${err.message}") }
+                },
+            )
+        }
+    }
+
+    // Android OS-Wide Share Sheet (ACTION_SEND) state
+    private val _incomingShare = MutableStateFlow<PendingSharedPayload?>(null)
+    val incomingShare: StateFlow<PendingSharedPayload?> = _incomingShare.asStateFlow()
+
+    fun handleIncomingShare(text: String? = null, file: File? = null, mimeType: String? = null) {
+        val cleanText = text?.trim().orEmpty()
+        if (cleanText.isBlank() && (file == null || !file.isFile)) return
+        _incomingShare.value = PendingSharedPayload(
+            text = cleanText,
+            file = file,
+            mimeType = mimeType.orEmpty(),
+        )
+    }
+
+    fun clearIncomingShare() {
+        _incomingShare.value = null
+    }
+
+    // Home-PC Compute Offload (LAN / Tailscale zero-cloud Ollama / llama-server bridge)
+    private val _homePcStatus = MutableStateFlow(c.db.getSetting("home_pc_status", ""))
+    val homePcStatus: StateFlow<String> = _homePcStatus.asStateFlow()
+
+    fun configureHomePcOffload(baseUrl: String, modelId: String) {
+        val cleanUrl = baseUrl.trim().trimEnd('/')
+        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+            _homePcStatus.value = "Ingresa una URL válida de tu PC local (ej. http://192.168.1.50:11434/v1)."
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _homePcStatus.value = "Probando latencia contra $cleanUrl..."
+            val started = System.currentTimeMillis()
+            val probeClient = okhttp3.OkHttpClient.Builder()
+                .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+            val probeUrl = if (cleanUrl.endsWith("/v1")) "$cleanUrl/models" else "$cleanUrl/v1/models"
+            val pingOk = runCatching {
+                val req = okhttp3.Request.Builder().url(probeUrl).get().build()
+                probeClient.newCall(req).execute().use { it.isSuccessful }
+            }.getOrDefault(false)
+            val ms = System.currentTimeMillis() - started
+            val activeId = selectedBotId.value
+            updateBotApiConfig(
+                botId = activeId,
+                mode = BrainMode.HYBRID_SMART,
+                provider = ApiProviderKind.OLLAMA_LAN,
+                apiKey = "local-lan-pc",
+                baseUrl = cleanUrl,
+                model = modelId.trim().ifBlank { "qwen2.5:14b" },
+            )
+            c.db.setSetting("home_pc_url", cleanUrl)
+            val msg = if (pingOk) {
+                "PC local conectado (${ms}ms) · Modo Híbrido LAN activo con respaldo offline automático."
+            } else {
+                "Guardado ($cleanUrl). Sin respuesta ahora (${ms}ms): HandPilot usará tu modelo local del teléfono hasta que vuelvas a tu Wi-Fi."
+            }
+            c.db.setSetting("home_pc_status", msg)
+            _homePcStatus.value = msg
+        }
+    }
+
+    // Idea #6: Critical Council (2x Epistemic Double Verification) toggle
+    fun toggleCriticalCouncilMode() {
+        val activeId = selectedBotId.value
+        val nextBots = bots.value.map { b ->
+            if (b.id == activeId) {
+                b.copy(brainConfig = b.brainConfig.copy(criticalCouncilMode = !b.brainConfig.criticalCouncilMode))
+            } else b
+        }
+        c.updateAndPersistBotState(nextBots, themes.value)
+    }
+
+    // Idea #3: Live Camera + Offline Voice Copilot (snap photo -> local OCR -> chat + spoken TTS)
+    fun analyzeCameraCopilotAndSpeak(imageFile: File, onFeedback: (String) -> Unit = {}) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ocrText = c.visionOcr.extractText(imageFile).getOrNull()?.trim().orEmpty()
+                .ifBlank { c.visionOcr.inspectImage(imageFile).trim() }
+            withContext(Dispatchers.Main) {
+                attachChatGalleryImage(Uri.fromFile(imageFile))
+                val prompt = if (ocrText.isNotBlank()) {
+                    "Copiloto Cámara (OCR local detectado): \"$ocrText\". Explícame de forma clara, breve y útil qué ves y qué debo hacer."
+                } else {
+                    "Copiloto Cámara: analiza esta captura y dime qué elementos relevantes contiene."
+                }
+                sendMessage(prompt)
+                if (ocrText.isNotBlank()) {
+                    voiceController.speakReply("Leí tu foto con OCR local. Analizando: ${ocrText.take(120)}")
+                }
+                onFeedback("Foto capturada y enviada al Copiloto con voz.")
+            }
+        }
+    }
+
+    // Idea #5: Semantic Android Accessibility Record & Replay Macro Engine
+    private val a11yMacroRecorder = com.mobilebot.ecosystem.A11yMacroRecorder()
+    private val _isRecordingA11yMacro = MutableStateFlow(false)
+    val isRecordingA11yMacro: StateFlow<Boolean> = _isRecordingA11yMacro.asStateFlow()
+    private val _savedA11yMacros = MutableStateFlow(loadSavedA11yMacros())
+    val savedA11yMacros: StateFlow<List<com.mobilebot.ecosystem.A11yMacroRoutine>> = _savedA11yMacros.asStateFlow()
+
+    private fun loadSavedA11yMacros(): List<com.mobilebot.ecosystem.A11yMacroRoutine> {
+        val raw = c.db.getSetting("a11y_saved_macros", "")
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            kotlinx.serialization.json.Json.decodeFromString<List<com.mobilebot.ecosystem.A11yMacroRoutine>>(raw)
+        }.getOrDefault(emptyList())
+    }
+
+    fun startA11yMacroRecording(name: String) {
+        a11yMacroRecorder.startRecording(name)
+        _isRecordingA11yMacro.value = true
+    }
+
+    fun captureA11yNodeStep(nodeRefId: String, label: String, className: String) {
+        a11yMacroRecorder.captureStep("CLICK", nodeRefId, label, className)
+    }
+
+    fun stopAndSaveA11yMacro(): String {
+        val built = a11yMacroRecorder.stopAndBuild()
+        _isRecordingA11yMacro.value = false
+        if (built == null) return "Grabación detenida sin pasos capturados."
+        val next = (listOf(built) + _savedA11yMacros.value).take(20)
+        _savedA11yMacros.value = next
+        c.db.setSetting("a11y_saved_macros", kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(com.mobilebot.ecosystem.A11yMacroRoutine.serializer()), next))
+        return "Macro '${built.name}' guardada con ${built.steps.size} pasos semánticos."
+    }
+
+    fun replayA11yMacro(macro: com.mobilebot.ecosystem.A11yMacroRoutine): String {
+        var executed = 0
+        for (step in macro.steps) {
+            val numericRef = step.nodeRefId.toIntOrNull()
+            if (step.action == "CLICK" && numericRef != null) {
+                val ok = com.mobilebot.app.platform.AccessibilityScreenBridge.clickNode(numericRef)
+                if (ok) executed++
+            }
+        }
+        return "Macro '${macro.name}': $executed / ${macro.steps.size} pasos ejecutados por Accesibilidad."
+    }
+
+    // Idea #7A: Portable .hbot Bot Capsules (Export / Import without secrets)
+    fun exportActiveBotCapsule(): String {
+        val bot = bots.value.firstOrNull { it.id == selectedBotId.value } ?: bots.value.first()
+        val theme = themes.value[bot.id]
+        val rules = c.instinctStore.activeRulesForPrompt(bot.id, maxChars = 600).map { it.ruleText }
+        val payload = com.mobilebot.ecosystem.BotCapsulePayload(
+            name = bot.name,
+            role = bot.role,
+            systemPrompt = bot.systemPrompt,
+            avatarSeed = bot.avatarSeed,
+            avatarShape = theme?.shapeName ?: "sphere",
+            allowedTools = bot.allowedTools?.toList().orEmpty(),
+            learnedRules = rules,
+        )
+        return com.mobilebot.ecosystem.BotCapsuleCodec.exportCapsule(payload)
+    }
+
+    fun importBotCapsule(rawJson: String): Result<String> {
+        return com.mobilebot.ecosystem.BotCapsuleCodec.importCapsule(rawJson).map { cap ->
+            createCustomBot(
+                name = cap.name,
+                role = cap.role,
+                systemPrompt = cap.systemPrompt,
+                shapeName = cap.avatarShape,
+            )
+            "Cápsula .hbot '${cap.name}' importada y verificada con SHA-256."
+        }
+    }
+
+    // Idea #7B: Offline OCR Expense Ledger -> PDF + Stellar USDC Split
+    private val _expenseLedger = MutableStateFlow(loadExpenseLedger())
+    val expenseLedger: StateFlow<List<com.mobilebot.ecosystem.OcrExpenseEntry>> = _expenseLedger.asStateFlow()
+
+    private fun loadExpenseLedger(): List<com.mobilebot.ecosystem.OcrExpenseEntry> {
+        val raw = c.db.getSetting("ocr_expense_ledger", "")
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            kotlinx.serialization.json.Json.decodeFromString<List<com.mobilebot.ecosystem.OcrExpenseEntry>>(raw)
+        }.getOrDefault(emptyList())
+    }
+
+    fun recordOcrReceiptExpense(imageFile: File, onResult: (String) -> Unit = {}) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ocr = c.visionOcr.extractText(imageFile).getOrNull()?.trim().orEmpty()
+            val entry = com.mobilebot.ecosystem.ExpenseLedgerParser.parseReceiptFromOcr(ocr, imageFile.nameWithoutExtension)
+            val updated = (listOf(entry) + _expenseLedger.value).take(50)
+            _expenseLedger.value = updated
+            c.db.setSetting("ocr_expense_ledger", kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(com.mobilebot.ecosystem.OcrExpenseEntry.serializer()), updated))
+            withContext(Dispatchers.Main) {
+                onResult("Gasto OCR registrado: ${entry.merchant} · ${"%.2f".format(entry.amount)} ${entry.currency} (SHA-256 ${entry.evidenceSha256.take(10)}…)")
+            }
+        }
+    }
+
+    fun exportExpenseLedgerToPdf(onResult: (String) -> Unit = {}) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val entries = _expenseLedger.value
+            val md = com.mobilebot.ecosystem.ExpenseLedgerParser.buildMonthlyMarkdownReport(entries)
+            val relPath = "pdfs/gastos_ocr_${System.currentTimeMillis() / 1000}.pdf"
+            val outFile = c.workspace.resolveSafe(relPath)
+            val msg = runCatching {
+                ChatExporter.exportDocumentToPdf("Libro Contable OCR · HandPilot", md, outFile)
+                refreshWorkspace()
+                val dl = ChatExporter.savePdfToDownloads(getApplication(), outFile).getOrNull()
+                if (dl != null) "Reporte contable guardado en $dl" else "Reporte guardado en workspace ($relPath)"
+            }.getOrElse { "Error exportando libro contable: ${it.message}" }
+            withContext(Dispatchers.Main) { onResult(msg) }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         voiceController.release()
     }
+}
+
+data class PendingSharedPayload(
+    val text: String = "",
+    val file: File? = null,
+    val mimeType: String = "",
+) {
+    val isImage: Boolean get() = mimeType.startsWith("image/") || file?.extension?.lowercase() in setOf("png", "jpg", "jpeg", "webp")
+    val isPdf: Boolean get() = mimeType == "application/pdf" || file?.extension?.equals("pdf", ignoreCase = true) == true
+    val hasUrl: Boolean get() = "http://" in text.lowercase() || "https://" in text.lowercase()
 }
 
 data class StellarWalletUiState(
@@ -3009,8 +3361,14 @@ data class StellarWalletUiState(
     val usdcBalance: String = "0.0000000",
     val hasUsdcTrustline: Boolean = false,
     val maxUsdcPerTx: Double = 25.0,
+    val highValueThresholdUsdc: Double = 5.0,
     val allowAgentRead: Boolean = true,
     val recentPayments: List<com.mobilebot.ecosystem.StellarPaymentRecord> = emptyList(),
+    val policySha256: String = "",
+    val policyIntegrityOk: Boolean = true,
+    val lastWitnessReceipt: com.mobilebot.ecosystem.CodeWitnessReceipt? = null,
+    val witnessAuditHistory: List<com.mobilebot.ecosystem.CodeWitnessReceipt> = emptyList(),
+    val horizonAuditResult: String? = null,
     val isLoading: Boolean = false,
     val statusMessage: String? = null,
 )

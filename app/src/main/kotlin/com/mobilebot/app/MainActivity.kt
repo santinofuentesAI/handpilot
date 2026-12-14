@@ -1,8 +1,13 @@
 package com.mobilebot.app
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.viewModels
+import java.io.File
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -75,14 +80,17 @@ import com.mobilebot.app.ui.SkillsAndGuidelinesScreen
 import com.mobilebot.app.ui.mbClickable
 
 class MainActivity : ComponentActivity() {
+    private val mainVm: MobileBotViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.BLACK),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.BLACK),
         )
         super.onCreate(savedInstanceState)
+        handleIncomingShareIntent(intent)
         setContent {
-            val vm: MobileBotViewModel = viewModel()
+            val vm = mainVm
 
             // True monochrome OLED Noir Craft scheme — zero muddy navy-blue Material chrome
             val noirScheme = darkColorScheme(
@@ -104,6 +112,45 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = noirScheme) {
                 MobileBotRootScreen(vm = vm)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingShareIntent(intent)
+    }
+
+    private fun handleIncomingShareIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val mime = intent.type.orEmpty()
+        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+        val sharedUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+        if (sharedUri != null) {
+            runCatching {
+                val ext = when {
+                    mime == "application/pdf" -> "pdf"
+                    mime.contains("png") -> "png"
+                    mime.contains("webp") -> "webp"
+                    mime.startsWith("image/") -> "jpg"
+                    else -> "bin"
+                }
+                val dir = File(cacheDir, "shared_inbound").apply { mkdirs() }
+                val dest = File(dir, "share_${System.currentTimeMillis()}.$ext")
+                contentResolver.openInputStream(sharedUri)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                }
+                if (dest.isFile && dest.length() > 0L) {
+                    mainVm.handleIncomingShare(text = sharedText, file = dest, mimeType = mime)
+                }
+            }
+        } else if (!sharedText.isNullOrBlank()) {
+            mainVm.handleIncomingShare(text = sharedText, file = null, mimeType = mime)
         }
     }
 }

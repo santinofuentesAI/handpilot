@@ -352,6 +352,126 @@ class StellarTestnetClient(
         base.toString()
     }
 
+    /**
+     * Builds a Code Witness SEP-0007 payment URI using exact integer stroops and RFC 6962
+     * Merkle Root anchored via `memo_type=MEMO_HASH`.
+     */
+    fun buildSep7WitnessPayUri(
+        destination: String,
+        amountStroops: Long,
+        memoHashBase64: String,
+    ): Result<String> = runCatching {
+        val cleanDest = destination.trim()
+        require(StellarAddressCodec.isValidPublicKey(cleanDest)) {
+            "Dirección destino Stellar inválida."
+        }
+        require(amountStroops > 0L) { "El monto en stroops debe ser > 0." }
+        val whole = amountStroops / CodeWitnessPaymentGate.STROOPS_PER_USDC
+        val frac = amountStroops % CodeWitnessPaymentGate.STROOPS_PER_USDC
+        val formattedExact = "$whole.${"%07d".format(frac)}".trimEnd('0').let {
+            if (it.endsWith(".")) "${it}00" else it
+        }
+        val encodedHash = URLEncoder.encode(memoHashBase64.trim(), StandardCharsets.UTF_8.name())
+        "web+stellar:pay?destination=$cleanDest&amount=$formattedExact&asset_code=USDC&asset_issuer=$usdcIssuer&memo=$encodedHash&memo_type=MEMO_HASH"
+    }
+
+    @Serializable
+    data class HorizonMemoVerification(
+        val txHash: String,
+        val found: Boolean,
+        val memoType: String = "",
+        val onChainMemoHex: String = "",
+        val matchesExpectedRoot: Boolean = false,
+        val ledger: String = "",
+        val createdAt: String = "",
+    )
+
+    /**
+     * Independent Horizon Testnet auditor (mirrors `Code-Witness/scripts/auditor.ts`):
+     * fetches `/transactions/{txHash}` and checks whether its on-chain `MEMO_HASH` matches
+     * the expected RFC 6962 Merkle Root without trusting any local database.
+     */
+    suspend fun verifyMemoHashOnHorizon(
+        txHash: String,
+        expectedMerkleRootHex: String,
+    ): Result<HorizonMemoVerification> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanHash = txHash.trim()
+            require(Regex("^[0-9a-fA-F]{64}$").matches(cleanHash)) {
+                "El hash de transacción Stellar debe tener 64 caracteres hexadecimales."
+            }
+            val url = "${horizonBaseUrl.trimEnd('/')}/transactions/$cleanHash"
+            NetworkSafetyGuard.validateUrl(
+                rawUrl = url,
+                allowHttp = allowLoopbackForTest,
+                allowLoopback = allowLoopbackForTest,
+            ).getOrThrow()
+
+            val req = Request.Builder().url(url).build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.code == 404) {
+                    return@runCatching HorizonMemoVerification(txHash = cleanHash, found = false)
+                }
+                val raw = resp.body?.string().orEmpty()
+                check(resp.isSuccessful) { "Horizon Testnet HTTP ${resp.code}" }
+                val obj = json.parseToJsonElement(raw).jsonObject
+                val memoType = obj["memo_type"]?.jsonPrimitive?.content.orEmpty()
+                val memoRaw = obj["memo"]?.jsonPrimitive?.content.orEmpty()
+                val onChainHex = if (memoType.equals("hash", ignoreCase = true) && memoRaw.isNotBlank()) {
+                    runCatching {
+                        val decoded = java.util.Base64.getDecoder().decode(memoRaw)
+                        Rfc6962MerkleTree.toHex(decoded)
+                    }.getOrDefault("")
+                } else {
+                    ""
+                }
+                val expectedClean = expectedMerkleRootHex.trim()
+                val matches = expectedClean.isNotBlank() && onChainHex.equals(expectedClean, ignoreCase = true)
+                HorizonMemoVerification(
+                    txHash = cleanHash,
+                    found = true,
+                    memoType = memoType,
+                    onChainMemoHex = onChainHex,
+                    matchesExpectedRoot = matches,
+                    ledger = obj["ledger"]?.jsonPrimitive?.content.orEmpty(),
+                    createdAt = obj["created_at"]?.jsonPrimitive?.content.orEmpty(),
+                )
+            }
+        }
+    }
+
+    /**
+     * Reads public status of a Trustless Work Core API v2 multi-release escrow on Stellar Testnet.
+     */
+    suspend fun fetchTrustlessWorkEscrowStatus(
+        contractId: String,
+        apiKey: String = "",
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanId = contractId.trim()
+            require(cleanId.startsWith("C") && cleanId.length >= 20) {
+                "El contractId de Soroban/Trustless Work debe comenzar con 'C'."
+            }
+            val url = "$TRUSTLESS_WORK_TESTNET_API/escrow/multi-release/v2/$cleanId"
+            NetworkSafetyGuard.validateUrl(
+                rawUrl = url,
+                allowHttp = allowLoopbackForTest,
+                allowLoopback = allowLoopbackForTest,
+            ).getOrThrow()
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .header("User-Agent", "HandPilot-CodeWitness/0.1")
+            if (apiKey.isNotBlank()) {
+                reqBuilder.header("x-api-key", apiKey.trim())
+            }
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                check(resp.isSuccessful) { "Trustless Work API HTTP ${resp.code}" }
+                "Escrow $cleanId verificado (${raw.length} bytes recibidos de Trustless Work Testnet)."
+            }
+        }
+    }
+
     private data class AccountParsed(
         val exists: Boolean,
         val xlm: String,
@@ -363,6 +483,7 @@ class StellarTestnetClient(
     companion object {
         const val TESTNET_HORIZON_URL = "https://horizon-testnet.stellar.org"
         const val TESTNET_FRIENDBOT_URL = "https://friendbot.stellar.org"
+        const val TRUSTLESS_WORK_TESTNET_API = "https://beta.api.trustlesswork.com"
         // Official Circle USDC issuer on Stellar Testnet
         const val TESTNET_USDC_ISSUER = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
     }

@@ -870,6 +870,52 @@ class AgentOrchestrator(
         }
         finalText = EpistemicGuard.verifyToolOutputConsistency(finalText, lastToolName, lastToolOutput)
         finalText = EpistemicGuard.sanitizeAndVerifyReply(finalText, epistemicRisk, collectedWebUrls)
+        // Idea #6: Optional Multi-Pass "Critical Council" Epistemic Auditor for high-stakes verification
+        if (bot.brainConfig.criticalCouncilMode &&
+            lastToolName == null &&
+            finalText.length >= 40 &&
+            epistemicRisk != EpistemicRisk.PRIVACY_UNAVAILABLE
+        ) {
+            val auditBackend = router.chooseBackend(bot.brainConfig, "verification", finalText.length)
+            val auditReq = LlmRequest(
+                messages = listOf(
+                    ChatTurnMessage(
+                        "system",
+                        "Eres un Juez Epistémico escéptico. Revisa la respuesta candidata buscando errores matemáticos, premisas falsas o contradicciones. Si es correcta, responde exactamente 'CONSENSUS_OK: <1 frase breve>'. Si hay un error claro, responde 'CORRECCION: <respuesta corregida en español>'.",
+                    ),
+                    ChatTurnMessage("user", "Pregunta: $userPrompt\n\nRespuesta candidata:\n$finalText"),
+                ),
+                tools = emptyList(),
+                temperature = 0.05,
+                maxTokens = 260,
+                taskCategory = "verification",
+                enableThinking = false,
+            )
+            var verdictText = ""
+            runCatching {
+                auditBackend.streamCompletion(auditReq, bot.brainConfig).collect { ev ->
+                    if (ev is LlmStreamEvent.Completed) {
+                        verdictText = extractThinkingAndVisible(ev.fullText).second.trim()
+                    }
+                }
+            }
+            if (verdictText.isNotBlank()) {
+                val corrected = verdictText.startsWith("CORRECCION:", ignoreCase = true) ||
+                    verdictText.startsWith("CORRECCIÓN:", ignoreCase = true)
+                if (corrected) {
+                    val fixed = verdictText.substringAfter(":").trim()
+                    if (fixed.length >= 25) finalText = fixed
+                }
+                pushStep(
+                    AgentExecutionStep(
+                        kind = "PLAN",
+                        title = "Consejo Crítico (Doble Verificación)",
+                        detail = verdictText.take(360),
+                        status = "DONE",
+                    )
+                )
+            }
+        }
         val isTinyOfflineSlm = listOf("0.6b", "0.8b").any { it in bot.brainConfig.localModelId.lowercase() }
         if (isTinyOfflineSlm &&
             epistemicRisk == EpistemicRisk.FALSE_PREMISE_RISK &&
@@ -897,7 +943,7 @@ class AgentOrchestrator(
                 )
                 recordedSteps.toList()
             }
-            recordedSteps.any { it.title == "Razonamiento paso a paso" } -> {
+            recordedSteps.any { it.title == "Razonamiento paso a paso" || it.title == "Consejo Crítico (Doble Verificación)" } -> {
                 recordedSteps.toList()
             }
             else -> emptyList()
@@ -967,7 +1013,8 @@ class AgentOrchestrator(
         "open_maps_route" -> "Abriendo ruta en Mapas"
         "dial_phone_number" -> "Abriendo marcador telefónico"
         "stellar_wallet_balance" -> "Consultando wallet Stellar Testnet"
-        "stellar_prepare_usdc_payment" -> "Preparando pago USDC Testnet"
+        "stellar_prepare_usdc_payment" -> "Evaluando pago USDC (Code Witness G0–G5)"
+        "stellar_code_witness_audit" -> "Auditando Code Witness (G0 / Horizon)"
         "reply_notification" -> "Enviando respuesta autorizada"
         else -> "Ejecutando $toolName"
     }

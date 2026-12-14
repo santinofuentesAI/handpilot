@@ -191,6 +191,8 @@ fun ChatScreen(
     val pendingImage by vm.pendingChatImage.collectAsState()
     val activeChatDocument by vm.activeChatDocument.collectAsState()
     val interruptedCheckpoints by vm.interruptedCheckpoints.collectAsState()
+    val incomingShare by vm.incomingShare.collectAsState()
+    var interactiveHtmlArtifact by remember { mutableStateOf<String?>(null) }
     val voiceTelemetry by vm.voiceController.telemetry.collectAsState()
     val isChatVoiceActive = voiceTelemetry.phase == VoicePipelinePhase.LISTENING ||
         voiceTelemetry.phase == VoicePipelinePhase.SPEECH_ACTIVE ||
@@ -244,6 +246,21 @@ fun ChatScreen(
     var viewerBook by remember { mutableStateOf<IndexedBook?>(null) }
     var safePreviewSource by remember { mutableStateOf<WebSourceLink?>(null) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
+    val chatCtx = LocalContext.current
+    // Idea #3: Live Camera + Voice Copilot launcher (snap photo -> local OCR + spoken AI answer)
+    val cameraCopilotLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview(),
+    ) { bitmap ->
+        if (bitmap != null) {
+            runCatching {
+                val f = File(chatCtx.cacheDir, "copilot_cam_${System.currentTimeMillis()}.png")
+                f.outputStream().use { out -> bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 92, out) }
+                vm.analyzeCameraCopilotAndSpeak(f) { msg -> actionFeedback = msg }
+            }.onFailure { err ->
+                actionFeedback = "No se pudo capturar cámara: ${err.message}"
+            }
+        }
+    }
     val openAttachmentDoc: (File) -> Unit = { file ->
         val viewableExts = setOf("pdf", "md", "txt", "json", "csv", "log", "html", "js", "kt", "py")
         when {
@@ -367,6 +384,13 @@ fun ChatScreen(
         SafeWebPreviewDialog(
             source = source,
             onDismiss = { safePreviewSource = null },
+        )
+    }
+
+    interactiveHtmlArtifact?.let { htmlSource ->
+        InteractiveArtifactDialog(
+            htmlSource = htmlSource,
+            onDismiss = { interactiveHtmlArtifact = null },
         )
     }
 
@@ -809,6 +833,109 @@ fun ChatScreen(
                 }
             }
 
+            // OS-Wide Android Share Sheet banner (ACTION_SEND from WhatsApp, Chrome, Gallery, Files)
+            incomingShare?.let { shared ->
+                MbCard(
+                    containerColor = MbColors.SurfaceElevated,
+                    borderColor = MbColors.Success.copy(alpha = 0.55f),
+                    cornerRadius = 16.dp,
+                    contentPadding = 12.dp,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Compartido con HandPilot",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MbColors.PureWhite,
+                        )
+                        Text(
+                            "Cerrar",
+                            fontSize = 12.sp,
+                            color = MbColors.TextMuted,
+                            modifier = Modifier.mbClickable { vm.clearIncomingShare() },
+                        )
+                    }
+                    val previewDesc = when {
+                        shared.file != null -> "${shared.file.name} (${(shared.file.length() / 1024L).coerceAtLeast(1L)} KB)"
+                        else -> shared.text.take(120)
+                    }
+                    Text(
+                        previewDesc,
+                        fontSize = 12.sp,
+                        color = MbColors.TextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (shared.isImage && shared.file != null) {
+                            MbPillChip(
+                                text = "OCR → PDF en Descargas",
+                                onClick = {
+                                    vm.scanPhotoToPdf(shared.file) { status -> actionFeedback = status }
+                                    vm.clearIncomingShare()
+                                },
+                            )
+                            MbPillChip(
+                                text = "Registrar gasto OCR",
+                                onClick = {
+                                    vm.recordOcrReceiptExpense(shared.file) { status -> actionFeedback = status }
+                                    vm.clearIncomingShare()
+                                },
+                            )
+                            MbPillChip(
+                                text = "Analizar imagen",
+                                onClick = {
+                                    vm.attachChatGalleryImage(Uri.fromFile(shared.file))
+                                    vm.sendMessage("Analiza esta imagen y extrae sus datos importantes.")
+                                    vm.clearIncomingShare()
+                                },
+                            )
+                        } else if (shared.isPdf && shared.file != null) {
+                            MbPillChip(
+                                text = "Indexar y resumir PDF",
+                                onClick = {
+                                    vm.importDocumentIntoChat(Uri.fromFile(shared.file))
+                                    vm.sendMessage("Resume los puntos clave de este PDF.")
+                                    vm.clearIncomingShare()
+                                },
+                            )
+                        } else {
+                            if (shared.hasUrl) {
+                                MbPillChip(
+                                    text = "Auditar phishing",
+                                    onClick = {
+                                        vm.sendMessage("Analiza si este enlace es seguro antes de abrirlo: ${shared.text}")
+                                        vm.clearIncomingShare()
+                                    },
+                                )
+                            }
+                            MbPillChip(
+                                text = "Resumir",
+                                onClick = {
+                                    vm.sendMessage("Resume esto de forma clara y verificada: ${shared.text}")
+                                    vm.clearIncomingShare()
+                                },
+                            )
+                            MbPillChip(
+                                text = "Verificar datos",
+                                onClick = {
+                                    vm.sendMessage("Verifica si esta información es real o contiene errores: ${shared.text}")
+                                    vm.clearIncomingShare()
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
             // Quick Mid-Chat Model Switcher + RAM / Speed Panel (PocketPal / ChatGPT mobile pattern)
             AnimatedVisibility(
                 visible = showTechDetails,
@@ -832,6 +959,28 @@ fun ChatScreen(
                             fontSize = 11.5.sp,
                             color = MbColors.TextSecondary,
                         )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        MbPillChip(
+                            text = if (selectedBot.brainConfig.criticalCouncilMode) "Consejo Crítico 2x: ON ✓" else "Consejo Crítico 2x: OFF",
+                            onClick = {
+                                vm.toggleCriticalCouncilMode()
+                                actionFeedback = if (!selectedBot.brainConfig.criticalCouncilMode) {
+                                    "Consejo Crítico activado (doble verificación epistémica)"
+                                } else {
+                                    "Consejo Crítico desactivado"
+                                }
+                            },
+                        )
+                        MbPillChip(
+                            text = "Cámara + Voz (Copiloto)",
+                            onClick = { cameraCopilotLauncher.launch(null) },
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         if (activeSlot.slotType.name != "NONE") {
                             Text(
                                 "Liberar RAM",
@@ -1338,6 +1487,9 @@ fun ChatScreen(
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         clipboard.setText(AnnotatedString(code))
                                         actionFeedback = "Bloque de código copiado"
+                                    },
+                                    onRunHtmlArtifact = { html ->
+                                        interactiveHtmlArtifact = html
                                     },
                                 )
                                 MessageAttachments(
@@ -2390,6 +2542,78 @@ private fun SafeWebPreviewDialog(
 }
 
 /**
+ * Offline Zero-Network Sandbox for Live Interactive HTML/JS Artifacts generated inside chat
+ * (calculators, expense charts, Kanban boards, interactive flashcards) — blocks all network/file exfiltration.
+ */
+@Composable
+private fun InteractiveArtifactDialog(
+    htmlSource: String,
+    onDismiss: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            color = MbColors.Bg,
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(0.75.dp, MbColors.Border),
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.88f)
+                .padding(horizontal = 12.dp, vertical = 16.dp),
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MbColors.SurfaceElevated)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MbColors.Success, modifier = Modifier.size(18.dp))
+                        Column {
+                            Text("Mini-App Interactiva (Sandbox)", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                            Text("100% offline · Red y archivos bloqueados", fontSize = 11.sp, color = MbColors.TextSecondary)
+                        }
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Cerrar mini-app", tint = MbColors.TextPrimary)
+                    }
+                }
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            CookieManager.getInstance().setAcceptCookie(false)
+                            settings.apply {
+                                javaScriptEnabled = true
+                                domStorageEnabled = false
+                                blockNetworkLoads = true
+                                blockNetworkImage = true
+                                allowFileAccess = false
+                                allowContentAccess = false
+                                @Suppress("DEPRECATION")
+                                allowFileAccessFromFileURLs = false
+                                @Suppress("DEPRECATION")
+                                allowUniversalAccessFromFileURLs = false
+                                setSupportMultipleWindows(false)
+                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+                            }
+                            loadDataWithBaseURL("https://sandbox.handpilot.local/", htmlSource, "text/html", "UTF-8", null)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                )
+            }
+        }
+    }
+}
+
+/**
  * Lightweight zero-dependency editorial formatter for bot replies:
  * renders `**bold**`, inline `` `code` ``, and `### headings` cleanly without raw markdown clutter.
  */
@@ -2585,6 +2809,7 @@ private fun parseReplySegments(raw: String): List<ReplySegment> {
 private fun EditorialReplyContent(
     raw: String,
     onCopyCodeBlock: (String) -> Unit,
+    onRunHtmlArtifact: ((String) -> Unit)? = null,
 ) {
     val segments = remember(raw) { parseReplySegments(raw) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -2600,6 +2825,8 @@ private fun EditorialReplyContent(
                     )
                 }
                 is ReplySegment.CodeBlock -> {
+                    val isRunnableHtml = seg.language.lowercase() in setOf("html", "htm", "svg", "artifact", "artifact-html") ||
+                        ("<html" in seg.code.lowercase() && "<body" in seg.code.lowercase())
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2623,21 +2850,46 @@ private fun EditorialReplyContent(
                             )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.mbClickable(pressedScale = 0.92f) { onCopyCodeBlock(seg.code) },
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Icon(
-                                    Icons.Outlined.ContentCopy,
-                                    contentDescription = "Copiar código",
-                                    tint = MbColors.TextPrimary,
-                                    modifier = Modifier.size(13.dp),
-                                )
-                                Text(
-                                    "Copiar",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MbColors.TextPrimary,
-                                )
+                                if (isRunnableHtml && onRunHtmlArtifact != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.mbClickable(pressedScale = 0.92f) { onRunHtmlArtifact(seg.code) },
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.PlayCircleOutline,
+                                            contentDescription = "Ejecutar Mini-App",
+                                            tint = MbColors.Success,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            "Mini-App",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MbColors.Success,
+                                        )
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.mbClickable(pressedScale = 0.92f) { onCopyCodeBlock(seg.code) },
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.ContentCopy,
+                                        contentDescription = "Copiar código",
+                                        tint = MbColors.TextPrimary,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text(
+                                        "Copiar",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MbColors.TextPrimary,
+                                    )
+                                }
                             }
                         }
                         Box(

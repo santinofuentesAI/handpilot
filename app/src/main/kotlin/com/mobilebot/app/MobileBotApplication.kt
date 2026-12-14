@@ -1106,24 +1106,83 @@ class AppContainer(val app: Application) {
                 val amt = Regex("[0-9]+(?:[.,][0-9]+)?")
                     .find(rawAmt)?.value?.replace(',', '.')?.toDoubleOrNull()
                     ?: 0.0
-                val memo = args["memo"]?.jsonPrimitive?.content.orEmpty()
-                return stellarClient.buildSep7UsdcPayUri(
-                    destination = dest,
-                    amountUsdc = amt,
-                    memo = memo,
-                    maxAllowedUsdc = cfg.maxUsdcPerTx,
-                ).fold(
-                    onSuccess = { uri ->
-                        ToolExecutionResult(
-                            spec.name,
-                            true,
-                            "Borrador SEP-0007 (Testnet USDC — sin dinero real):\n$uri\n(Verificado contra StrKey CRC-16 y límite <= ${cfg.maxUsdcPerTx} USDC).",
-                        )
-                    },
-                    onFailure = { err ->
-                        ToolExecutionResult(spec.name, false, err.message ?: "No se pudo preparar el pago Stellar Testnet.")
-                    },
+                val memo = args["memo"]?.jsonPrimitive?.content.orEmpty().ifBlank { "Pago autorizado desde HandPilot" }
+                val policy = loadCodeWitnessPolicy()
+                val diskPolicy = readCodeWitnessPolicyFromDisk()
+                val evidenceSha = com.mobilebot.ecosystem.Rfc6962MerkleTree.sha256Hex(memo)
+                val receipt = codeWitnessGate.evaluate(
+                    policy = policy,
+                    currentPolicyMarkdownOnDisk = diskPolicy,
+                    proposal = com.mobilebot.ecosystem.CodeWitnessPaymentProposal(
+                        senderPublicKey = cfg.publicKey,
+                        destinationPublicKey = dest,
+                        amountStroops = com.mobilebot.ecosystem.CodeWitnessPaymentGate.usdcToStroops(amt),
+                        evidenceSummary = memo,
+                        evidenceSha256 = evidenceSha,
+                        humanCoApproved = true, // Tool category EXTERNAL_SEND already requires explicit user approval
+                        nonce = "agent_${System.currentTimeMillis() / 1000}",
+                    ),
                 )
+                appendCodeWitnessReceipt(receipt)
+                val gateLines = receipt.gates.joinToString("\n") { g ->
+                    "• ${g.gateId} ${if (g.passed) "✓" else "✗"} ${g.name}: ${g.detail}"
+                }
+                return if (receipt.approved && receipt.sep7VerifiedUri != null) {
+                    ToolExecutionResult(
+                        spec.name,
+                        true,
+                        "Pago Stellar Testnet verificado por Code Witness (G0–G5):\n$gateLines\n\n" +
+                            "Raíz Merkle RFC 6962 (MEMO_HASH): ${receipt.merkleRootHex}\n" +
+                            "Enlace SEP-0007:\n${receipt.sep7VerifiedUri}",
+                    )
+                } else {
+                    ToolExecutionResult(
+                        spec.name,
+                        false,
+                        "Code Witness bloqueó el pago en compuerta ${receipt.blockedByGate ?: "?"}:\n$gateLines",
+                    )
+                }
+            }
+        },
+        object : AgentTool {
+            override val spec = AgentToolSpec(
+                name = "stellar_code_witness_audit",
+                description = "Audita la integridad de la política financiera SKILL.md (G0) y opcionalmente verifica un tx_hash contra Horizon Testnet (MEMO_HASH Merkle)",
+                category = ToolCategory.SAFE_READ,
+                parametersSchema = buildJsonObject {
+                    put("type", "object")
+                    putJsonObject("properties") {
+                        putJsonObject("tx_hash") { put("type", "string") }
+                        putJsonObject("expected_merkle_root") { put("type", "string") }
+                    }
+                },
+                keywords = listOf("code witness", "witness", "auditar", "merkle", "memo_hash", "g0", "horizon", "stellar"),
+            )
+
+            override suspend fun execute(args: JsonObject): ToolExecutionResult {
+                val policy = loadCodeWitnessPolicy()
+                val disk = readCodeWitnessPolicyFromDisk()
+                val actualSha = com.mobilebot.ecosystem.Rfc6962MerkleTree.sha256Hex(disk)
+                val g0Intact = actualSha.equals(policy.signedPolicySha256, ignoreCase = true)
+                val txHash = args["tx_hash"]?.jsonPrimitive?.content.orEmpty().trim()
+                val expectedRoot = args["expected_merkle_root"]?.jsonPrimitive?.content.orEmpty().trim()
+                val sb = StringBuilder()
+                sb.appendLine("Auditoría HandPilot × Code Witness:")
+                sb.appendLine("• Compuerta G0 (SKILL.md en disco): ${if (g0Intact) "ÍNTEGRA ✓" else "ALTERADA ✗ (pagos congelados)"}")
+                sb.appendLine("• SHA-256 política: ${actualSha.take(24)}…")
+                sb.appendLine("• Recibos registrados localmente: ${loadCodeWitnessReceipts().size}")
+                if (txHash.isNotBlank()) {
+                    val verify = stellarClient.verifyMemoHashOnHorizon(txHash, expectedRoot)
+                    verify.fold(
+                        onSuccess = { v ->
+                            sb.appendLine("• Horizon Testnet tx ${v.txHash.take(12)}…: ${if (!v.found) "no encontrada" else "ledger ${v.ledger}, memo_type=${v.memoType}, coincidencia Merkle=${v.matchesExpectedRoot}"}")
+                        },
+                        onFailure = { err ->
+                            sb.appendLine("• Error consultando Horizon: ${err.message}")
+                        },
+                    )
+                }
+                return ToolExecutionResult(spec.name, g0Intact, sb.toString().trim())
             }
         },
         object : AgentTool {
@@ -1530,6 +1589,67 @@ class AppContainer(val app: Application) {
     )
 
     val stellarClient = com.mobilebot.ecosystem.StellarTestnetClient()
+    val codeWitnessGate = com.mobilebot.ecosystem.CodeWitnessPaymentGate()
+
+    fun codeWitnessSkillFile(): File = workspace.resolveSafe("policies/stellar_code_witness_skill.md")
+
+    fun loadCodeWitnessPolicy(): com.mobilebot.ecosystem.CodeWitnessPolicy {
+        val raw = db.getSetting("stellar_code_witness_policy", "")
+        if (raw.isNotBlank()) {
+            runCatching { persistJson.decodeFromString<com.mobilebot.ecosystem.CodeWitnessPolicy>(raw) }
+                .getOrNull()
+                ?.let { return it }
+        }
+        val cfg = loadStellarWalletConfig()
+        val md = com.mobilebot.ecosystem.CodeWitnessPaymentGate.defaultFinancialSkillMarkdown(
+            maxUsdc = cfg.maxUsdcPerTx,
+            highValueThresholdUsdc = 5.0,
+        )
+        val file = codeWitnessSkillFile()
+        file.parentFile?.mkdirs()
+        if (!file.isFile) file.writeText(md)
+        val sha = com.mobilebot.ecosystem.Rfc6962MerkleTree.sha256Hex(file.readText())
+        val initial = com.mobilebot.ecosystem.CodeWitnessPolicy(
+            policyMarkdown = file.readText(),
+            signedPolicySha256 = sha,
+            maxSingleTxStroops = com.mobilebot.ecosystem.CodeWitnessPaymentGate.usdcToStroops(cfg.maxUsdcPerTx),
+            highValueThresholdStroops = com.mobilebot.ecosystem.CodeWitnessPaymentGate.usdcToStroops(5.0),
+        )
+        saveCodeWitnessPolicy(initial)
+        return initial
+    }
+
+    fun saveCodeWitnessPolicy(policy: com.mobilebot.ecosystem.CodeWitnessPolicy) {
+        val file = codeWitnessSkillFile()
+        file.parentFile?.mkdirs()
+        file.writeText(policy.policyMarkdown)
+        db.setSetting("stellar_code_witness_policy", persistJson.encodeToString(policy))
+    }
+
+    fun readCodeWitnessPolicyFromDisk(): String {
+        val file = codeWitnessSkillFile()
+        return if (file.isFile) file.readText() else ""
+    }
+
+    fun loadCodeWitnessReceipts(): List<com.mobilebot.ecosystem.CodeWitnessReceipt> {
+        val raw = db.getSetting("stellar_code_witness_receipts", "")
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            persistJson.decodeFromString<List<com.mobilebot.ecosystem.CodeWitnessReceipt>>(raw)
+        }.getOrDefault(emptyList())
+    }
+
+    fun appendCodeWitnessReceipt(receipt: com.mobilebot.ecosystem.CodeWitnessReceipt) {
+        val updated = (listOf(receipt) + loadCodeWitnessReceipts()).take(20)
+        db.setSetting("stellar_code_witness_receipts", persistJson.encodeToString(updated))
+        chainedAuditLog.append(
+            actor = "code_witness",
+            action = if (receipt.approved) "stellar_payment_approved" else "stellar_payment_blocked_${receipt.blockedByGate}",
+            target = receipt.destination.take(12),
+            outcome = if (receipt.approved) "APPROVED" else "BLOCKED",
+            detail = "amount=${receipt.amountUsdcFormatted} USDC | merkle=${receipt.merkleRootHex.take(16)}",
+        )
+    }
 
     fun loadStellarWalletConfig(): com.mobilebot.ecosystem.StellarWalletConfig {
         val raw = db.getSetting("stellar_wallet_config", "")

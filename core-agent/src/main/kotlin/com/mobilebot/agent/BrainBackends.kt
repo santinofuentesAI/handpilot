@@ -55,6 +55,7 @@ data class BotBrainConfig(
     val apiKey: String = "",
     val temperature: Double = 0.35,
     val maxTokens: Int = 1024,
+    val criticalCouncilMode: Boolean = false,
 )
 
 @Serializable
