@@ -3842,6 +3842,107 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         _screenCopilotStatus.value = null
     }
 
+    // 7. Generación de Música Offline (sa3.cpp + Stable Audio 3 Small-Music Q4_K_M)
+    private val sa3ModelsDir: File get() = File(c.modelsDir, "sa3-small-music")
+
+    private val _sa3Installed = MutableStateFlow(checkSa3ModelsInstalled())
+    val sa3Installed: StateFlow<Boolean> = _sa3Installed.asStateFlow()
+
+    private val _sa3Downloading = MutableStateFlow(false)
+    val sa3Downloading: StateFlow<Boolean> = _sa3Downloading.asStateFlow()
+
+    private val _sa3Status = MutableStateFlow<String?>(null)
+    val sa3Status: StateFlow<String?> = _sa3Status.asStateFlow()
+
+    private val _generatedMusicFile = MutableStateFlow<File?>(null)
+    val generatedMusicFile: StateFlow<File?> = _generatedMusicFile.asStateFlow()
+
+    private fun checkSa3ModelsInstalled(): Boolean {
+        val dir = sa3ModelsDir
+        return listOf(
+            "t5gemma-b-b-ul2-v1.0-vocab.gguf",
+            "t5gemma-b-b-ul2-encoder-0.3B-v1.0-Q8_0.gguf",
+            "stable-audio-3-small-music-conditioner-v1.0-F32.gguf",
+            "stable-audio-3-small-music-dit-0.5B-v1.0-Q4_K_M.gguf",
+            "stable-audio-3-small-music-same-s-v1.0-Q4_K_M.gguf",
+        ).all { name -> File(dir, name).let { it.isFile && it.length() > 0L } }
+    }
+
+    fun downloadSa3MusicBundle() {
+        if (_sa3Downloading.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _sa3Downloading.value = true
+            val files = listOf(
+                "stable-audio-3-small-music-conditioner-v1.0-F32.gguf" to "https://huggingface.co/thepatch/stable-audio-3-small-music-GGUF/resolve/main/stable-audio-3-small-music-conditioner-v1.0-F32.gguf",
+                "t5gemma-b-b-ul2-v1.0-vocab.gguf" to "https://huggingface.co/thepatch/t5gemma-b-b-ul2-GGUF/resolve/main/t5gemma-b-b-ul2-v1.0-vocab.gguf",
+                "stable-audio-3-small-music-same-s-v1.0-Q4_K_M.gguf" to "https://huggingface.co/thepatch/stable-audio-3-small-music-GGUF/resolve/main/stable-audio-3-small-music-same-s-v1.0-Q4_K_M.gguf",
+                "t5gemma-b-b-ul2-encoder-0.3B-v1.0-Q8_0.gguf" to "https://huggingface.co/thepatch/t5gemma-b-b-ul2-GGUF/resolve/main/t5gemma-b-b-ul2-encoder-0.3B-v1.0-Q8_0.gguf",
+                "stable-audio-3-small-music-dit-0.5B-v1.0-Q4_K_M.gguf" to "https://huggingface.co/thepatch/stable-audio-3-small-music-GGUF/resolve/main/stable-audio-3-small-music-dit-0.5B-v1.0-Q4_K_M.gguf",
+            )
+            sa3ModelsDir.mkdirs()
+            val client = okhttp3.OkHttpClient.Builder()
+                .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+            runCatching {
+                files.forEachIndexed { idx, (name, url) ->
+                    val dest = File(sa3ModelsDir, name)
+                    if (dest.isFile && dest.length() > 1024L) return@forEachIndexed
+                    _sa3Status.value = "Descargando (${idx + 1}/5): $name..."
+                    val req = okhttp3.Request.Builder().url(url).header("User-Agent", "HandPilot/1.0").build()
+                    client.newCall(req).execute().use { resp ->
+                        require(resp.isSuccessful) { "HTTP ${resp.code} al descargar $name" }
+                        val tmp = File(sa3ModelsDir, "$name.part")
+                        resp.body?.byteStream()?.use { input ->
+                            tmp.outputStream().use { out -> input.copyTo(out) }
+                        }
+                        tmp.renameTo(dest)
+                    }
+                }
+            }.fold(
+                onSuccess = {
+                    _sa3Installed.value = checkSa3ModelsInstalled()
+                    _sa3Status.value = "Stable Audio 3 Small-Music listo offline ✓"
+                },
+                onFailure = { err ->
+                    _sa3Status.value = "Error descargando música: ${err.message}"
+                },
+            )
+            _sa3Downloading.value = false
+        }
+    }
+
+    fun generateMusicTrack(prompt: String, durationSec: Double = 6.0, steps: Int = 12) {
+        val clean = prompt.trim()
+        if (clean.isBlank() || _isBusy.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _isBusy.value = true
+            _sa3Status.value = "Generando ${durationSec.toInt()}s de audio estéreo offline (sa3.cpp)..."
+            val outFile = c.workspace.resolveSafe("music/track_${System.currentTimeMillis() / 1000}.wav")
+            val threads = _deviceProfile.value.constraints.inferenceThreads.coerceIn(2, 6)
+            val res = com.mobilebot.sa3.Sa3MusicBridge.generateMusicWav(
+                modelsDir = sa3ModelsDir,
+                prompt = clean,
+                durationSec = durationSec,
+                steps = steps,
+                seed = System.currentTimeMillis() % 100000L,
+                threads = threads,
+                outWavFile = outFile,
+            )
+            res.fold(
+                onSuccess = { f ->
+                    _generatedMusicFile.value = f
+                    refreshWorkspace()
+                    _sa3Status.value = "Pista lista (${f.length() / 1024} KB · 44.1 kHz WAV) ✓"
+                },
+                onFailure = { err ->
+                    _sa3Status.value = "Error: ${err.message}"
+                },
+            )
+            _isBusy.value = false
+        }
+    }
+
     // Android OS-Wide Share Sheet (ACTION_SEND) state
     private val _incomingShare = MutableStateFlow<PendingSharedPayload?>(null)
     val incomingShare: StateFlow<PendingSharedPayload?> = _incomingShare.asStateFlow()

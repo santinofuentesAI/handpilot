@@ -20,6 +20,7 @@ enum class ModelModality {
     AUDIO_STT,
     AUDIO_TTS,
     AUDIO_VAD,
+    AUDIO_MUSIC,
     TEXT_EMBEDDING,
 }
 
@@ -621,6 +622,21 @@ object ModelCatalog {
             minTier = DeviceTier.TIER_BALANCED,
             downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2",
             notes = "Calidad neuronal superior para gama media-alta.",
+        ),
+        LocalModelSpec(
+            id = "stable-audio-3-small-music-q4km",
+            displayName = "Stable Audio 3 Small-Music (0.5B · 685 MB)",
+            modality = ModelModality.AUDIO_MUSIC,
+            slotType = HeavySlotType.AUDIO_PIPELINE,
+            quantization = "Q4_K_M",
+            diskSizeMb = 685L,
+            estimatedPeakRamMb = 1450L,
+            minTier = DeviceTier.TIER_ULTRA_LITE,
+            recommendedSteps = 12,
+            downloadUrl = "https://huggingface.co/thepatch/stable-audio-3-small-music-GGUF/resolve/main/stable-audio-3-small-music-dit-0.5B-v1.0-Q4_K_M.gguf",
+            notes = "Generación real de música/beats instrumentales estéreo 44.1 kHz en C++20 (sa3.cpp) con DiT 0.5B Q4_K_M + SAME + T5Gemma.",
+            bestForTasks = listOf("Beats lo-fi / synth", "Música instrumental", "100% offline WAV"),
+            reliabilityNote = "Verificado en CPU (6s audio en ~9.7s)",
         ),
         LocalModelSpec(
             id = "all-minilm-l6-v2-q8",

@@ -27,5 +27,6 @@ include(
     ":llama-engine",
     ":llama-engine-v82",
     ":engines-v82",
+    ":sa3-engine",
     ":app"
 )

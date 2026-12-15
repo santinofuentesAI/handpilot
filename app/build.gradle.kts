@@ -113,6 +113,7 @@ dependencies {
     implementation(project(":llama-engine"))
     implementation(project(":llama-engine-v82"))
     implementation(project(":engines-v82"))
+    implementation(project(":sa3-engine"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

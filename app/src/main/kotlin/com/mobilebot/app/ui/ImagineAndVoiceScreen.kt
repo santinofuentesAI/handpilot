@@ -251,12 +251,114 @@ fun ImagineAndVoiceScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         MbSegmentedToggle(
-            options = listOf("Crear imagen", "Hablar por voz"),
+            options = listOf("Imagen", "Voz", "Música"),
             selectedIndex = studioMode,
             onSelect = { studioMode = it },
         )
 
-        if (studioMode == 0) {
+        if (studioMode == 2) {
+            // =========================================================================
+            // MODO MÚSICA OFFLINE (sa3.cpp + Stable Audio 3 Small-Music Q4_K_M)
+            // =========================================================================
+            val sa3Installed by vm.sa3Installed.collectAsState()
+            val sa3Downloading by vm.sa3Downloading.collectAsState()
+            val sa3Status by vm.sa3Status.collectAsState()
+            val musicFile by vm.generatedMusicFile.collectAsState()
+            var musicPrompt by remember { mutableStateOf("upbeat electronic lofi beat with warm synth") }
+            var musicDuration by remember { mutableIntStateOf(6) }
+            var isPlaying by remember { mutableStateOf(false) }
+            val mediaPlayer = remember { android.media.MediaPlayer() }
+
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                onDispose {
+                    runCatching {
+                        if (mediaPlayer.isPlaying) mediaPlayer.stop()
+                        mediaPlayer.release()
+                    }
+                }
+            }
+
+            MbCard(containerColor = MbColors.SurfaceElevated) {
+                MbSectionHeader(
+                    title = "Generador de Música (sa3.cpp)",
+                    subtitle = "Crea beats e instrumentales estéreo 44.1 kHz 100% offline en tu celular.",
+                    trailing = {
+                        MbBadge(
+                            text = if (sa3Installed) "Listo ✓" else "685 MB",
+                            color = if (sa3Installed) MbColors.Success else MbColors.TextSecondary,
+                        )
+                    },
+                )
+                if (!sa3Installed) {
+                    Text(
+                        "Descarga Stable Audio 3 Small-Music (0.5B Q4_K_M + SAME + T5Gemma, 685 MB) una sola vez para generar música sin internet.",
+                        fontSize = 12.5.sp,
+                        color = MbColors.TextSecondary,
+                    )
+                    MbPrimaryButton(
+                        text = if (sa3Downloading) "Descargando modelos..." else "Instalar Stable Audio 3 (685 MB)",
+                        enabled = !sa3Downloading,
+                        onClick = { vm.downloadSa3MusicBundle() },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    MbTextField(
+                        value = musicPrompt,
+                        onValueChange = { musicPrompt = it },
+                        placeholder = "Ej: upbeat electronic lofi beat with warm synth",
+                        singleLine = false,
+                        minLines = 2,
+                        maxLines = 4,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(6, 10, 15).forEach { sec ->
+                            MbPillChip(
+                                text = "${sec}s",
+                                selected = musicDuration == sec,
+                                onClick = { musicDuration = sec },
+                            )
+                        }
+                    }
+                    MbPrimaryButton(
+                        text = if (busy) "Generando audio..." else "Generar Música (${musicDuration}s)",
+                        enabled = !busy && musicPrompt.isNotBlank(),
+                        onClick = { vm.generateMusicTrack(musicPrompt, durationSec = musicDuration.toDouble()) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                sa3Status?.let { st ->
+                    Text(
+                        st,
+                        fontSize = 12.5.sp,
+                        color = if (st.startsWith("Error")) MbColors.Danger else MbColors.Success,
+                    )
+                }
+                musicFile?.takeIf { it.isFile }?.let { wav ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        MbPrimaryButton(
+                            text = if (isPlaying) "Detener" else "Reproducir WAV",
+                            onClick = {
+                                runCatching {
+                                    if (isPlaying) {
+                                        mediaPlayer.stop()
+                                        mediaPlayer.reset()
+                                        isPlaying = false
+                                    } else {
+                                        mediaPlayer.reset()
+                                        mediaPlayer.setDataSource(wav.absolutePath)
+                                        mediaPlayer.setOnCompletionListener { isPlaying = false }
+                                        mediaPlayer.prepare()
+                                        mediaPlayer.start()
+                                        isPlaying = true
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        } else if (studioMode == 0) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(
