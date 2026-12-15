@@ -632,6 +632,10 @@ fun ImagineAndVoiceScreen(
                                 )
                             }
                             MbSecondaryButton(
+                                text = if (voiceTelemetry.isMicMuted) "Activar micro" else "Silenciar micro",
+                                onClick = { vm.toggleMicMute() },
+                            )
+                            MbSecondaryButton(
                                 text = "Limpiar",
                                 onClick = { vm.clearMeetingSession() },
                             )
@@ -1102,7 +1106,11 @@ fun ImagineAndVoiceScreen(
                                 modifier = Modifier.size(29.dp),
                             )
                         }
-                        // Quick shortcut straight into Call Mode
+                        // Quick shortcut straight into Call Mode + Mic Mute toggle
+                        MbSecondaryButton(
+                            text = if (voiceTelemetry.isMicMuted) "Activar micro" else "Silenciar micro",
+                            onClick = { vm.toggleMicMute() },
+                        )
                         MbSecondaryButton(
                             text = "Llamar al bot",
                             leadingIcon = {

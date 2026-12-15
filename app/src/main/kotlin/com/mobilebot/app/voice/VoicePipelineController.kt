@@ -52,6 +52,7 @@ data class VoiceUiTelemetry(
     val ttsReady: Boolean = false,
     val bargeInCount: Int = 0,
     val lastWavPath: String? = null,
+    val isMicMuted: Boolean = false,
 )
 
 /**
@@ -425,6 +426,28 @@ class VoicePipelineController(
         )
     }
 
+    /** Mutes or unmutes the microphone immediately, preserving any partial transcript. */
+    fun setMicMuted(muted: Boolean) {
+        if (muted) {
+            stopListening()
+            _telemetry.value = _telemetry.value.copy(
+                isMicMuted = true,
+                statusText = "Micrófono silenciado.",
+            )
+        } else {
+            _telemetry.value = _telemetry.value.copy(
+                isMicMuted = false,
+                statusText = "Micrófono activo.",
+            )
+        }
+    }
+
+    fun toggleMicMute(): Boolean {
+        val next = !_telemetry.value.isMicMuted
+        setMicMuted(next)
+        return next
+    }
+
     /** Immediately silences any active TTS playback and returns cleanly to IDLE. */
     fun stopSpeaking() {
         stopSpeakingWaveAnimation()
@@ -475,12 +498,17 @@ class VoicePipelineController(
     private fun launchCallListeningSession(
         sessionId: Int,
         forceOffline: Boolean,
+        allowOnDeviceApi: Boolean = true,
         onPartialSpeech: (String) -> Unit,
         onFinalSpeech: (String) -> Unit,
         onError: (Int, String) -> Unit,
     ) {
         mainHandler.post {
             if (activeSessionToken.get() != sessionId) return@post
+            if (_telemetry.value.isMicMuted) {
+                onError(SpeechRecognizer.ERROR_AUDIO, "Micrófono silenciado.")
+                return@post
+            }
             if (!isAnySpeechRecognitionAvailable()) {
                 recognizerWatchdogJob?.cancel()
                 val msg = "Reconocimiento de voz Android no disponible en este dispositivo."
@@ -498,8 +526,11 @@ class VoicePipelineController(
             runCatching { tts?.stop() }
             destroyRecognizerOnMain()
 
+            var usedOnDeviceApi = false
             val startedOk = runCatching {
-                speechRecognizer = createSpeechRecognizerForMode(preferOffline).apply {
+                val (recognizer, onDev) = createSpeechRecognizerForMode(preferOffline, allowOnDeviceApi)
+                usedOnDeviceApi = onDev
+                speechRecognizer = recognizer.apply {
                     setRecognitionListener(object : RecognitionListener {
                         override fun onReadyForSpeech(params: Bundle?) {
                             if (activeSessionToken.get() != sessionId) return
@@ -560,10 +591,13 @@ class VoicePipelineController(
                                 onFinalSpeech(salvaged)
                                 return
                             }
-                            val recoverableOfflineError = !preferOffline && (
+                            val recoverableOfflineError = (!preferOffline || usedOnDeviceApi) && (
                                 error == SpeechRecognizer.ERROR_NETWORK ||
                                     error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
-                                    error == SpeechRecognizer.ERROR_CLIENT
+                                    error == SpeechRecognizer.ERROR_CLIENT ||
+                                    error == SpeechRecognizer.ERROR_SERVER ||
+                                    error == 12 || // ERROR_LANGUAGE_NOT_SUPPORTED
+                                    error == 13    // ERROR_LANGUAGE_UNAVAILABLE
                                 )
                             if (recoverableOfflineError) {
                                 _telemetry.value = _telemetry.value.copy(
@@ -573,6 +607,7 @@ class VoicePipelineController(
                                 launchCallListeningSession(
                                     sessionId = sessionId,
                                     forceOffline = true,
+                                    allowOnDeviceApi = if (usedOnDeviceApi) false else allowOnDeviceApi,
                                     onPartialSpeech = onPartialSpeech,
                                     onFinalSpeech = onFinalSpeech,
                                     onError = onError,
@@ -683,9 +718,18 @@ class VoicePipelineController(
         sessionId: Int,
         autoSendToChat: Boolean,
         forceOffline: Boolean,
+        allowOnDeviceApi: Boolean = true,
     ) {
         mainHandler.post {
             if (activeSessionToken.get() != sessionId) return@post
+            if (_telemetry.value.isMicMuted) {
+                _telemetry.value = _telemetry.value.copy(
+                    phase = VoicePipelinePhase.IDLE,
+                    waveLevel = 0.0,
+                    statusText = "Micrófono silenciado.",
+                )
+                return@post
+            }
             if (!isAnySpeechRecognitionAvailable()) {
                 recognizerWatchdogJob?.cancel()
                 pendingAutoSendToChat = false
@@ -703,8 +747,11 @@ class VoicePipelineController(
             runCatching { tts?.stop() }
             destroyRecognizerOnMain()
 
+            var usedOnDeviceApi = false
             val startedOk = runCatching {
-                speechRecognizer = createSpeechRecognizerForMode(preferOffline).apply {
+                val (recognizer, onDev) = createSpeechRecognizerForMode(preferOffline, allowOnDeviceApi)
+                usedOnDeviceApi = onDev
+                speechRecognizer = recognizer.apply {
                     setRecognitionListener(object : RecognitionListener {
                         override fun onReadyForSpeech(params: Bundle?) {
                             if (activeSessionToken.get() != sessionId) return
@@ -761,10 +808,13 @@ class VoicePipelineController(
                                 if (autoSendToChat) onRecognizedCommand(salvaged)
                                 return
                             }
-                            val recoverableOfflineError = !preferOffline && (
+                            val recoverableOfflineError = (!preferOffline || usedOnDeviceApi) && (
                                 error == SpeechRecognizer.ERROR_NETWORK ||
                                     error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
-                                    error == SpeechRecognizer.ERROR_CLIENT
+                                    error == SpeechRecognizer.ERROR_CLIENT ||
+                                    error == SpeechRecognizer.ERROR_SERVER ||
+                                    error == 12 || // ERROR_LANGUAGE_NOT_SUPPORTED
+                                    error == 13    // ERROR_LANGUAGE_UNAVAILABLE
                                 )
                             if (recoverableOfflineError) {
                                 _telemetry.value = _telemetry.value.copy(
@@ -775,6 +825,7 @@ class VoicePipelineController(
                                     sessionId = sessionId,
                                     autoSendToChat = autoSendToChat,
                                     forceOffline = true,
+                                    allowOnDeviceApi = if (usedOnDeviceApi) false else allowOnDeviceApi,
                                 )
                                 return
                             }
@@ -891,14 +942,17 @@ class VoicePipelineController(
             runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
     }
 
-    private fun createSpeechRecognizerForMode(preferOffline: Boolean): SpeechRecognizer {
-        if (preferOffline && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    private fun createSpeechRecognizerForMode(
+        preferOffline: Boolean,
+        allowOnDeviceApi: Boolean = true,
+    ): Pair<SpeechRecognizer, Boolean> {
+        if (preferOffline && allowOnDeviceApi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val onDeviceOk = runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
             if (onDeviceOk) {
-                runCatching { return SpeechRecognizer.createOnDeviceSpeechRecognizer(context) }
+                runCatching { return SpeechRecognizer.createOnDeviceSpeechRecognizer(context) to true }
             }
         }
-        return SpeechRecognizer.createSpeechRecognizer(context)
+        return SpeechRecognizer.createSpeechRecognizer(context) to false
     }
 
     private fun buildSpanishRecognizerIntent(preferOffline: Boolean = false): Intent {

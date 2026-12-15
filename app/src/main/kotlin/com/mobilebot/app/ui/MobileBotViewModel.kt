@@ -1446,10 +1446,20 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         _imagineOutput.value = "Generación de imagen cancelada."
     }
 
-    fun startVoiceMic(): Boolean = voiceController.startListening()
-    fun startLiveVoiceTranscription() = voiceController.triggerAndroidOfflineSttFallback(autoSendToChat = false)
+    fun startVoiceMic(): Boolean {
+        voiceController.setMicMuted(false)
+        return voiceController.startListening()
+    }
+    fun startLiveVoiceTranscription() {
+        voiceController.setMicMuted(false)
+        voiceController.triggerAndroidOfflineSttFallback(autoSendToChat = false)
+    }
     fun stopVoiceMic() = voiceController.stopListening()
-    fun triggerVoiceDictation(autoSendToChat: Boolean = true) = voiceController.triggerAndroidOfflineSttFallback(autoSendToChat = autoSendToChat)
+    fun toggleMicMute(): Boolean = voiceController.toggleMicMute()
+    fun triggerVoiceDictation(autoSendToChat: Boolean = true) {
+        voiceController.setMicMuted(false)
+        voiceController.triggerAndroidOfflineSttFallback(autoSendToChat = autoSendToChat)
+    }
     fun updateVoiceTranscript(text: String) = voiceController.updateTranscriptText(text)
     fun clearVoiceTranscript() = voiceController.clearTranscript()
     fun runDiagnosticVadPulse() = voiceController.runDiagnosticVadPulse()

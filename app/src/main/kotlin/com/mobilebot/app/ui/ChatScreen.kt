@@ -2171,6 +2171,13 @@ fun ChatScreen(
                             modifier = Modifier.weight(1f),
                         )
                         Text(
+                            if (voiceTelemetry.isMicMuted) "Activar micro" else "Silenciar micro",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MbColors.Warning,
+                            modifier = Modifier.clickable { vm.toggleMicMute() },
+                        )
+                        Text(
                             "Detener",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
