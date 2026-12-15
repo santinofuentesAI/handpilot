@@ -5,7 +5,7 @@
 # HandPilot
 
 **Agente de IA autónomo 100% local-first para teléfonos Android de 4 a 8 GB de RAM.**  
-Chat OLED minimalista · Estudio de PDFs/EPUBs offline con citas por página · Difusión real de imágenes on-device (`stable-diffusion.cpp`) · Avatares procedurales interactivos.
+Chat OLED minimalista · Bóveda RAG Multi-Documento offline con citas · **Estación Neural LAN (API OpenAI en tu Wi-Fi)** · **Modo Blockchain (`Code Witness G0–G5` + Stellar Testnet + Peaje 402)** · **Radar Zero-Leak** · Difusión real on-device (`stable-diffusion.cpp`).
 
 [![Platform](https://img.shields.io/badge/Android-API%2026--35-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org)
@@ -16,74 +16,106 @@ Chat OLED minimalista · Estudio de PDFs/EPUBs offline con citas por página · 
 
 <br />
 
-### [⬇️ Descargar HandPilot v0.1.0 APK (Android ARM64)](https://github.com/santinofuentesAI/handpilot/releases/latest)
+### [⬇️ Descargar HandPilot v0.1.18 APK (Android ARM64)](https://github.com/santinofuentesAI/handpilot/releases/latest)
 
 </div>
 
 ---
 
 <div align="center">
-  <img src="docs/assets/mobilebot-architecture-bento.png" alt="HandPilot On-Device Architecture — RAG, Code Sandbox, Local Vision & Model Hub" width="100%" />
+  <img src="docs/assets/mobilebot-architecture-bento.png" alt="HandPilot On-Device Architecture — RAG, Code Sandbox, Local Vision, Model Hub & Code Witness" width="100%" />
 </div>
 
 ---
 
 ## ¿Por qué HandPilot?
 
-La mayoría de asistentes de IA dependen de suscripciones mensuales en la nube, suben tus documentos privados a servidores externos o exigen equipos de gama ultra-alta. **HandPilot** está diseñado desde cero para funcionar **directamente en tu celular (4–8 GB de RAM)** con arquitectura modular en Kotlin + Jetpack Compose + C++20 NDK:
+La mayoría de asistentes de IA dependen de suscripciones mensuales en la nube, suben tus documentos privados a servidores externos o exigen equipos de gama ultra-alta. **HandPilot** funciona **directamente en tu celular (4–8 GB de RAM)** con arquitectura modular en Kotlin + Jetpack Compose + C++20 NDK:
 
-- **Cero alucinación en documentos y herramientas:** el asistente local integrado responde sobre tus PDFs/EPUBs con **citas verificadas por página**, ejecuta cálculos exactos en sandbox y nunca inventa hechos cuando no tiene evidencia.
-- **Privacidad total en SQLite:** tus conversaciones, biblioteca RAG, aprendizajes, reglas y auditoría viven exclusivamente en el almacenamiento local del dispositivo.
-- **Diseño Obsidian Studio:** interfaz limpia, oscura, guiada y coherente en todas las pantallas.
-
----
-
-## Características Principales
-
-### 1. Chat Inteligente + Documentos en 1 Toque
-- **Diseño limpio OLED minimalista:** menú lateral (`☰`) con todos tus bots personalizados (cada uno con su propio chat independiente), avatar animado centrado al iniciar y compositor flotante minimalista.
-- **Sube PDFs, EPUBs, TXT o Markdown directo en el chat:** al adjuntar un documento desde el botón 📄, se indexa 100% offline y habilita una barra de acciones rápidas:
-  - **`Resumir`** · **`Puntos clave`** · **`Tarjetas`** · **`Quiz`** · **`Exportar guía PDF`**
-- **Acciones en cada respuesta:** copiar al portapapeles, guardar como nota local (`notas/*.md`), compartir a WhatsApp/Telegram/correo y lectura por voz (TTS).
-
-### 2. Estudio Local de Libros y Documentos (Offline Book RAG)
-- Extracción local de texto con `pdfbox-android`, soporte para `PDF`, `EPUB`, `TXT` y `Markdown`.
-- Búsqueda híbrida **embeddings locales 384D + BM25 IDF** persistidos en SQLite v2.
-- Generación de **respuestas con citas exactas por página**, **tarjetas de repaso interactivas**, **quizzes** y **exportación de guías de estudio a PDF**.
-
-### 3. Avatares Procedurales Vectoriales (202 KB)
-- Motor propio en `:core-avatar` sin dependencias gráficas pesadas ni videos pre-renderizados.
-- **25 siluetas centradas y normalizadas** (`Esfera`, `Squircle`, `Gema`, `Hexágono`, `Nube`, `Flor`, `Corazón`, `Escudo`, etc.), **53 estados de ciclo de vida**, **13 morphs animados**, ojos pseudo-3D con seguimiento táctil y **glow radial de 49 paradas**.
-- **Creador de bots personalizado:** elige nombre, rol, prompt de sistema, paleta RGB completa y silueta con vista previa en vivo.
-
-### 4. Hub Interactivo de Modelos Neurales (GGUF / ONNX)
-- **Pack Recomendado en 1 toque** adaptado automáticamente a la RAM de tu teléfono.
-- Descarga resiliente con **progreso en MB y porcentaje**, **cancelación en vivo**, **reintento ante errores**, botón **Activar** directo al bot actual y **Borrar** para liberar almacenamiento.
-- **Orquestador anti-OOM:** evalúa compatibilidad (`Fluido`, `Swap seguro`, `Excede RAM`) antes de descargar o cargar un modelo.
-
-### 5. Generación Real de Imágenes On-Device (`stable-diffusion.cpp`)
-- Integración nativa en C++20 JNI con [`leejet/stable-diffusion.cpp`](https://github.com/leejet/stable-diffusion.cpp) (`mmap`, `vae_tiling`, `diffusion_flash_attn`, soporte `txt2img` e `img2img`).
-- Modelos GGUF optimizados para teléfonos de bajos recursos (`BK-SDM-Tiny Q4_0`, `SDXS-512 Q8_0`, `Tiny-SD Q4_K`, `SD 1.5 Q4_0`, `SD-Turbo Q8_0`).
-
-### 6. Productividad, Sandbox y Privacidad Local
-- **Presentaciones offline (`.pptx` y `.pdf`)** con plantillas en 1 toque (*Resumen Ejecutivo*, *Guía de Estudio*, *Pitch de Producto*).
-- **Explorador de archivos local** con historial de versiones, diff, rollback e indexación en 1 toque hacia el Book RAG.
-- **Terminal Sandbox multicapa** (POSIX + JavaScript Rhino ES6 + Termux + Companion PC) y navegador WebView con grabación de tareas.
-- **Seguridad, Trazabilidad y Harness Pre-LLM:** escudo `PromptGuard` contra *prompt injection* y fuga de tokens, **log de auditoría encadenado con SHA-256 (`HashChainedAuditLog`)** resistente a manipulación en disco, **router determinista pre-LLM (`PreLlmIntentRouter`)** que extrae fechas/horas 24h/porcentajes/rutas y recorta el menú de tools antes de llamar a modelos pequeños (`0.6B–1.7B`), aprobaciones *Human-in-the-Loop*, bóveda OAuth 2.0 PKCE en `AndroidKeyStore AES-256`, rutinas con `WorkManager` y conectores MCP.
+- **Cero alucinación en documentos y herramientas:** el asistente local responde sobre tus PDFs/EPUBs con **citas verificadas por página**, ejecuta cálculos exactos en sandbox y protege respuestas con `EpistemicGuard`.
+- **Privacidad activa verificable:** tus conversaciones, bóveda RAG, reglas y claves viven exclusivamente en tu teléfono (`AndroidKeyStore AES-GCM`, `allowBackup=false`), vigilados en vivo por el **Radar de Tráfico Zero-Leak**.
+- **Pagos verificables por criptografía (`HandPilot × Code Witness`):** terminal **Modo Blockchain** independiente con 6 compuertas `G0–G5`, árbol Merkle RFC 6962, **Llaves de Sesión programables** y soporte para retos **HTTP 402**.
 
 ---
 
-## Catálogo de Modelos y RAM Recomendada
+## Novedades Clave en v0.1.18 (Incluye v0.1.15–v0.1.17)
 
-| Modelo | Modalidad | Cuantización | Disco | RAM Pico | Ideal para |
-| :--- | :--- | :---: | :---: | :---: | :--- |
-| **Asistente Anti-Alucinación + Book RAG** | Integrado | Local | 0 MB | ~45 MB | PDFs con citas, cálculos exactos, notas |
-| **Qwen3 0.6B** | Texto LLM | `Q4_K_M` | 378 MB | ~650 MB | Chat ultra-rápido en teléfonos de 4 GB |
-| **Gemma 3 1B IT** | Texto LLM | `Q4_K_M` | 769 MB | ~1.2 GB | Resúmenes limpios y redacción diaria |
-| **Qwen3 1.7B** | Texto LLM | `Q4_K_M` | 1056 MB | ~1.7 GB | Razonamiento estructurado y código |
-| **BK-SDM-Tiny** | Imagen GGUF | `Q4_0` | 654 MB | ~1.1 GB | Arte rápido en equipos de 4–6 GB |
-| **SDXS-512** | Imagen GGUF | `Q8_0` | 651 MB | ~1.2 GB | Generación en pocos pasos (512px) |
-| **Tiny-SD** | Imagen GGUF | `Q4_K` | 739 MB | ~1.3 GB | Balance calidad/velocidad offline |
+### 1. Estación Neural LAN (Servidor API OpenAI-Compatible en tu Celular)
+- Convierte tu teléfono en un servidor local `http://192.168.x.x:8080/v1` compatible con **OpenAI SDK, `curl`, VS Code y scripts** (`GET /health`, `GET /v1/models`, `POST /v1/chat/completions` JSON y SSE `stream: true`).
+- Protegido con **Bearer Token en tiempo constante** (con rotación en 1 toque), **bloqueo estricto de IPs fuera de LAN privada/localhost** y botón **Probar Loopback**.
+- Disponible en **Ajustes → Más → Terminal → Avanzado → Estación LAN**.
+
+### 2. Bóveda RAG Multi-Documento + Auto-Citas en Chat
+- Indexa lotes de archivos (`Varios archivos`), carpetas completas (`Carpeta RAG`) o tu `Workspace` local (`Sync Local`) de forma recursiva con **deduplicación SHA-256** (`pdf`, `epub`, `md`, `txt`, `csv`, `json`, `kt`, `py`, `html`).
+- Opción **Auto-citar Bóveda RAG** dentro del chat principal para fundamentar respuestas con citas exactas `[Archivo · Página]`.
+
+### 3. Asistente del Sistema Android + Quick Tile + Widget Noir Craft
+- Registrado como **Asistente Digital de Android (`ACTION_ASSIST`)** para invocarse desde el gesto/botón de inicio.
+- **Quick Settings Tile (`HandPilot IA`)** en la barra de notificaciones con indicador del **Cerrojo Offline Total**.
+- **Widget de inicio** con 3 accesos en 1 toque: **Preguntar**, **Pantalla** y **Chain**.
+
+### 4. Copiloto de Pantalla en 1 Toque (`Pantalla`)
+- Desde la barra superior del chat, el Quick Tile o el Widget, lee de forma segura la pantalla activa vía Accesibilidad (manteniendo bloqueados campos `isPassword` y apps bancarias/gestores).
+- Detecta **estafas/phishing**, **URLs riesgosas**, **semillas expuestas**, **direcciones Stellar `G...`** y **montos USDC**, con 4 acciones inmediatas: **Resumir**, **Traducir ES**, **Estafa / Phishing** y **Cobro → Chain**.
+
+### 5. Modo Reunión / Clase Offline → Minuta + Tareas + PDF
+- En **Crear → Hablar por voz → Reunión**, graba audio continuo o agrega notas rápidas con cronómetro, extrae **resumen ejecutivo**, **acuerdos** y **tareas detectadas**.
+- Permite **agendar cada tarea en el Calendario** y exportar la minuta completa a **PDF en Descargas** con 1 toque.
+
+### 6. Modo Blockchain Avanzado (`Code Witness G0–G5` + Soroban UX)
+- **Interfaz terminal independiente** (botón **`Chain`** en el chat, botón **`Salir`** + `BackHandler`).
+- **Llaves de Sesión Programables:** otorga presupuestos temporales al agente (ej. máx `5.00 USDC / 24h` solo para `HTTP 402`) con revocación en 1 toque.
+- **Simulador Pre-Firma:** traduce en español claro qué se va a firmar, el fee estimado (`100 stroops`), el saldo restante de la sesión y advertencias antes de evaluar `G0–G5`.
+- **Peaje Autónomo 402:** parsea retos `HTTP 402` (JSON o headers `X-Payment-Required`), sella recurso + factura en `G3` y los somete a **`G0–G5` + raíz Merkle RFC 6962 en `MEMO_HASH`**, con botón **Simular Reto 402**.
+
+### 7. Radar Zero-Leak, Pulso Matutino y Banco de Pruebas Neural
+- **Radar de Tráfico Zero-Leak:** firewall saliente activo por dominio, bloqueo permanente por host, **Cerrojo Offline Total (Kill Switch)** y exportación de prueba de privacidad.
+- **Pulso Matutino (Solo Lectura):** resumen autónomo local de agenda, notificaciones, gastos OCR y estado `Code Witness G0` con protección térmica y de batería (`<25%` sin cargador).
+- **Banco de Pruebas Neural:** 8 pruebas deterministas on-device (anti-alucinación, trampas lógicas, analizador estático JS/Python, router a JS Sandbox, anti-SSRF y consistencia numérica) con calificación **`S/A/B/C`** y telemetría RAM/CPU/`tok/s`.
+
+### 8. Control Silencioso de Voz y OCR
+- Captura **OCR de cámara silenciosa por defecto** (sin leer respuestas en voz alta inesperadamente).
+- Barra flotante global **Silenciar** mientras el bot habla, botón de altavoz por mensaje y silenciado automático al pasar a segundo plano.
+
+---
+
+## Catálogo Verificado de Modelos (Texto en Español + Imagen)
+
+### Modelos de Texto (LLMs GGUF)
+| Modelo | Cuantización | Disco | RAM Pico | Notas / Pruebas reales |
+| :--- | :---: | :---: | :---: | :--- |
+| **Asistente Anti-Alucinación + Book RAG** | Integrado | 0 MB | ~45 MB | PDFs con citas, cálculos exactos JS, notas |
+| **LFM2 350M (Liquid AI)** | `Q4_K_M` | **219 MB** | ~590 MB | **Verificado en español ✓** · 96–101 tok/s CPU y lógica `3-1=2` correcta |
+| **Gemma 3 270M Instruct (Google)** | `Q4_K_M` | 241 MB | ~620 MB | 87 tok/s CPU (solo chat/saludo ultra breve; micro 270M) |
+| **SmolLM2 360M Instruct** | `Q4_K_M` | 258 MB | ~640 MB | Mínima RAM y batería |
+| **Bonsai 1.7B (1-Bit)** | `Q1_0` | 236 MB | ~750 MB | Ultra rápido para conversación ligera |
+| **Qwen3 0.6B** | `Q4_K_M` | 378 MB | ~950 MB | Excelente en formato estructurado y tool calling GBNF |
+| **LFM2 700M (Liquid AI)** | `Q4_K_M` | 447 MB | ~980 MB | Español fluido y mayor capacidad que 350M |
+| **Qwen2.5 0.5B Instruct** | `Q4_K_M` | 469 MB | ~960 MB | Multilingüe oficial muy equilibrado |
+| **Qwen3.5 0.8B** | `Q4_K_M` | 507 MB | ~1.05 GB | Español fluido y seguimiento de instrucciones |
+| **Ternary Bonsai 2 2B** | `Q2_0` | 521 MB | ~1.15 GB | 2B compacto en solo 521 MB |
+| **LFM2.5 1.2B Instruct (Liquid AI)** | `Q4_K_M` | 697 MB | ~1.22 GB | Gran balance inteligencia/velocidad en móvil |
+| **Gemma 3 1B Instruct** | `Q4_K_M` | 769 MB | ~1.25 GB | Baja alucinación con contexto RAG |
+| **Llama 3.2 1B Instruct** | `Q4_K_M` | 770 MB | ~1.28 GB | Redacción y cultura general |
+| **IBM Granite 3.1 MoE 1B (A400M)** | `Q4_K_M` | 784 MB | ~1.28 GB | Velocidad de 400M con cerebro 1B |
+| **Qwen2.5 1.5B Instruct** | `Q4_K_M` | 940 MB | ~1.85 GB | Multilingüe `<1 GB` muy sólido en español |
+| **Qwen3 1.7B** | `Q4_K_M` | 1.06 GB | ~2.10 GB | Razonamiento multi-paso y código |
+| **Salamandra 2B Instruct (BSC)** | `Q3_K_M` | 1.22 GB | ~2.15 GB | Entrenado con enfoque nativo en español |
+| **Qwen3.5 2B** | `Q4_K_M` | 1.22 GB | ~2.20 GB | Salto fuerte en español y agentes (6–8 GB RAM) |
+| **Gemma 3n E2B** | `Q4_K_M` | 2.89 GB | ~2.65 GB | Alta fidelidad en equipos 8 GB+ |
+
+### Modelos de Imagen (`stable-diffusion.cpp` GGUF)
+| Modelo | Cuantización | Disco | Pasos | Notas / Pruebas reales |
+| :--- | :---: | :---: | :---: | :--- |
+| **SDXS-512 (Recomendado)** | `Q8_0` | **651 MB** | **1 paso** | **Verificado en español ✓** (`4.8–5.0s` CPU, 512×512 nítido con TAESD) |
+| **Segmind Tiny-SD** | `Q4_K` | 739 MB | 15 pasos | Compacto SD 1.x |
+| **Segmind Tiny-SD Q8_0** | `Q8_0` | 814 MB | 16 pasos | Probado en español (más lento que SDXS-512) |
+| **Realistic Vision V6 HyperVAE** | `Q2_K` | 1.47 GB | 14 pasos | Fotorealista compacto con HyperVAE |
+| **Stable Diffusion 1.5** | `Q4_0` | 1.49 GB | 16 pasos | Clásico EMA-only para retratos e `img2img` |
+| **DreamShaper 8 LCM** | `IQ4_NL` | 1.50 GB | 5 pasos | Arte rápido CFG 1.5 optimizado para `sd.cpp` |
+| **SD-Turbo** | `Q8_0` | 1.93 GB | 4 pasos | Alta calidad rápida en 6–8+ GB RAM |
+
+> **Nota técnica sobre modelos `<500 MB` de imagen:** en pruebas reales con `sd-cli`, cuantizar `SDXS-512` a `Q4_0` (`550 MB`) degrada la imagen en artefactos glitch/cubistas. Por ahora, **`SDXS-512 Q8_0` (`651 MB`)** es el mínimo real nítido todo-en-uno compatible con `stable-diffusion.cpp`.
 
 ---
 
@@ -91,15 +123,15 @@ La mayoría de asistentes de IA dependen de suscripciones mensuales en la nube, 
 
 ```mermaid
 flowchart LR
-    UI["app (Jetpack Compose · Obsidian Studio)"]
-    AG["core-agent (Orchestrator · Anti-Hallucination)"]
+    UI["app (Jetpack Compose · Noir Craft + Chain Terminal)"]
+    AG["core-agent (Orchestrator · EpistemicGuard · Bench Lab)"]
     RT["core-runtime (ModelCatalog · SlotOrchestrator · Downloader)"]
     AV["core-avatar (25 Shapes · 53 States · 49-Stop Glow)"]
-    EC["core-ecosystem (Book RAG · Slides PPTX/PDF · Routines · MCP)"]
+    EC["core-ecosystem (Vault RAG · LAN OpenAI · Code Witness · Toll 402 · Minutes · Copilot)"]
     SB["core-sandbox (POSIX · Rhino JS · Workspace Snapshots)"]
-    SC["core-security (PromptGuard · ApprovalBroker · Audit Log)"]
+    SC["core-security (Radar Zero-Leak · PromptGuard · Audit Chain)"]
     SI["core-self-improve (FailureJournal · Reflection · Instincts)"]
-    NDK["native-engines (C++20 JNI · stable-diffusion.cpp)"]
+    NDK["native-engines (C++20 JNI · llama.cpp + stable-diffusion.cpp)"]
 
     UI --> AG & RT & AV & EC & SB & SC & SI
     AG --> RT & EC & SB & SC & SI
@@ -108,24 +140,24 @@ flowchart LR
 
 | Módulo | Responsabilidad |
 | :--- | :--- |
-| `:app` | UI Jetpack Compose, `MobileBotViewModel`, SQLite, Voz Android, PDF/OCR, JNI |
-| `:core-agent` | Orquestación de bots, `PreLlmIntentRouter` (extracción determinista + recorte de tools), asistente anti-alucinación |
-| `:core-runtime` | Perfilador de RAM, catálogo GGUF/ONNX, descargador resiliente, slots anti-OOM, `PersistentTaskQueue` crash-safe |
-| `:core-avatar` | Motor procedural vectorial (25 formas, 53 estados, físicas de resortes 120 Hz) |
-| `:core-ecosystem` | Book RAG (384D + BM25), flashcards, quiz, exportador PPTX/PDF, rutinas, `NightShiftBriefingEngine`, MCP, OAuth |
+| `:app` | UI Jetpack Compose, `BlockchainModeScreen`, Quick Tile, Widget, `ACTION_ASSIST`, SQLite, Voz Android, PDF/OCR |
+| `:core-agent` | Orquestación de bots, `PreLlmIntentRouter`, `EpistemicGuard`, `OnDeviceBenchmarkLab` (8 pruebas) |
+| `:core-runtime` | Perfilador de RAM, catálogo GGUF/ONNX (LLMs español + imagen + VLM), slots anti-OOM |
+| `:core-avatar` | Motor procedural vectorial (25 formas, 53 estados, físicas de resortes) |
+| `:core-ecosystem` | `DocumentVaultIndexer`, `LanNeuralStationServer`, `CodeWitnessPaymentGate`, `AutonomousToll402Engine`, `SorobanSessionKeyEngine`, `MorningPulseEngine`, `MeetingMinutesEngine`, `ScreenCopilotAnalyzer` |
 | `:core-sandbox` | Workspace aislado, snapshots/diff/rollback, terminal POSIX + JS |
-| `:core-security` | `PromptGuard`, `BiometricApprovalGate` (TOCTOU-safe), `HashChainedAuditLog` (SHA-256), control de taint |
+| `:core-security` | `NetworkSafetyGuard` (**Radar Zero-Leak** + **Cerrojo Offline Total**), `PromptGuard`, `BiometricApprovalGate`, `HashChainedAuditLog` |
 | `:core-self-improve` | Diario de fallos, reflexión diferida, reglas/instintos y skills versionadas |
-| `native-engines` | Motor C++20 JNI + submódulo `stable-diffusion.cpp` |
+| `native-engines` | Motores C++20 JNI (`llama.cpp` + `stable-diffusion.cpp`) |
 
 ---
 
-## Descarga e Instalación Rápida (Sin compilar)
+## Descarga e Instalación Rápida
 
 1. Ve a [**Releases → HandPilot**](https://github.com/santinofuentesAI/handpilot/releases/latest).
-2. Descarga **`HandPilot-arm64-v8a.apk`** (recomendado para casi todos los teléfonos Android modernos) o **`MobileBot-v0.1.0-universal.apk`** si usas emulador `x86_64`.
+2. Descarga **`HandPilot-v0.1.18-arm64-v8a.apk`** (recomendado para casi todos los teléfonos Android modernos).
 3. Abre el APK en tu celular y acepta instalar aplicaciones de fuentes desconocidas.
-4. *(Opcional)* Dentro de la app, ve a **Ajustes → Modelos** para descargar modelos offline (por ejemplo **Qwen3 0.6B** · 378 MB o **SDXS-512** · 651 MB) o úsala desde el primer segundo con el asistente integrado, cálculo JS, visión/OCR ML Kit y Book RAG.
+4. *(Opcional)* Ve a **Ajustes → Modelos** para descargar modelos offline (por ejemplo **`LFM2 350M`** · `219 MB`, **`Qwen3 0.6B`** · `378 MB` o **`SDXS-512`** · `651 MB`).
 
 ---
 
@@ -136,47 +168,27 @@ flowchart LR
 - **Android SDK (API 35)** y **NDK 27+** con CMake
 - **Git** con submódulos
 
-### 1. Clonar el repositorio (incluyendo `stable-diffusion.cpp`)
+### 1. Clonar el repositorio
 ```bash
 git clone --recursive https://github.com/santinofuentesAI/handpilot.git
 cd handpilot
 ```
 
-### 2. Ejecutar todas las pruebas funcionales JVM (7 módulos)
+### 2. Ejecutar verificación de privacidad y las 7 suites JVM
 ```bash
+bash scripts/check_privacy.sh
 ./gradlew :core-avatar:test :core-runtime:test :core-agent:test \
           :core-sandbox:test :core-security:test :core-ecosystem:test \
           :core-self-improve:test
 ```
 
-### 3. Compilar el APK Debug
+### 3. Compilar el APK Release (ARM64)
 ```bash
-./gradlew :app:assembleDebug
+./gradlew :app:assembleRelease -Pmobilebot.abis=arm64-v8a
 ```
-El APK quedará generado en `app/build/outputs/apk/debug/app-debug.apk`.
 
 ---
 
 ## Licencia
 
-Distribuido bajo la [**Licencia MIT**](LICENSE) — Copyright © 2026 [@santinofuentesAI](https://github.com/santinofuentesAI).  
-Integra [`ggml-org/llama.cpp`](https://github.com/ggml-org/llama.cpp) y [`leejet/stable-diffusion.cpp`](https://github.com/leejet/stable-diffusion.cpp) como submódulos nativos bajo sus respectivas licencias MIT.
-
----
-
-## Capturas de la App
-
-<div align="center">
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/assets/screenshots/mobilebot_chat_home.png" alt="Chat OLED y Avatar Procedural" width="280" /><br />
-      <sub><b>Chat OLED + Avatar Procedural</b></sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/assets/screenshots/mobilebot_code_sandbox.png" alt="Planificación y Código JS en Sandbox" width="280" /><br />
-      <sub><b>Planificación y Código JS en Sandbox</b></sub>
-    </td>
-  </tr>
-</table>
-</div>
+Distribuido bajo la licencia [MIT](LICENSE).
