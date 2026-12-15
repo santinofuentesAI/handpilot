@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         handleIncomingShareIntent(intent)
+        handleShortcutIntent(intent)
         setContent {
             val vm = mainVm
 
@@ -121,6 +122,21 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingShareIntent(intent)
+        handleShortcutIntent(intent)
+    }
+
+    private fun handleShortcutIntent(intent: Intent?) {
+        when (intent?.action) {
+            Intent.ACTION_ASSIST, ACTION_QUICK_ASSIST -> mainVm.triggerSystemShortcut(ACTION_QUICK_ASSIST)
+            ACTION_SCREEN_COPILOT -> mainVm.triggerSystemShortcut(ACTION_SCREEN_COPILOT)
+            ACTION_OPEN_BLOCKCHAIN -> mainVm.triggerSystemShortcut(ACTION_OPEN_BLOCKCHAIN)
+        }
+    }
+
+    companion object {
+        const val ACTION_QUICK_ASSIST = "com.mobilebot.app.ACTION_QUICK_ASSIST"
+        const val ACTION_SCREEN_COPILOT = "com.mobilebot.app.ACTION_SCREEN_COPILOT"
+        const val ACTION_OPEN_BLOCKCHAIN = "com.mobilebot.app.ACTION_OPEN_BLOCKCHAIN"
     }
 
     override fun onStop() {
@@ -178,7 +194,35 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var initialSettingsSection by remember { mutableIntStateOf(0) }
     var initialMoreSection by remember { mutableIntStateOf(0) }
+    val pendingShortcut by vm.pendingSystemShortcut.collectAsState()
+    val pendingChainPrefill by vm.pendingBlockchainPrefill.collectAsState()
     val haptics = LocalHapticFeedback.current
+
+    androidx.compose.runtime.LaunchedEffect(pendingShortcut, pendingChainPrefill) {
+        when (pendingShortcut) {
+            MainActivity.ACTION_OPEN_BLOCKCHAIN -> {
+                isBlockchainMode = true
+                vm.consumeSystemShortcut()
+            }
+            MainActivity.ACTION_SCREEN_COPILOT -> {
+                isBlockchainMode = false
+                selectedTab = 0
+                vm.captureScreenForCopilot()
+                vm.consumeSystemShortcut()
+            }
+            MainActivity.ACTION_QUICK_ASSIST -> {
+                isBlockchainMode = false
+                selectedTab = 0
+                if (vm.voiceController.hasMicPermission()) {
+                    vm.voiceController.triggerAndroidOfflineSttFallback(autoSendToChat = true)
+                }
+                vm.consumeSystemShortcut()
+            }
+        }
+        if (pendingChainPrefill != null) {
+            isBlockchainMode = true
+        }
+    }
 
     if (showOnboarding) {
         OnboardingScreen(

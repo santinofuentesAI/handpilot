@@ -559,19 +559,176 @@ fun ImagineAndVoiceScreen(
                 }
             }
         } else {
-            // Voice Sub-mode Switcher: Transcribir (Dictado) vs Modo llamada (Local Spanish Voice Call)
+            // Voice Sub-mode Switcher: Transcribir | Llamada | Reunión (Offline Minutes + Tasks + PDF)
             MbSegmentedToggle(
-                options = listOf("Transcribir", "Modo llamada"),
+                options = listOf("Transcribir", "Llamada", "Reunión"),
                 selectedIndex = voiceSubMode,
                 onSelect = { next ->
-                    if (next == 0 && callState.isActive) {
+                    if (next != 1 && callState.isActive) {
                         vm.endVoiceCall()
                     }
                     voiceSubMode = next
                 },
             )
 
-            if (voiceSubMode == 1) {
+            if (voiceSubMode == 2) {
+                // =========================================================================
+                // MODO REUNIÓN / CLASE OFFLINE -> MINUTA + TAREAS + CALENDARIO + PDF
+                // =========================================================================
+                val mRecording by vm.meetingRecording.collectAsState()
+                val mTitle by vm.meetingTitle.collectAsState()
+                val mElapsedSec by vm.meetingElapsedSec.collectAsState()
+                val mPartial by vm.meetingPartialText.collectAsState()
+                val mSegments by vm.meetingSegments.collectAsState()
+                val mMinutes by vm.meetingMinutes.collectAsState()
+                val mStatus by vm.meetingStatus.collectAsState()
+                var manualNote by remember { mutableStateOf("") }
+
+                val mTimerLabel = remember(mElapsedSec) {
+                    "%02d:%02d".format(mElapsedSec / 60L, mElapsedSec % 60L)
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    MbCard(
+                        containerColor = MbColors.SurfaceElevated,
+                        borderColor = if (mRecording) MbColors.Danger.copy(alpha = 0.55f) else MbColors.Border,
+                    ) {
+                        MbSectionHeader(
+                            title = "Modo Reunión / Clase Offline",
+                            subtitle = "Graba o anota sesiones largas, extrae acuerdos + tareas y guarda minuta PDF en Descargas.",
+                            trailing = {
+                                MbBadge(
+                                    text = if (mRecording) "Grabando $mTimerLabel" else "$mTimerLabel · ${mSegments.size} notas",
+                                    color = if (mRecording) MbColors.Danger else MbColors.Success,
+                                )
+                            },
+                        )
+                        MbTextField(
+                            value = mTitle,
+                            onValueChange = { vm.setMeetingTitle(it) },
+                            placeholder = "Título de la reunión o clase",
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            if (mRecording) {
+                                MbPrimaryButton(
+                                    text = "Detener Grabación",
+                                    onClick = { vm.stopMeetingCapture() },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            } else {
+                                MbPrimaryButton(
+                                    text = if (mSegments.isEmpty()) "Iniciar Reunión" else "Continuar Audio",
+                                    onClick = {
+                                        if (vm.voiceController.hasMicPermission()) {
+                                            vm.startMeetingCapture(mTitle)
+                                        } else {
+                                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            MbSecondaryButton(
+                                text = "Limpiar",
+                                onClick = { vm.clearMeetingSession() },
+                            )
+                        }
+                        if (mPartial.isNotBlank()) {
+                            Text("… $mPartial", fontSize = 13.sp, color = MbColors.Success)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            MbTextField(
+                                value = manualNote,
+                                onValueChange = { manualNote = it },
+                                placeholder = "O pega / agrega nota o acuerdo rápido...",
+                                modifier = Modifier.weight(1f),
+                            )
+                            MbSecondaryButton(
+                                text = "Agregar",
+                                onClick = {
+                                    vm.addManualMeetingNote(manualNote)
+                                    manualNote = ""
+                                },
+                            )
+                        }
+                        if (mSegments.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                mSegments.takeLast(6).forEach { seg ->
+                                    Text(
+                                        "[${seg.timestampLabel}] ${seg.text}",
+                                        fontSize = 12.sp,
+                                        color = MbColors.TextSecondary,
+                                    )
+                                }
+                            }
+                            MbPrimaryButton(
+                                text = "Generar Minuta + Tareas",
+                                onClick = { vm.generateMeetingMinutes() },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        mStatus?.let { st ->
+                            Text(st, fontSize = 12.sp, color = MbColors.Success)
+                        }
+                    }
+
+                    mMinutes?.let { rep ->
+                        MbCard(containerColor = MbColors.SurfaceElevated, borderColor = MbColors.Success.copy(alpha = 0.45f)) {
+                            MbSectionHeader(
+                                title = rep.title,
+                                subtitle = "Minuta lista (${rep.segmentCount} fragmentos · 100% local)",
+                                trailing = { MbBadge("Lista ✓", MbColors.Success) },
+                            )
+                            Text("Resumen Ejecutivo", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MbColors.PureWhite)
+                            rep.summaryBullets.forEach { b ->
+                                Text("• $b", fontSize = 12.5.sp, color = MbColors.TextSecondary)
+                            }
+                            if (rep.decisions.isNotEmpty()) {
+                                Text("Acuerdos y Decisiones", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MbColors.PureWhite)
+                                rep.decisions.forEach { d ->
+                                    Text("✓ $d", fontSize = 12.5.sp, color = MbColors.Success)
+                                }
+                            }
+                            if (rep.actionItems.isNotEmpty()) {
+                                Text("Tareas Detectadas", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MbColors.PureWhite)
+                                rep.actionItems.forEach { item ->
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            "• ${item.title} (${item.whenHint})",
+                                            fontSize = 12.sp,
+                                            color = MbColors.TextPrimary,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        MbPillChip(
+                                            text = "Agendar",
+                                            selected = false,
+                                            onClick = { vm.scheduleMeetingTask(item) },
+                                        )
+                                    }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                MbPrimaryButton(
+                                    text = "Guardar PDF en Descargas",
+                                    onClick = { vm.exportMeetingMinutesPdf() },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                MbSecondaryButton(
+                                    text = "Copiar MD",
+                                    onClick = { clipboard.setText(AnnotatedString(rep.markdownReport)) },
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (voiceSubMode == 1) {
                 // =========================================================================
                 // MODO LLAMADA LOCAL EN ESPAÑOL (STT -> IA local -> TTS español en bucle)
                 // =========================================================================

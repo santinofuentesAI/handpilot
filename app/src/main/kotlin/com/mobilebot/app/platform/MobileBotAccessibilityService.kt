@@ -17,6 +17,14 @@ data class UiA11yNode(
     val clickable: Boolean,
 )
 
+data class ScreenCopilotCapture(
+    val packageName: String = "",
+    val fullText: String = "",
+    val nodeCount: Int = 0,
+    val blockedByPrivacy: Boolean = false,
+    val message: String = "",
+)
+
 /**
  * Shared singleton bridge holding references only while the user opts into [MobileBotAccessibilityService].
  */
@@ -70,6 +78,34 @@ object AccessibilityScreenBridge {
                 appendLine("  [${n.refId}] ${n.className}${if (n.clickable) " (clickable)" else ""}: ${n.label}")
             }
         }
+    }
+
+    fun captureCopilotPayload(): ScreenCopilotCapture {
+        val svc = serviceRef?.get()
+            ?: return ScreenCopilotCapture(message = "Servicio de Accesibilidad desactivado. Actívalo en Ajustes > Accesibilidad o pega texto manualmente.")
+        val root = svc.rootInActiveWindow
+            ?: return ScreenCopilotCapture(message = "No hay ventana activa inspeccionable.")
+        val pkg = root.packageName?.toString()?.lowercase().orEmpty()
+        if (pkg in BLOCKED_SENSITIVE_PACKAGES || "keyguard" in pkg || "bank" in pkg || "wallet" in pkg || "authenticator" in pkg) {
+            return ScreenCopilotCapture(
+                packageName = pkg,
+                blockedByPrivacy = true,
+                message = "Captura bloqueada por privacidad en app sensible ($pkg).",
+            )
+        }
+        val collected = ArrayList<UiA11yNode>(80)
+        val nodeRefs = HashMap<Int, AccessibilityNodeInfo>()
+        walkTree(root, collected, nodeRefs, 80)
+        svc.cacheNodeMap(nodeRefs)
+        _lastNodes.value = collected.take(40)
+        val text = collected.mapNotNull { n -> n.label.takeIf { it.isNotBlank() } }.distinct().joinToString("\n")
+        return ScreenCopilotCapture(
+            packageName = pkg,
+            fullText = text,
+            nodeCount = collected.size,
+            blockedByPrivacy = false,
+            message = "Capturados ${collected.size} nodos de $pkg.",
+        )
     }
 
     fun clickNode(refId: Int): Boolean {

@@ -63,6 +63,7 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
     val flashcards by vm.studyFlashcards.collectAsState()
     val quiz by vm.studyQuiz.collectAsState()
     val isBusy by vm.isBusy.collectAsState()
+    val autoVaultRag by vm.autoVaultRagEnabled.collectAsState()
 
     var studyTab by remember { mutableIntStateOf(0) }
     var showAdvanced by remember { mutableStateOf(false) }
@@ -79,6 +80,22 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
         if (uri != null) {
             vm.importLocalBookUri(uri, customTitle = customBookTitle)
             customBookTitle = ""
+        }
+    }
+
+    val multiDocumentPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            vm.importMultipleBookUris(uris)
+        }
+    }
+
+    val folderTreePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri != null) {
+            vm.importVaultFolderTree(treeUri)
         }
     }
 
@@ -150,6 +167,45 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                             onClick = { vm.loadSampleStudyGuide() },
                         )
                     }
+                }
+
+                // Multi-Document Vault Controls (HandPilot Bóveda RAG)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    MbSecondaryButton(
+                        text = "Varios archivos",
+                        onClick = {
+                            multiDocumentPicker.launch(
+                                arrayOf("application/pdf", "application/epub+zip", "text/plain", "text/markdown", "*/*")
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MbSecondaryButton(
+                        text = "Carpeta RAG",
+                        onClick = { folderTreePicker.launch(null) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MbSecondaryButton(
+                        text = "Sync Local",
+                        onClick = { vm.syncWorkspaceToVault() },
+                    )
+                }
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Auto-citar Bóveda RAG dentro del Chat principal",
+                        fontSize = 12.5.sp,
+                        color = MbColors.TextSecondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    androidx.compose.material3.Switch(
+                        checked = autoVaultRag,
+                        onCheckedChange = { vm.setAutoVaultRagEnabled(it) },
+                    )
                 }
 
                 if (books.isEmpty()) {

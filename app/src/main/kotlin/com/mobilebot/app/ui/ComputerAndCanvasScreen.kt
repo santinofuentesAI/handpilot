@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.mobilebot.sandbox.ShellTier
 import kotlinx.coroutines.launch
@@ -78,7 +79,7 @@ private fun DeveloperSandboxHub(vm: MobileBotViewModel) {
     var devSection by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().background(MbColors.Bg)) {
         MbSegmentedToggle(
-            options = listOf("Terminal Sandbox / JS", "Navegador WebView"),
+            options = listOf("Sandbox JS", "Navegador", "Estación LAN"),
             selectedIndex = devSection,
             onSelect = { devSection = it },
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -86,6 +87,136 @@ private fun DeveloperSandboxHub(vm: MobileBotViewModel) {
         when (devSection) {
             0 -> TerminalSandboxTab(vm)
             1 -> LiveBrowserTab(vm)
+            else -> LanNeuralStationTab(vm)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LanNeuralStationTab(vm: MobileBotViewModel) {
+    val st by vm.lanStationStatus.collectAsState()
+    val testResult by vm.lanTestResult.collectAsState()
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var portInput by remember(st.port) { mutableStateOf(st.port.toString()) }
+    var lanOnly by remember(st.restrictToLan) { mutableStateOf(st.restrictToLan) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            MbCard(
+                containerColor = MbColors.SurfaceElevated,
+                borderColor = if (st.running) MbColors.Success.copy(alpha = 0.5f) else MbColors.Border,
+            ) {
+                MbSectionHeader(
+                    title = "Estación Neural LAN (API OpenAI)",
+                    subtitle = "Conecta tu laptop, VS Code o scripts al LLM de tu celular por Wi-Fi sin pagar APIs.",
+                    trailing = {
+                        MbBadge(
+                            text = if (st.running) "Activo :${st.port}" else "Detenido",
+                            color = if (st.running) MbColors.Success else MbColors.TextMuted,
+                        )
+                    },
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    MbTextField(
+                        value = portInput,
+                        onValueChange = { portInput = it.filter { ch -> ch.isDigit() }.take(5) },
+                        placeholder = "Puerto (8080)",
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (st.running) {
+                        MbSecondaryButton(
+                            text = "Detener",
+                            onClick = { vm.stopLanNeuralStation() },
+                        )
+                    } else {
+                        MbPrimaryButton(
+                            text = "Iniciar Servidor",
+                            onClick = {
+                                val port = portInput.toIntOrNull()?.coerceIn(1024, 65535) ?: 8080
+                                vm.startLanNeuralStation(port = port, restrictToLan = lanOnly)
+                            },
+                        )
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Solo red local Wi-Fi (192.168/10/172/localhost)",
+                        fontSize = 12.5.sp,
+                        color = MbColors.TextSecondary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    androidx.compose.material3.Switch(
+                        checked = lanOnly,
+                        onCheckedChange = { lanOnly = it },
+                    )
+                }
+                Text(
+                    "Endpoint Base URL: ${st.baseUrlV1}\nModelo expuesto: ${st.modelId} · Peticiones atendidas: ${st.requestsServed}",
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = if (st.running) MbColors.Success else MbColors.TextSecondary,
+                )
+                Text(
+                    "Bearer Token: ${st.authToken}",
+                    fontSize = 11.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = MbColors.TextMuted,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MbSecondaryButton(
+                        text = "Copiar URL + Token",
+                        onClick = {
+                            clipboard.setText(
+                                androidx.compose.ui.text.AnnotatedString(
+                                    "OPENAI_BASE_URL=${st.baseUrlV1}\nOPENAI_API_KEY=${st.authToken}\nMODEL=${st.modelId}",
+                                ),
+                            )
+                        },
+                    )
+                    MbSecondaryButton(
+                        text = "Copiar curl",
+                        onClick = {
+                            clipboard.setText(
+                                androidx.compose.ui.text.AnnotatedString(
+                                    """curl -s ${st.baseUrlV1}/chat/completions -H "Authorization: Bearer ${st.authToken}" -H "Content-Type: application/json" -d '{"model":"${st.modelId}","messages":[{"role":"user","content":"Hola desde mi PC"}]}'""",
+                                ),
+                            )
+                        },
+                    )
+                    MbSecondaryButton(
+                        text = "Rotar Token",
+                        onClick = { vm.regenerateLanToken() },
+                    )
+                    MbPrimaryButton(
+                        text = "Probar Loopback",
+                        onClick = { vm.testLanStationLoopback() },
+                        enabled = st.running,
+                    )
+                }
+                testResult?.let { res ->
+                    Text(
+                        res,
+                        fontSize = 12.sp,
+                        color = if (res.startsWith("✓")) MbColors.Success else MbColors.Danger,
+                    )
+                }
+                if (st.recentLogs.isNotEmpty()) {
+                    Text(
+                        "Registro LAN reciente:\n" + st.recentLogs.take(5).joinToString("\n") { "• $it" },
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MbColors.TextMuted,
+                    )
+                }
+            }
         }
     }
 }

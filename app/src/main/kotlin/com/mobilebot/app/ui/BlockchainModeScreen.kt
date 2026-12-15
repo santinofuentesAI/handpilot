@@ -111,6 +111,7 @@ fun BlockchainModeScreen(
     BackHandler(onBack = onExit)
 
     val st by vm.stellarWalletState.collectAsState()
+    val pendingPrefill by vm.pendingBlockchainPrefill.collectAsState()
     var activeTab by remember { mutableIntStateOf(0) }
     var localToast by remember { mutableStateOf<String?>(null) }
 
@@ -120,6 +121,17 @@ fun BlockchainModeScreen(
     var sendEvidenceInput by remember { mutableStateOf("Factura #104 · Servicio consultoría") }
     var sendEscrowInput by remember { mutableStateOf("") }
     var sendCoApproved by remember { mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(pendingPrefill) {
+        val pre = vm.consumeBlockchainPrefill()
+        if (pre != null) {
+            if (pre.first.isNotBlank()) sendDestInput = pre.first
+            sendAmtInput = String.format(java.util.Locale.US, "%.2f", pre.second)
+            sendEvidenceInput = pre.third
+            activeTab = 2
+            localToast = "Cobro precargado desde Copiloto de Pantalla."
+        }
+    }
 
     val navTabs = remember {
         listOf(
@@ -1027,22 +1039,65 @@ private fun ChainPaymentsG0G5Tab(
                     )
                 }
 
-                ChainPrimaryButton(
-                    text = "EVALUAR G0–G5 Y GENERAR SEP-0007",
-                    onClick = {
-                        if (parsedAmt <= 0.0) {
-                            onNotify("Ingresa un monto USDC mayor a 0.")
-                        } else {
-                            vm.prepareCodeWitnessPayment(
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    ChainGhostButton(
+                        text = "Simular Pre-Firma",
+                        onClick = {
+                            vm.simulatePaymentDraft(
                                 destination = sendDestInput,
-                                amountUsdc = parsedAmt,
+                                amountUsdc = parsedAmt.coerceAtLeast(0.0),
                                 evidenceText = sendEvidenceInput,
                                 humanCoApproved = sendCoApproved,
-                                escrowContractId = sendEscrowInput,
+                                scope = "VERIFIED_PAYMENT",
                             )
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ChainPrimaryButton(
+                        text = "Evaluar G0–G5",
+                        onClick = {
+                            if (parsedAmt <= 0.0) {
+                                onNotify("Ingresa un monto USDC mayor a 0.")
+                            } else {
+                                vm.prepareCodeWitnessPayment(
+                                    destination = sendDestInput,
+                                    amountUsdc = parsedAmt,
+                                    evidenceText = sendEvidenceInput,
+                                    humanCoApproved = sendCoApproved,
+                                    escrowContractId = sendEscrowInput,
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                // Live Soroban Pre-Sign Human-Readable Simulation Result
+                val simSummary by vm.lastTxSimulation.collectAsState()
+                simSummary?.let { sim ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = ChainColors.Bg,
+                        border = BorderStroke(
+                            1.dp,
+                            if (sim.securityWarnings.isEmpty() && sim.passesSessionPolicy) ChainColors.NeonMint.copy(alpha = 0.45f) else ChainColors.Amber.copy(alpha = 0.55f),
+                        ),
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "SIMULACIÓN PRE-FIRMA",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = ChainColors.NeonMint,
+                            )
+                            Text(sim.humanReadableEs, fontSize = 11.5.sp, color = ChainColors.TextPrimary)
+                            sim.securityWarnings.forEach { w ->
+                                Text("⚠ $w", fontSize = 11.sp, color = ChainColors.Amber)
+                            }
                         }
-                    },
-                )
+                    }
+                }
 
                 // Receipt Breakdown
                 st.lastWitnessReceipt?.let { rec ->
@@ -1099,6 +1154,123 @@ private fun ChainPaymentsG0G5Tab(
                                 },
                                 modifier = Modifier.weight(1f),
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // HandPilot v0.1.18: Llaves de Sesión Programables (Soroban Smart-Wallet Scoped Budgets)
+        item {
+            val sessionKeys by vm.sessionKeys.collectAsState()
+            val activeSessionId by vm.activeSessionKeyId.collectAsState()
+            var skLabel by remember { mutableStateOf("Sesión Agente 24h") }
+            var skTotal by remember { mutableStateOf("5.00") }
+            var skMaxTx by remember { mutableStateOf("2.00") }
+            var skScope by remember { mutableStateOf("HTTP_402") }
+
+            ChainCard(
+                containerColor = ChainColors.SurfaceElevated,
+                borderColor = ChainColors.NeonMint.copy(alpha = 0.45f),
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "LLAVES DE SESIÓN PROGRAMABLES",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        color = ChainColors.NeonMint,
+                    )
+                    ChainBadge(text = "${sessionKeys.count { it.isActiveAt() }} activas", color = ChainColors.NeonMint)
+                }
+                Text(
+                    "Otorga presupuestos temporales al agente (ej. máx 5 USDC/24h solo para HTTP 402) con revocación en 1 toque.",
+                    fontSize = 12.sp,
+                    color = ChainColors.TextMuted,
+                )
+                ChainTextField(value = skLabel, onValueChange = { skLabel = it }, placeholder = "Nombre de sesión")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChainTextField(value = skTotal, onValueChange = { skTotal = it }, placeholder = "Tope Total USDC", modifier = Modifier.weight(1f))
+                    ChainTextField(value = skMaxTx, onValueChange = { skMaxTx = it }, placeholder = "Máx/Tx USDC", modifier = Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("HTTP_402" to "Solo 402", "VERIFIED_PAYMENT" to "Solo Pagos", "ALL" to "Todos").forEach { (sc, lbl) ->
+                        val sel = skScope == sc
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (sel) ChainColors.NeonMint.copy(alpha = 0.2f) else ChainColors.Bg,
+                            border = BorderStroke(1.dp, if (sel) ChainColors.NeonMint else ChainColors.Border),
+                            modifier = Modifier.mbClickable { skScope = sc },
+                        ) {
+                            Text(
+                                lbl,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (sel) ChainColors.NeonMint else ChainColors.TextMuted,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
+                ChainPrimaryButton(
+                    text = "Crear Llave de Sesión (24h)",
+                    onClick = {
+                        val tot = skTotal.replace(',', '.').toDoubleOrNull() ?: 5.0
+                        val single = skMaxTx.replace(',', '.').toDoubleOrNull() ?: 2.0
+                        vm.createSessionKey(
+                            label = skLabel,
+                            agentScope = skScope,
+                            maxTotalUsdc = tot,
+                            maxSingleTxUsdc = single,
+                            ttlHours = 24,
+                        )
+                    },
+                )
+                sessionKeys.take(4).forEach { key ->
+                    val activeNow = key.isActiveAt()
+                    val selected = key.id == activeSessionId
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = ChainColors.Bg,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) ChainColors.NeonMint else if (activeNow) ChainColors.BorderStrong else ChainColors.Crimson.copy(alpha = 0.4f),
+                        ),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "${key.label} [${key.agentScope}]",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (activeNow) ChainColors.TextPrimary else ChainColors.Crimson,
+                                )
+                                Text(
+                                    if (key.revoked) "REVOCADA" else "Saldo: ${key.remainingUsdcFormatted} / ${key.maxTotalUsdcFormatted} USDC",
+                                    fontSize = 11.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = ChainColors.TextMuted,
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (activeNow) {
+                                    ChainGhostButton(
+                                        text = if (selected) "Activa ✓" else "Usar",
+                                        onClick = { vm.selectSessionKey(if (selected) null else key.id) },
+                                    )
+                                    ChainGhostButton(
+                                        text = "Revocar",
+                                        onClick = { vm.revokeSessionKey(key.id) },
+                                        borderColor = ChainColors.Crimson.copy(alpha = 0.6f),
+                                        textColor = ChainColors.Crimson,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

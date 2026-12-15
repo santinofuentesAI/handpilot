@@ -1704,6 +1704,43 @@ class AppContainer(val app: Application) {
         skillPatcher = skillPatcher,
     )
 
+    val vaultContentHashes = java.util.concurrent.ConcurrentHashMap<String, String>()
+    @Volatile
+    var autoVaultRagEnabled: Boolean = db.getSetting("auto_vault_rag", "true") == "true"
+
+    val lanNeuralStation = com.mobilebot.ecosystem.LanNeuralStationServer { _, messages, temp, maxTokens ->
+        val bot = _botsFlow.value.firstOrNull { it.brainConfig.localModelId != "starter-assistant" }
+            ?: _botsFlow.value.firstOrNull()
+        val cfg = (bot?.brainConfig ?: BotBrainConfig()).copy(temperature = temp)
+        val backend = brainRouter.chooseBackend(cfg, "lan_openai_api", messages.sumOf { it.content.length })
+        val localSpec = customModelRegistry.findById(cfg.localModelId)
+        if (backend is LocalSlotLlmBackend && (localSpec == null || localSpec.isBundledStarter)) {
+            val lastUser = messages.lastOrNull()?.content.orEmpty()
+            "Estación Neural LAN activa en HandPilot (descarga un modelo GGUF como Qwen3 0.6B en Modelos para inferencia neuronal completa). Recibido: \"$lastUser\""
+        } else {
+            val mapped = messages.map { m ->
+                ChatTurnMessage(role = m.role.ifBlank { "user" }, content = m.content)
+            }
+            val req = LlmRequest(
+                messages = mapped,
+                tools = emptyList(),
+                temperature = temp.coerceIn(0.0, 1.5),
+                maxTokens = maxTokens.coerceIn(64, 1536),
+                taskCategory = "lan_openai_api",
+            )
+            var out: String? = null
+            var errMsg: String? = null
+            backend.streamCompletion(req, cfg).collect { ev ->
+                when (ev) {
+                    is LlmStreamEvent.Completed -> out = ev.fullText
+                    is LlmStreamEvent.Failed -> errMsg = ev.error.message
+                    else -> Unit
+                }
+            }
+            out?.takeIf { it.isNotBlank() } ?: (errMsg ?: "Sin respuesta del modelo local.")
+        }
+    }
+
     val agentOrchestrator = AgentOrchestrator(
         router = brainRouter,
         toolFilter = ToolFilter(),
@@ -1728,9 +1765,20 @@ class AppContainer(val app: Application) {
             updateAndPersistBotState(updatedBots, _themesFlow.value)
         },
         customContextProvider = { botId, prompt ->
+            val vaultCtx = if (autoVaultRagEnabled && memoryEngine.chunks.value.isNotEmpty()) {
+                kotlinx.coroutines.runBlocking {
+                    com.mobilebot.ecosystem.DocumentVaultIndexer.buildAutoChatVaultContext(
+                        memoryEngine = memoryEngine,
+                        query = prompt,
+                    )?.systemBlock.orEmpty()
+                }
+            } else {
+                ""
+            }
             listOf(
                 customSkillsStore.buildActivePromptContext(botId, prompt),
                 personalMemoryStore.buildPromptContext(prompt),
+                vaultCtx,
             ).filter { it.isNotBlank() }.joinToString("\n\n")
         },
     )

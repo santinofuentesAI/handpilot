@@ -194,6 +194,8 @@ fun ChatScreen(
     val interruptedCheckpoints by vm.interruptedCheckpoints.collectAsState()
     val incomingShare by vm.incomingShare.collectAsState()
     val morningPulse by vm.morningPulse.collectAsState()
+    val screenCopilot by vm.screenCopilotSnapshot.collectAsState()
+    val screenCopilotStatus by vm.screenCopilotStatus.collectAsState()
     var interactiveHtmlArtifact by remember { mutableStateOf<String?>(null) }
     val voiceTelemetry by vm.voiceController.telemetry.collectAsState()
     val isChatVoiceActive = voiceTelemetry.phase == VoicePipelinePhase.LISTENING ||
@@ -828,6 +830,33 @@ fun ChatScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
+                        .background(MbColors.SurfaceElevated)
+                        .border(0.75.dp, MbColors.BorderSubtle, RoundedCornerShape(999.dp))
+                        .mbClickable(pressedScale = 0.94f) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            vm.captureScreenForCopilot()
+                        }
+                        .padding(horizontal = 9.dp, vertical = 7.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.PhoneAndroid,
+                        contentDescription = "Copiloto de Pantalla",
+                        tint = MbColors.PureWhite,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        "Pantalla",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MbColors.PureWhite,
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
                         .background(Color(0xFF0C1A13))
                         .border(0.9.dp, Color(0xFF9DFF8A).copy(alpha = 0.55f), RoundedCornerShape(999.dp))
                         .mbClickable(pressedScale = 0.94f) {
@@ -867,6 +896,107 @@ fun ChatScreen(
                 ) {
                     Icon(Icons.Outlined.Edit, contentDescription = null, tint = MbColors.PureWhite, modifier = Modifier.size(16.dp))
                     Text("Nuevo", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = MbColors.PureWhite)
+                }
+            }
+
+            // HandPilot v0.1.18: Copiloto de Pantalla en 1 Toque ("Leer Pantalla Actual")
+            if (screenCopilot != null || screenCopilotStatus != null) {
+                var manualScreenDraft by remember { mutableStateOf("") }
+                val snap = screenCopilot
+                MbCard(
+                    containerColor = MbColors.SurfaceElevated,
+                    borderColor = if (snap?.isHighPhishingRisk == true) MbColors.Danger.copy(alpha = 0.65f) else MbColors.Border,
+                    cornerRadius = 16.dp,
+                    contentPadding = 12.dp,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (snap?.isHighPhishingRisk == true) "⚠ Copiloto · Alerta Phishing" else "Copiloto de Pantalla",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (snap?.isHighPhishingRisk == true) MbColors.Danger else MbColors.PureWhite,
+                        )
+                        Text(
+                            "Cerrar",
+                            fontSize = 12.sp,
+                            color = MbColors.TextMuted,
+                            modifier = Modifier.mbClickable { vm.clearScreenCopilot() },
+                        )
+                    }
+                    screenCopilotStatus?.let { status ->
+                        Text(status, fontSize = 12.sp, color = MbColors.TextSecondary)
+                    }
+                    if (snap == null || snap.capturedText.isBlank()) {
+                        MbTextField(
+                            value = manualScreenDraft,
+                            onValueChange = { manualScreenDraft = it },
+                            placeholder = "O pega texto/mensaje capturado para analizar estafas, traducir o resumir...",
+                            singleLine = false,
+                            minLines = 2,
+                            maxLines = 4,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MbPrimaryButton(
+                                text = "Analizar Texto",
+                                enabled = manualScreenDraft.isNotBlank(),
+                                onClick = {
+                                    vm.analyzeCustomScreenText(manualScreenDraft)
+                                    manualScreenDraft = ""
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            MbSecondaryButton(
+                                text = "Reintentar A11y",
+                                onClick = { vm.captureScreenForCopilot() },
+                            )
+                        }
+                    } else {
+                        Text(
+                            snap.capturedText.take(220),
+                            fontSize = 12.sp,
+                            color = MbColors.TextSecondary,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (snap.riskFlags.isNotEmpty()) {
+                            snap.riskFlags.take(2).forEach { rf ->
+                                Text("• $rf", fontSize = 11.5.sp, color = MbColors.Danger)
+                            }
+                        }
+                        if (snap.stellarAddresses.isNotEmpty() || snap.detectedUsdcAmount != null) {
+                            Text(
+                                "Detectado Chain: ${snap.stellarAddresses.firstOrNull()?.take(10) ?: "sin G..."} · ${snap.detectedUsdcAmount ?: 1.0} USDC",
+                                fontSize = 11.5.sp,
+                                color = Color(0xFF9DFF8A),
+                            )
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MbPillChip(
+                                text = "Resumir",
+                                onClick = { vm.runScreenCopilotAction(com.mobilebot.ecosystem.ScreenCopilotAction.SUMMARIZE) },
+                            )
+                            MbPillChip(
+                                text = "Traducir ES",
+                                onClick = { vm.runScreenCopilotAction(com.mobilebot.ecosystem.ScreenCopilotAction.TRANSLATE_ES) },
+                            )
+                            MbPillChip(
+                                text = "Estafa / Phishing",
+                                onClick = { vm.runScreenCopilotAction(com.mobilebot.ecosystem.ScreenCopilotAction.PHISHING_AUDIT) },
+                            )
+                            MbPillChip(
+                                text = "Cobro → Chain",
+                                onClick = {
+                                    vm.runScreenCopilotAction(com.mobilebot.ecosystem.ScreenCopilotAction.SEND_TO_BLOCKCHAIN)
+                                    onOpenBlockchainMode()
+                                },
+                            )
+                        }
+                    }
                 }
             }
 

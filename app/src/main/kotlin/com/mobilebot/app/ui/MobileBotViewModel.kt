@@ -890,8 +890,25 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                             } else {
                                 reply.cardType
                             }
+                            val baseContent = if (c.autoVaultRagEnabled && c.memoryEngine.chunks.value.isNotEmpty() && !reply.content.contains("Fuentes Bóveda")) {
+                                val ragInj = com.mobilebot.ecosystem.DocumentVaultIndexer.buildAutoChatVaultContext(
+                                    memoryEngine = c.memoryEngine,
+                                    query = promptToSend,
+                                    selectedBookIds = _selectedBookIds.value,
+                                )
+                                if (ragInj != null && ragInj.citations.isNotEmpty()) {
+                                    val refs = ragInj.citations.distinctBy { "${it.bookTitle}:${it.pageLabel}" }
+                                        .joinToString(" · ") { "[${it.bookTitle}${if (it.pageLabel.isNotBlank()) " · ${it.pageLabel}" else ""}]" }
+                                    "${reply.content.trimEnd()}\n\n📚 Fuentes Bóveda RAG: $refs"
+                                } else {
+                                    reply.content
+                                }
+                            } else {
+                                reply.content
+                            }
                             val updatedReply = reply.copy(
                                 threadId = threadId,
+                                content = baseContent,
                                 attachmentPaths = fixedPaths,
                                 cardType = cardType,
                             )
@@ -3078,6 +3095,22 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val st = _stellarWalletState.value
+            val amountStroops = com.mobilebot.ecosystem.CodeWitnessPaymentGate.usdcToStroops(amountUsdc)
+            val activeKey = _sessionKeys.value.firstOrNull { it.id == _activeSessionKeyId.value }
+            if (activeKey != null) {
+                val skCheck = com.mobilebot.ecosystem.SorobanSessionKeyEngine.checkSessionPolicy(
+                    key = activeKey,
+                    amountStroops = amountStroops,
+                    destinationPublicKey = destination,
+                    scope = "VERIFIED_PAYMENT",
+                )
+                if (skCheck.isFailure) {
+                    _stellarWalletState.update {
+                        it.copy(statusMessage = "Llave de Sesión '${activeKey.label}': ${skCheck.exceptionOrNull()?.message.orEmpty()}")
+                    }
+                    return@launch
+                }
+            }
             val policy = c.loadCodeWitnessPolicy()
             val diskPolicy = c.readCodeWitnessPolicyFromDisk()
             val cleanEvidence = evidenceText.trim()
@@ -3088,7 +3121,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                 proposal = com.mobilebot.ecosystem.CodeWitnessPaymentProposal(
                     senderPublicKey = st.publicKey,
                     destinationPublicKey = destination.trim(),
-                    amountStroops = com.mobilebot.ecosystem.CodeWitnessPaymentGate.usdcToStroops(amountUsdc),
+                    amountStroops = amountStroops,
                     evidenceSummary = cleanEvidence,
                     evidenceSha256 = evidenceSha,
                     humanCoApproved = humanCoApproved,
@@ -3096,6 +3129,14 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                     nonce = "ui_${System.currentTimeMillis()}",
                 ),
             )
+            if (receipt.approved && activeKey != null) {
+                com.mobilebot.ecosystem.SorobanSessionKeyEngine.consumeBudget(
+                    key = activeKey,
+                    amountStroops = amountStroops,
+                    destinationPublicKey = destination,
+                    scope = "VERIFIED_PAYMENT",
+                ).onSuccess { updatedKey -> updateSessionKeyRecord(updatedKey) }
+            }
             c.appendCodeWitnessReceipt(receipt)
             val history = c.loadCodeWitnessReceipts()
             _stellarWalletState.update {
@@ -3167,6 +3208,12 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         c.db.setSetting("zero_outbound_lock", enabled.toString())
         _zeroOutboundLocked.value = enabled
         _trafficRadar.value = com.mobilebot.security.NetworkSafetyGuard.trafficSnapshot()
+        runCatching {
+            val app = getApplication<com.mobilebot.app.MobileBotApplication>()
+            val mgr = android.appwidget.AppWidgetManager.getInstance(app)
+            val ids = mgr.getAppWidgetIds(android.content.ComponentName(app, com.mobilebot.app.platform.HandPilotWidgetProvider::class.java))
+            ids.forEach { id -> com.mobilebot.app.platform.HandPilotWidgetProvider.updateWidget(app, mgr, id) }
+        }
     }
 
     fun blockRadarHost(host: String) {
@@ -3278,6 +3325,22 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val challenge = parsed.getOrThrow()
+            val amountStroops = com.mobilebot.ecosystem.CodeWitnessPaymentGate.usdcToStroops(challenge.amountUsdc)
+            val activeKey = _sessionKeys.value.firstOrNull { it.id == _activeSessionKeyId.value }
+            if (activeKey != null) {
+                val skCheck = com.mobilebot.ecosystem.SorobanSessionKeyEngine.checkSessionPolicy(
+                    key = activeKey,
+                    amountStroops = amountStroops,
+                    destinationPublicKey = challenge.destinationPublicKey,
+                    scope = "HTTP_402",
+                )
+                if (skCheck.isFailure) {
+                    _stellarWalletState.update {
+                        it.copy(statusMessage = "Peaje 402 bloqueado por Llave de Sesión '${activeKey.label}': ${skCheck.exceptionOrNull()?.message.orEmpty()}")
+                    }
+                    return@launch
+                }
+            }
             val st = _stellarWalletState.value
             val policy = c.loadCodeWitnessPolicy()
             val diskPolicy = c.readCodeWitnessPolicyFromDisk()
@@ -3289,6 +3352,14 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                 challenge = challenge,
                 humanCoApproved = humanCoApproved,
             )
+            if (receipt.approved && activeKey != null) {
+                com.mobilebot.ecosystem.SorobanSessionKeyEngine.consumeBudget(
+                    key = activeKey,
+                    amountStroops = amountStroops,
+                    destinationPublicKey = challenge.destinationPublicKey,
+                    scope = "HTTP_402",
+                ).onSuccess { updatedKey -> updateSessionKeyRecord(updatedKey) }
+            }
             c.appendCodeWitnessReceipt(receipt)
             val history = c.loadCodeWitnessReceipts()
             _stellarWalletState.update {
@@ -3304,6 +3375,461 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
+    }
+
+    // =========================================================================
+    // HandPilot v0.1.18: All 6 Innovation Systems
+    // =========================================================================
+
+    // 1. Estación Neural LAN (OpenAI-Compatible HTTP Server on-device)
+    val lanStationStatus: StateFlow<com.mobilebot.ecosystem.LanStationStatus> = c.lanNeuralStation.status
+    private val _lanTestResult = MutableStateFlow<String?>(null)
+    val lanTestResult: StateFlow<String?> = _lanTestResult.asStateFlow()
+
+    fun startLanNeuralStation(port: Int = 8080, restrictToLan: Boolean = true) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val activeModel = currentBot().brainConfig.localModelId
+            c.lanNeuralStation.start(port = port, modelId = activeModel, restrictToLan = restrictToLan)
+                .onFailure { err -> _lanTestResult.value = "Error: ${err.message}" }
+        }
+    }
+
+    fun stopLanNeuralStation() {
+        c.lanNeuralStation.stop()
+    }
+
+    fun regenerateLanToken() {
+        c.lanNeuralStation.regenerateToken()
+    }
+
+    fun testLanStationLoopback() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val st = lanStationStatus.value
+            if (!st.running) {
+                _lanTestResult.value = "Inicia la Estación Neural LAN primero."
+                return@launch
+            }
+            val res = com.mobilebot.ecosystem.LanNeuralStationServer.testLoopback(
+                port = st.port,
+                token = st.authToken,
+                prompt = "Confirma en una frase que HandPilot OpenAI LAN responde OK.",
+                modelId = st.modelId,
+            )
+            _lanTestResult.value = res.fold(
+                onSuccess = { "✓ Respuesta HTTP 200: $it" },
+                onFailure = { "✗ Error loopback: ${it.message}" },
+            )
+        }
+    }
+
+    // 2. Bóveda RAG Multi-Documento (Multi-file / Folder / Auto-citas en chat)
+    private val _autoVaultRagEnabled = MutableStateFlow(c.autoVaultRagEnabled)
+    val autoVaultRagEnabled: StateFlow<Boolean> = _autoVaultRagEnabled.asStateFlow()
+
+    fun setAutoVaultRagEnabled(enabled: Boolean) {
+        c.autoVaultRagEnabled = enabled
+        c.db.setSetting("auto_vault_rag", enabled.toString())
+        _autoVaultRagEnabled.value = enabled
+    }
+
+    fun importMultipleBookUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            var okCount = 0
+            var failCount = 0
+            uris.forEachIndexed { idx, uri ->
+                _bookIngestStatus.value = "Indexando documento ${idx + 1}/${uris.size}..."
+                val res = runCatching {
+                    val copied = AndroidPdfExtractor.copyPickedDocumentToLibrary(getApplication(), uri, c.booksLibraryDir)
+                        ?: error("No legible")
+                    c.bookRag.ingestBook(file = copied, scopeId = "global")
+                }
+                if (res.isSuccess) okCount++ else failCount++
+            }
+            _bookIngestStatus.value = "Bóveda RAG sincronizada: $okCount archivo(s) indexados${if (failCount > 0) " ($failCount omitidos)" else ""}."
+        }
+    }
+
+    fun importVaultFolderTree(treeUri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<com.mobilebot.app.MobileBotApplication>()
+            runCatching {
+                val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                runCatching { app.contentResolver.takePersistableUriPermission(treeUri, flags) }
+                val docId = android.provider.DocumentsContract.getTreeDocumentId(treeUri)
+                val childrenUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+                val importedDir = File(c.booksLibraryDir, "vault_sync").apply { mkdirs() }
+                var copiedCount = 0
+                app.contentResolver.query(
+                    childrenUri,
+                    arrayOf(
+                        android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    ),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    while (cursor.moveToNext() && copiedCount < 60) {
+                        val childId = cursor.getString(0) ?: continue
+                        val name = cursor.getString(1) ?: continue
+                        val mime = cursor.getString(2).orEmpty()
+                        if (mime == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) continue
+                        val ext = name.substringAfterLast('.', "").lowercase()
+                        if (ext !in com.mobilebot.ecosystem.DocumentVaultIndexer.SUPPORTED_EXTENSIONS) continue
+                        val docUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
+                        val destFile = File(importedDir, name.replace(Regex("[^A-Za-z0-9._-]"), "_"))
+                        app.contentResolver.openInputStream(docUri)?.use { input ->
+                            destFile.outputStream().use { out -> input.copyTo(out) }
+                        }
+                        if (destFile.isFile && destFile.length() > 0L) copiedCount++
+                    }
+                }
+                _bookIngestStatus.value = "Indexando $copiedCount archivo(s) de carpeta..."
+                val summary = com.mobilebot.ecosystem.DocumentVaultIndexer.indexDirectoryRecursive(
+                    rootDir = importedDir,
+                    bookRag = c.bookRag,
+                    memoryEngine = c.memoryEngine,
+                    knownHashes = c.vaultContentHashes,
+                )
+                "Carpeta Bóveda RAG: ${summary.indexedFiles} nuevos · ${summary.skippedUnchangedFiles} sin cambios" +
+                    if (summary.failedFiles > 0) " · ${summary.failedFiles} no legibles" else "."
+            }.fold(
+                onSuccess = { _bookIngestStatus.value = it },
+                onFailure = { _bookIngestStatus.value = "Error abriendo carpeta RAG: ${it.message}" },
+            )
+        }
+    }
+
+    fun syncWorkspaceToVault() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _bookIngestStatus.value = "Indexando documentos de Workspace a Bóveda RAG..."
+            val summary = com.mobilebot.ecosystem.DocumentVaultIndexer.indexDirectoryRecursive(
+                rootDir = c.workspaceDir,
+                bookRag = c.bookRag,
+                memoryEngine = c.memoryEngine,
+                knownHashes = c.vaultContentHashes,
+            )
+            _bookIngestStatus.value = "Workspace → Bóveda: ${summary.indexedFiles} indexados · ${summary.skippedUnchangedFiles} sin cambios."
+        }
+    }
+
+    // 3. System Assistant / Quick Tile / Home Widget Launch Shortcuts
+    private val _pendingSystemShortcut = MutableStateFlow<String?>(null)
+    val pendingSystemShortcut: StateFlow<String?> = _pendingSystemShortcut.asStateFlow()
+
+    fun triggerSystemShortcut(action: String) {
+        _pendingSystemShortcut.value = action
+    }
+
+    fun consumeSystemShortcut() {
+        _pendingSystemShortcut.value = null
+    }
+
+    // 4. Llaves de Sesión Programables + Simulador Pre-Firma (Soroban / Code Witness)
+    private val _sessionKeys = MutableStateFlow(loadSessionKeys())
+    val sessionKeys: StateFlow<List<com.mobilebot.ecosystem.SessionKeyPolicy>> = _sessionKeys.asStateFlow()
+
+    private val _activeSessionKeyId = MutableStateFlow<String?>(null)
+    val activeSessionKeyId: StateFlow<String?> = _activeSessionKeyId.asStateFlow()
+
+    private val _lastTxSimulation = MutableStateFlow<com.mobilebot.ecosystem.TxSimulationSummary?>(null)
+    val lastTxSimulation: StateFlow<com.mobilebot.ecosystem.TxSimulationSummary?> = _lastTxSimulation.asStateFlow()
+
+    private fun loadSessionKeys(): List<com.mobilebot.ecosystem.SessionKeyPolicy> {
+        val raw = c.db.getSetting("soroban_session_keys", "")
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            kotlinx.serialization.json.Json.decodeFromString<List<com.mobilebot.ecosystem.SessionKeyPolicy>>(raw)
+        }.getOrDefault(emptyList())
+    }
+
+    private fun persistSessionKeys(list: List<com.mobilebot.ecosystem.SessionKeyPolicy>) {
+        _sessionKeys.value = list
+        c.db.setSetting(
+            "soroban_session_keys",
+            kotlinx.serialization.json.Json.encodeToString(
+                kotlinx.serialization.builtins.ListSerializer(com.mobilebot.ecosystem.SessionKeyPolicy.serializer()),
+                list,
+            ),
+        )
+    }
+
+    private fun updateSessionKeyRecord(updated: com.mobilebot.ecosystem.SessionKeyPolicy) {
+        persistSessionKeys(_sessionKeys.value.map { if (it.id == updated.id) updated else it })
+    }
+
+    fun createSessionKey(
+        label: String,
+        agentScope: String,
+        maxTotalUsdc: Double,
+        maxSingleTxUsdc: Double,
+        ttlHours: Int,
+        allowedDestCsv: String = "",
+    ) {
+        val dests = allowedDestCsv.split(',', ' ', '\n').map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        val key = com.mobilebot.ecosystem.SorobanSessionKeyEngine.createSessionKey(
+            label = label,
+            agentScope = agentScope,
+            maxTotalUsdc = maxTotalUsdc,
+            maxSingleTxUsdc = maxSingleTxUsdc,
+            ttlHours = ttlHours,
+            allowedDestinations = dests,
+        )
+        persistSessionKeys((listOf(key) + _sessionKeys.value).take(20))
+        _activeSessionKeyId.value = key.id
+        _stellarWalletState.update {
+            it.copy(statusMessage = "Llave de Sesión '${key.label}' creada (máx ${key.maxTotalUsdcFormatted} USDC / ${ttlHours}h).")
+        }
+    }
+
+    fun selectSessionKey(id: String?) {
+        _activeSessionKeyId.value = id
+    }
+
+    fun revokeSessionKey(id: String) {
+        persistSessionKeys(_sessionKeys.value.map { if (it.id == id) it.copy(revoked = true) else it })
+        if (_activeSessionKeyId.value == id) _activeSessionKeyId.value = null
+        _stellarWalletState.update { it.copy(statusMessage = "Llave de Sesión revocada al instante ✓") }
+    }
+
+    fun simulatePaymentDraft(
+        destination: String,
+        amountUsdc: Double,
+        evidenceText: String,
+        humanCoApproved: Boolean,
+        scope: String = "VERIFIED_PAYMENT",
+    ) {
+        val st = _stellarWalletState.value
+        val activeKey = _sessionKeys.value.firstOrNull { it.id == _activeSessionKeyId.value }
+        _lastTxSimulation.value = com.mobilebot.ecosystem.SorobanSessionKeyEngine.simulateTransaction(
+            destinationPublicKey = destination,
+            amountUsdc = amountUsdc,
+            evidenceSummary = evidenceText,
+            scope = scope,
+            highValueThresholdUsdc = st.highValueThresholdUsdc,
+            humanCoApproved = humanCoApproved,
+            sessionKey = activeKey,
+        )
+    }
+
+    // 5. Modo Reunión / Clase Offline -> Minuta + Tareas + Calendario + PDF
+    private val _meetingRecording = MutableStateFlow(false)
+    val meetingRecording: StateFlow<Boolean> = _meetingRecording.asStateFlow()
+
+    private val _meetingTitle = MutableStateFlow("Reunión / Clase")
+    val meetingTitle: StateFlow<String> = _meetingTitle.asStateFlow()
+
+    private val _meetingElapsedSec = MutableStateFlow(0L)
+    val meetingElapsedSec: StateFlow<Long> = _meetingElapsedSec.asStateFlow()
+
+    private val _meetingPartialText = MutableStateFlow("")
+    val meetingPartialText: StateFlow<String> = _meetingPartialText.asStateFlow()
+
+    private val _meetingSegments = MutableStateFlow<List<com.mobilebot.ecosystem.MeetingTranscriptSegment>>(emptyList())
+    val meetingSegments: StateFlow<List<com.mobilebot.ecosystem.MeetingTranscriptSegment>> = _meetingSegments.asStateFlow()
+
+    private val _meetingMinutes = MutableStateFlow<com.mobilebot.ecosystem.MeetingMinutesReport?>(null)
+    val meetingMinutes: StateFlow<com.mobilebot.ecosystem.MeetingMinutesReport?> = _meetingMinutes.asStateFlow()
+
+    private val _meetingStatus = MutableStateFlow<String?>(null)
+    val meetingStatus: StateFlow<String?> = _meetingStatus.asStateFlow()
+
+    private var meetingTimerJob: kotlinx.coroutines.Job? = null
+
+    fun setMeetingTitle(title: String) {
+        _meetingTitle.value = title
+    }
+
+    fun startMeetingCapture(title: String) {
+        if (!voiceController.hasMicPermission()) {
+            _meetingStatus.value = "Permiso de micrófono requerido para grabar."
+            return
+        }
+        _meetingTitle.value = title.ifBlank { "Reunión / Clase" }
+        _meetingRecording.value = true
+        _meetingStatus.value = "Grabando y transcribiendo localmente..."
+        meetingTimerJob?.cancel()
+        meetingTimerJob = viewModelScope.launch {
+            while (_meetingRecording.value) {
+                kotlinx.coroutines.delay(1000)
+                _meetingElapsedSec.value += 1L
+            }
+        }
+        launchNextMeetingListenSegment()
+    }
+
+    private fun launchNextMeetingListenSegment() {
+        if (!_meetingRecording.value) return
+        voiceController.startCallListening(
+            onPartialSpeech = { partial -> _meetingPartialText.value = partial },
+            onFinalSpeech = { finalTxt ->
+                _meetingPartialText.value = ""
+                if (finalTxt.isNotBlank()) {
+                    val ts = com.mobilebot.ecosystem.MeetingMinutesEngine.formatDuration(_meetingElapsedSec.value)
+                    _meetingSegments.update { it + com.mobilebot.ecosystem.MeetingTranscriptSegment(ts, finalTxt.trim()) }
+                }
+                if (_meetingRecording.value) launchNextMeetingListenSegment()
+            },
+            onError = { _, _ ->
+                _meetingPartialText.value = ""
+                if (_meetingRecording.value) {
+                    viewModelScope.launch {
+                        kotlinx.coroutines.delay(450)
+                        if (_meetingRecording.value) launchNextMeetingListenSegment()
+                    }
+                }
+            },
+        )
+    }
+
+    fun stopMeetingCapture() {
+        _meetingRecording.value = false
+        meetingTimerJob?.cancel()
+        voiceController.stopListening()
+        _meetingPartialText.value = ""
+        _meetingStatus.value = "Grabación pausada (${_meetingSegments.value.size} fragmentos capturados)."
+    }
+
+    fun addManualMeetingNote(text: String) {
+        val clean = text.trim()
+        if (clean.isBlank()) return
+        val ts = com.mobilebot.ecosystem.MeetingMinutesEngine.formatDuration(_meetingElapsedSec.value)
+        _meetingSegments.update { it + com.mobilebot.ecosystem.MeetingTranscriptSegment(ts, clean) }
+    }
+
+    fun clearMeetingSession() {
+        stopMeetingCapture()
+        _meetingElapsedSec.value = 0L
+        _meetingSegments.value = emptyList()
+        _meetingMinutes.value = null
+        _meetingStatus.value = null
+    }
+
+    fun generateMeetingMinutes() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val segs = _meetingSegments.value
+            if (segs.isEmpty()) {
+                _meetingStatus.value = "Graba audio o agrega notas primero."
+                return@launch
+            }
+            _meetingStatus.value = "Generando minuta ejecutiva y tareas offline..."
+            val combinedText = segs.joinToString("\n") { "[${it.timestampLabel}] ${it.text}" }.take(2800)
+            val llmOverview = runCatching {
+                c.synthesizeTextWithBot(
+                    currentBot(),
+                    "Resume en español en 4 viñetas directas los puntos principales de esta reunión:\n$combinedText",
+                )
+            }.getOrNull()
+            val report = com.mobilebot.ecosystem.MeetingMinutesEngine.extractStructuredMinutes(
+                title = _meetingTitle.value,
+                segments = segs,
+                durationSec = _meetingElapsedSec.value,
+                llmEnhancedOverview = llmOverview,
+            )
+            _meetingMinutes.value = report
+            _meetingStatus.value = "Minuta lista: ${report.decisions.size} acuerdos · ${report.actionItems.size} tareas."
+        }
+    }
+
+    fun scheduleMeetingTask(item: com.mobilebot.ecosystem.MeetingActionItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val startMs = System.currentTimeMillis() + 3_600_000L * 24L
+            val (_, msg) = com.mobilebot.app.platform.AndroidCalendarReader.addEventViaSystemIntentOrCalendar(
+                context = getApplication(),
+                title = item.title.take(80),
+                startEpochMs = startMs,
+                durationMinutes = 30,
+                whenLabel = item.whenHint,
+            )
+            _meetingStatus.value = msg
+        }
+    }
+
+    fun exportMeetingMinutesPdf() {
+        val report = _meetingMinutes.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val rel = "pdfs/minuta_${System.currentTimeMillis() / 1000}.pdf"
+            val outFile = c.workspace.resolveSafe(rel)
+            val msg = runCatching {
+                ChatExporter.exportDocumentToPdf(report.title, report.markdownReport, outFile)
+                refreshWorkspace()
+                val dl = ChatExporter.savePdfToDownloads(getApplication(), outFile).getOrNull()
+                if (dl != null) "Minuta PDF guardada en $dl ✓" else "Minuta PDF guardada en $rel ✓"
+            }.getOrElse { "Error exportando PDF: ${it.message}" }
+            _meetingStatus.value = msg
+        }
+    }
+
+    // 6. Copiloto de Pantalla en 1 Toque ("Leer Pantalla Actual")
+    private val _screenCopilotSnapshot = MutableStateFlow<com.mobilebot.ecosystem.ScreenCopilotAnalysis?>(null)
+    val screenCopilotSnapshot: StateFlow<com.mobilebot.ecosystem.ScreenCopilotAnalysis?> = _screenCopilotSnapshot.asStateFlow()
+
+    private val _screenCopilotStatus = MutableStateFlow<String?>(null)
+    val screenCopilotStatus: StateFlow<String?> = _screenCopilotStatus.asStateFlow()
+
+    private val _pendingBlockchainPrefill = MutableStateFlow<Triple<String, Double, String>?>(null)
+    val pendingBlockchainPrefill: StateFlow<Triple<String, Double, String>?> = _pendingBlockchainPrefill.asStateFlow()
+
+    fun captureScreenForCopilot() {
+        val cap = com.mobilebot.app.platform.AccessibilityScreenBridge.captureCopilotPayload()
+        if (cap.blockedByPrivacy) {
+            _screenCopilotSnapshot.value = null
+            _screenCopilotStatus.value = cap.message
+            return
+        }
+        if (cap.fullText.isBlank()) {
+            _screenCopilotSnapshot.value = com.mobilebot.ecosystem.ScreenCopilotAnalysis(
+                packageName = cap.packageName.ifBlank { "sin_accesibilidad" },
+                capturedText = "",
+                lineCount = 0,
+                extractedUrls = emptyList(),
+                stellarAddresses = emptyList(),
+                detectedUsdcAmount = null,
+                riskFlags = emptyList(),
+                isHighPhishingRisk = false,
+            )
+            _screenCopilotStatus.value = cap.message
+            return
+        }
+        val analyzed = com.mobilebot.ecosystem.ScreenCopilotAnalyzer.analyzeScreenText(cap.packageName, cap.fullText)
+        _screenCopilotSnapshot.value = analyzed
+        _screenCopilotStatus.value = cap.message
+    }
+
+    fun analyzeCustomScreenText(rawText: String, sourceLabel: String = "portapapeles_o_pantalla") {
+        val clean = rawText.trim()
+        if (clean.isBlank()) return
+        val analyzed = com.mobilebot.ecosystem.ScreenCopilotAnalyzer.analyzeScreenText(sourceLabel, clean)
+        _screenCopilotSnapshot.value = analyzed
+        _screenCopilotStatus.value = "Analizado texto capturado (${analyzed.lineCount} líneas)."
+    }
+
+    fun runScreenCopilotAction(action: com.mobilebot.ecosystem.ScreenCopilotAction) {
+        val snap = _screenCopilotSnapshot.value ?: return
+        if (action == com.mobilebot.ecosystem.ScreenCopilotAction.SEND_TO_BLOCKCHAIN) {
+            val dest = snap.stellarAddresses.firstOrNull().orEmpty()
+            val amt = snap.detectedUsdcAmount ?: 1.0
+            val evidence = "Copiloto Pantalla (${snap.packageName}): ${snap.capturedText.take(120)}"
+            _pendingBlockchainPrefill.value = Triple(dest, amt, evidence)
+            _screenCopilotSnapshot.value = null
+            return
+        }
+        val prompt = com.mobilebot.ecosystem.ScreenCopilotAnalyzer.buildPromptForAction(snap, action)
+        _screenCopilotSnapshot.value = null
+        sendMessage(prompt)
+    }
+
+    fun consumeBlockchainPrefill(): Triple<String, Double, String>? {
+        val v = _pendingBlockchainPrefill.value
+        _pendingBlockchainPrefill.value = null
+        return v
+    }
+
+    fun clearScreenCopilot() {
+        _screenCopilotSnapshot.value = null
+        _screenCopilotStatus.value = null
     }
 
     // Android OS-Wide Share Sheet (ACTION_SEND) state
