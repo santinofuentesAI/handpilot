@@ -3146,6 +3146,166 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // =========================================================================
+    // HandPilot v0.1.17: Radar Zero-Leak, Pulso Matutino, Banco Neural, Peaje 402
+    // =========================================================================
+
+    private val _zeroOutboundLocked = MutableStateFlow(
+        run {
+            val saved = c.db.getSetting("zero_outbound_lock", "false") == "true"
+            com.mobilebot.security.NetworkSafetyGuard.setZeroOutboundLock(saved)
+            saved
+        }
+    )
+    val zeroOutboundLocked: StateFlow<Boolean> = _zeroOutboundLocked.asStateFlow()
+
+    private val _trafficRadar = MutableStateFlow(com.mobilebot.security.NetworkSafetyGuard.trafficSnapshot())
+    val trafficRadar: StateFlow<List<com.mobilebot.security.HostTrafficRecord>> = _trafficRadar.asStateFlow()
+
+    fun toggleZeroOutboundLock(enabled: Boolean) {
+        com.mobilebot.security.NetworkSafetyGuard.setZeroOutboundLock(enabled)
+        c.db.setSetting("zero_outbound_lock", enabled.toString())
+        _zeroOutboundLocked.value = enabled
+        _trafficRadar.value = com.mobilebot.security.NetworkSafetyGuard.trafficSnapshot()
+    }
+
+    fun blockRadarHost(host: String) {
+        com.mobilebot.security.NetworkSafetyGuard.blockHost(host)
+        _trafficRadar.value = com.mobilebot.security.NetworkSafetyGuard.trafficSnapshot()
+    }
+
+    fun unblockRadarHost(host: String) {
+        com.mobilebot.security.NetworkSafetyGuard.unblockHost(host)
+        _trafficRadar.value = com.mobilebot.security.NetworkSafetyGuard.trafficSnapshot()
+    }
+
+    fun refreshTrafficRadar() {
+        _zeroOutboundLocked.value = com.mobilebot.security.NetworkSafetyGuard.isZeroOutboundLocked()
+        _trafficRadar.value = com.mobilebot.security.NetworkSafetyGuard.trafficSnapshot()
+    }
+
+    fun exportPrivacyRadarReport(): String {
+        refreshTrafficRadar()
+        return com.mobilebot.security.NetworkSafetyGuard.exportPrivacyProofReport()
+    }
+
+    private val _morningPulse = MutableStateFlow<com.mobilebot.ecosystem.MorningPulseReport?>(null)
+    val morningPulse: StateFlow<com.mobilebot.ecosystem.MorningPulseReport?> = _morningPulse.asStateFlow()
+
+    private val _autoMorningPulseEnabled = MutableStateFlow(
+        c.db.getSetting("auto_morning_pulse", "true") == "true"
+    )
+    val autoMorningPulseEnabled: StateFlow<Boolean> = _autoMorningPulseEnabled.asStateFlow()
+
+    fun setAutoMorningPulse(enabled: Boolean) {
+        c.db.setSetting("auto_morning_pulse", enabled.toString())
+        _autoMorningPulseEnabled.value = enabled
+    }
+
+    fun dismissMorningPulse() {
+        _morningPulse.value = null
+    }
+
+    fun generateMorningPulseNow() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<com.mobilebot.app.MobileBotApplication>()
+            val profile = c.profiler.snapshotProfile()
+            _deviceProfile.value = profile
+            val battery = runCatching { c.hardwareProbe.readBatteryPercent() }.getOrDefault(100)
+            val charging = runCatching { c.hardwareProbe.isCharging() }.getOrDefault(false)
+            val thermalHot = profile.thermal == com.mobilebot.runtime.ThermalStatus.SEVERE ||
+                profile.thermal == com.mobilebot.runtime.ThermalStatus.CRITICAL
+
+            val (calOk, calText) = runCatching {
+                com.mobilebot.app.platform.AndroidCalendarReader.readUpcomingEvents(app, daysAhead = 1)
+            }.getOrDefault(false to "")
+            val calLines = if (calOk) calText.lines().filter { it.trim().startsWith("-") || it.trim().startsWith("•") } else emptyList()
+            val notifCount = runCatching { com.mobilebot.app.platform.RecentNotificationsStore.items.value.size }.getOrDefault(0)
+            val expenses = _expenseLedger.value
+            val policy = c.loadCodeWitnessPolicy()
+            val diskMd = c.readCodeWitnessPolicyFromDisk()
+            val g0Intact = com.mobilebot.ecosystem.Rfc6962MerkleTree.sha256Hex(diskMd) == policy.signedPolicySha256
+
+            val report = com.mobilebot.ecosystem.MorningPulseEngine.buildPulse(
+                com.mobilebot.ecosystem.MorningPulseSnapshotInput(
+                    batteryPercent = battery,
+                    isCharging = charging,
+                    thermalHot = thermalHot,
+                    calendarEventsCount = calLines.size,
+                    calendarSummary = calLines.take(2).joinToString(" · ").replace(Regex("^[-•]\\s*"), ""),
+                    activeHabitStreaks = c.personalMemoryStore.memories.value.size.coerceAtMost(5),
+                    unreadNotificationsCount = notifCount,
+                    ocrExpensesCount = expenses.size,
+                    ocrExpensesTotal = expenses.sumOf { it.amount },
+                    codeWitnessG0Intact = g0Intact,
+                )
+            )
+            _morningPulse.value = report
+            val formatted = buildString {
+                appendLine(report.headline)
+                report.bullets.forEach { appendLine("• $it") }
+            }.trim()
+            _morningBriefing.value = formatted
+            c.db.setSetting("latest_morning_briefing", formatted)
+        }
+    }
+
+    private val _neuralBenchReport = MutableStateFlow<com.mobilebot.agent.NeuralBenchReport?>(null)
+    val neuralBenchReport: StateFlow<com.mobilebot.agent.NeuralBenchReport?> = _neuralBenchReport.asStateFlow()
+
+    fun runNeuralBenchmarkLab() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val profile = c.profiler.snapshotProfile()
+            _deviceProfile.value = profile
+            val battery = runCatching { c.hardwareProbe.readBatteryPercent() }.getOrDefault(100)
+            val report = com.mobilebot.agent.OnDeviceBenchmarkLab.runDiagnostic(
+                profile = profile,
+                lastTokensPerSec = lastTokensPerSec.value,
+                batteryPercent = battery,
+            )
+            _neuralBenchReport.value = report
+            refreshTrafficRadar()
+        }
+    }
+
+    fun evaluateToll402Challenge(rawChallenge: String, humanCoApproved: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val parsed = com.mobilebot.ecosystem.AutonomousToll402Engine.parseChallenge(rawChallenge)
+            if (parsed.isFailure) {
+                _stellarWalletState.update {
+                    it.copy(statusMessage = "Reto HTTP 402 inválido: ${parsed.exceptionOrNull()?.message.orEmpty()}")
+                }
+                return@launch
+            }
+            val challenge = parsed.getOrThrow()
+            val st = _stellarWalletState.value
+            val policy = c.loadCodeWitnessPolicy()
+            val diskPolicy = c.readCodeWitnessPolicyFromDisk()
+            val receipt = com.mobilebot.ecosystem.AutonomousToll402Engine.evaluateChallenge(
+                gate = c.codeWitnessGate,
+                policy = policy,
+                currentPolicyMarkdownOnDisk = diskPolicy,
+                senderPublicKey = st.publicKey,
+                challenge = challenge,
+                humanCoApproved = humanCoApproved,
+            )
+            c.appendCodeWitnessReceipt(receipt)
+            val history = c.loadCodeWitnessReceipts()
+            _stellarWalletState.update {
+                it.copy(
+                    lastWitnessReceipt = receipt,
+                    witnessAuditHistory = history,
+                    policyIntegrityOk = receipt.gates.firstOrNull { g -> g.gateId == "G0" }?.passed ?: it.policyIntegrityOk,
+                    statusMessage = if (receipt.approved) {
+                        "Peaje 402 (${challenge.invoiceId}) autorizado G0–G5 · ${receipt.amountUsdcFormatted} USDC · Merkle ${receipt.merkleRootHex.take(12)}…"
+                    } else {
+                        "Peaje 402 detenido en ${receipt.blockedByGate}: ${receipt.gates.lastOrNull()?.detail.orEmpty()}"
+                    },
+                )
+            }
+        }
+    }
+
     // Android OS-Wide Share Sheet (ACTION_SEND) state
     private val _incomingShare = MutableStateFlow<PendingSharedPayload?>(null)
     val incomingShare: StateFlow<PendingSharedPayload?> = _incomingShare.asStateFlow()

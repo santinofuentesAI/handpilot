@@ -63,6 +63,8 @@ fun RoutinesAndConnectorsScreen(vm: MobileBotViewModel) {
     val lastOAuthUrl by vm.lastOAuthUrl.collectAsState()
     val a11yNodes by vm.a11yNodes.collectAsState()
     val morningBriefing by vm.morningBriefing.collectAsState()
+    val morningPulse by vm.morningPulse.collectAsState()
+    val autoMorningPulseEnabled by vm.autoMorningPulseEnabled.collectAsState()
 
     var subTab by remember { mutableIntStateOf(0) }
     var routinePendingDelete by remember { mutableStateOf<RoutineSpec?>(null) }
@@ -112,18 +114,52 @@ fun RoutinesAndConnectorsScreen(vm: MobileBotViewModel) {
                     item {
                         MbCard(containerColor = MbColors.SurfaceElevated, borderColor = MbColors.Success.copy(alpha = 0.35f)) {
                             MbSectionHeader(
-                                title = "Resumen del día (Night Shift)",
-                                subtitle = "Generado 100% en tu teléfono sin enviar ni publicar nada.",
-                                trailing = { MbBadge(text = "Offline", color = MbColors.Success) },
+                                title = "Pulso Matutino (Solo Lectura)",
+                                subtitle = "Resumen autónomo local con protección térmica/batería (<25% sin cargador) y chequeo Code Witness G0.",
+                                trailing = {
+                                    MbBadge(
+                                        text = when {
+                                            morningPulse?.executedSafely == false -> "Protegido"
+                                            else -> "0 envíos · Offline"
+                                        },
+                                        color = if (morningPulse?.executedSafely == false) MbColors.Warning else MbColors.Success,
+                                    )
+                                },
                             )
-                            Text(
-                                morningBriefing.ifBlank { "Toca 'Actualizar ahora' para generar tu resumen con agenda, memoria personal y estado de seguridad." },
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "Generar automáticamente cada mañana (al cargar)",
+                                    fontSize = 12.5.sp,
+                                    color = MbColors.TextPrimary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Switch(
+                                    checked = autoMorningPulseEnabled,
+                                    onCheckedChange = { vm.setAutoMorningPulse(it) },
+                                )
+                            }
+                            morningPulse?.let { pulse ->
+                                Text(
+                                    pulse.headline,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (pulse.executedSafely) MbColors.TextPrimary else MbColors.Warning,
+                                )
+                                pulse.bullets.forEach { line ->
+                                    Text("• $line", fontSize = 12.sp, color = MbColors.TextSecondary)
+                                }
+                            } ?: Text(
+                                morningBriefing.ifBlank { "Toca 'Generar Pulso Ahora' para obtener tu resumen seguro de agenda, notificaciones, gastos OCR y estado G0." },
                                 fontSize = 12.5.sp,
                                 color = MbColors.TextSecondary,
                             )
                             MbSecondaryButton(
-                                text = "Actualizar resumen ahora",
-                                onClick = { vm.refreshMorningBriefingNow() },
+                                text = "Generar Pulso Ahora",
+                                onClick = { vm.generateMorningPulseNow() },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }

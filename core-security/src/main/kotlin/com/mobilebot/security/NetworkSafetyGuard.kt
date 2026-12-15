@@ -10,11 +10,113 @@ data class UrlSafetyVerdict(
     val details: List<String> = emptyList(),
 )
 
+data class HostTrafficRecord(
+    val host: String,
+    val allowedCount: Int,
+    val blockedCount: Int,
+    val lastSeenMs: Long,
+    val category: String,
+    val userBlocked: Boolean,
+)
+
 /**
  * Shared SSRF, scheme-smuggling, obfuscated-IP, IDN homograph, and private-network protection guard
- * (OWASP Mobile M3 / LLM07).
+ * (OWASP Mobile M3 / LLM07), plus HandPilot's active **Radar de Tráfico Zero-Leak** outbound firewall.
  */
 object NetworkSafetyGuard {
+    private val radarLock = Any()
+    @Volatile
+    private var zeroOutboundKillSwitch: Boolean = false
+    private val userBlockedHosts = LinkedHashSet<String>()
+    private val trafficByHost = LinkedHashMap<String, HostTrafficRecord>()
+
+    fun isZeroOutboundLocked(): Boolean = zeroOutboundKillSwitch
+
+    fun setZeroOutboundLock(enabled: Boolean) {
+        zeroOutboundKillSwitch = enabled
+    }
+
+    fun blockHost(host: String) {
+        val clean = host.trim().lowercase().trimEnd('.')
+        if (clean.isBlank()) return
+        synchronized(radarLock) {
+            userBlockedHosts += clean
+            val prev = trafficByHost[clean]
+            if (prev != null) {
+                trafficByHost[clean] = prev.copy(userBlocked = true)
+            }
+        }
+    }
+
+    fun unblockHost(host: String) {
+        val clean = host.trim().lowercase().trimEnd('.')
+        synchronized(radarLock) {
+            userBlockedHosts.remove(clean)
+            val prev = trafficByHost[clean]
+            if (prev != null) {
+                trafficByHost[clean] = prev.copy(userBlocked = false)
+            }
+        }
+    }
+
+    fun trafficSnapshot(): List<HostTrafficRecord> = synchronized(radarLock) {
+        trafficByHost.values.sortedByDescending { it.lastSeenMs }
+    }
+
+    fun resetRadarForTesting() {
+        synchronized(radarLock) {
+            zeroOutboundKillSwitch = false
+            userBlockedHosts.clear()
+            trafficByHost.clear()
+        }
+    }
+
+    fun exportPrivacyProofReport(): String {
+        val snap = trafficSnapshot()
+        val allowedTotal = snap.sumOf { it.allowedCount }
+        val blockedTotal = snap.sumOf { it.blockedCount }
+        return buildString {
+            appendLine("=== HANDPILOT · RADAR DE TRÁFICO ZERO-LEAK ===")
+            appendLine("Cerrojo Offline Total: ${if (zeroOutboundKillSwitch) "ACTIVO (0 bytes salientes)" else "Desactivado"}")
+            appendLine("Dominios registrados: ${snap.size} · Permitidos: $allowedTotal · Bloqueados: $blockedTotal")
+            snap.forEach { r ->
+                appendLine("- ${r.host} [${r.category}] ok=${r.allowedCount} block=${r.blockedCount}${if (r.userBlocked) " (BLOQUEADO POR USUARIO)" else ""}")
+            }
+        }.trim()
+    }
+
+    private fun recordTraffic(host: String, allowed: Boolean) {
+        val clean = host.trim().lowercase().trimEnd('.')
+        if (clean.isBlank()) return
+        val category = when {
+            "stellar" in clean || "trustlesswork" in clean || "friendbot" in clean -> "Stellar / Blockchain"
+            "huggingface" in clean -> "Modelos GGUF"
+            "duckduckgo" in clean || "wikipedia" in clean -> "Web Sandbox"
+            else -> "Externo"
+        }
+        val now = System.currentTimeMillis()
+        synchronized(radarLock) {
+            val prev = trafficByHost[clean]
+            trafficByHost[clean] = if (prev == null) {
+                HostTrafficRecord(
+                    host = clean,
+                    allowedCount = if (allowed) 1 else 0,
+                    blockedCount = if (allowed) 0 else 1,
+                    lastSeenMs = now,
+                    category = category,
+                    userBlocked = clean in userBlockedHosts,
+                )
+            } else {
+                prev.copy(
+                    allowedCount = prev.allowedCount + if (allowed) 1 else 0,
+                    blockedCount = prev.blockedCount + if (allowed) 0 else 1,
+                    lastSeenMs = now,
+                    userBlocked = clean in userBlockedHosts,
+                )
+            }
+        }
+    }
+
     private val BLOCKED_HOSTNAMES = setOf(
         "metadata.google.internal",
         "metadata.goog",
@@ -46,7 +148,19 @@ object NetworkSafetyGuard {
         }
 
         val isLoopbackHost = host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
-        require(host !in BLOCKED_HOSTNAMES) { "Host bloqueado por política anti-SSRF: $host" }
+        if (zeroOutboundKillSwitch && !(allowLoopback && isLoopbackHost)) {
+            recordTraffic(host, allowed = false)
+            error("Cerrojo Offline Total activo: tráfico saliente bloqueado para $host (0 bytes enviados).")
+        }
+        val isUserBlacklisted = synchronized(radarLock) { host in userBlockedHosts }
+        if (isUserBlacklisted) {
+            recordTraffic(host, allowed = false)
+            error("Dominio bloqueado manualmente en el Radar Zero-Leak: $host")
+        }
+        if (host in BLOCKED_HOSTNAMES) {
+            recordTraffic(host, allowed = false)
+            error("Host bloqueado por política anti-SSRF: $host")
+        }
 
         when (scheme) {
             "https" -> Unit
@@ -87,6 +201,7 @@ object NetworkSafetyGuard {
                 }
             }
         }
+        recordTraffic(host, allowed = true)
         uri
     }
 

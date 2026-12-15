@@ -193,6 +193,7 @@ fun ChatScreen(
     val activeChatDocument by vm.activeChatDocument.collectAsState()
     val interruptedCheckpoints by vm.interruptedCheckpoints.collectAsState()
     val incomingShare by vm.incomingShare.collectAsState()
+    val morningPulse by vm.morningPulse.collectAsState()
     var interactiveHtmlArtifact by remember { mutableStateOf<String?>(null) }
     val voiceTelemetry by vm.voiceController.telemetry.collectAsState()
     val isChatVoiceActive = voiceTelemetry.phase == VoicePipelinePhase.LISTENING ||
@@ -866,6 +867,43 @@ fun ChatScreen(
                 ) {
                     Icon(Icons.Outlined.Edit, contentDescription = null, tint = MbColors.PureWhite, modifier = Modifier.size(16.dp))
                     Text("Nuevo", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = MbColors.PureWhite)
+                }
+            }
+
+            // HandPilot v0.1.17: Dismissible Pulso Matutino card (Zero-Write Read-Only Digest)
+            morningPulse?.takeIf { it.executedSafely }?.let { pulse ->
+                MbCard(
+                    containerColor = MbColors.SurfaceElevated,
+                    borderColor = MbColors.Success.copy(alpha = 0.45f),
+                    cornerRadius = 16.dp,
+                    contentPadding = 12.dp,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            pulse.headline,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MbColors.PureWhite,
+                        )
+                        Text(
+                            "Ocultar",
+                            fontSize = 12.sp,
+                            color = MbColors.TextMuted,
+                            modifier = Modifier.mbClickable { vm.dismissMorningPulse() },
+                        )
+                    }
+                    pulse.bullets.take(4).forEach { line ->
+                        Text(
+                            "• $line",
+                            fontSize = 12.sp,
+                            color = MbColors.TextSecondary,
+                        )
+                    }
                 }
             }
 

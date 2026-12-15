@@ -1105,6 +1105,64 @@ private fun ChainPaymentsG0G5Tab(
             }
         }
 
+        // HandPilot v0.1.17: Peaje Autónomo 402 (HTTP 402 Payment-Required -> Code Witness G0–G5)
+        item {
+            var toll402Input by remember { mutableStateOf("") }
+            ChainCard(
+                containerColor = ChainColors.SurfaceElevated,
+                borderColor = ChainColors.NeonMint.copy(alpha = 0.45f),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "PEAJE AUTÓNOMO 402 (HTTP 402 → G0–G5)",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        color = ChainColors.NeonMint,
+                    )
+                    ChainBadge(text = "MERKLE + G0–G5", color = ChainColors.NeonMint)
+                }
+                Text(
+                    "Pega un reto HTTP 402 (JSON o header X-Payment-Required). HandPilot sella el recurso + factura en G3 y lo somete a las 6 compuertas Code Witness.",
+                    fontSize = 12.sp,
+                    color = ChainColors.TextMuted,
+                )
+                ChainTextField(
+                    value = toll402Input,
+                    onValueChange = { toll402Input = it },
+                    placeholder = """{"resource":"https://api...","destination":"G...","amount_usdc":0.50,"invoice_id":"inv_1"}""",
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    ChainGhostButton(
+                        text = "Simular Reto 402",
+                        onClick = {
+                            val sampleDest = st.publicKey.ifBlank {
+                                com.mobilebot.ecosystem.StellarAddressCodec.generateKeypair().publicKey
+                            }
+                            toll402Input = com.mobilebot.ecosystem.AutonomousToll402Engine.buildSampleChallengeJson(sampleDest)
+                            onNotify("Reto HTTP 402 de prueba cargado.")
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ChainPrimaryButton(
+                        text = "Evaluar 402 (G0–G5)",
+                        onClick = {
+                            if (toll402Input.isBlank()) {
+                                onNotify("Pega o simula un reto HTTP 402 primero.")
+                            } else {
+                                vm.evaluateToll402Challenge(toll402Input, humanCoApproved = sendCoApproved)
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
         // OCR Receipt Expense Split -> Direct to Code Witness Payment
         item {
             ChainCard {

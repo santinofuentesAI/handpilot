@@ -63,6 +63,9 @@ fun LearningAndSecurityScreen(vm: MobileBotViewModel) {
     val bots by vm.bots.collectAsState()
     val selectedBotId by vm.selectedBotId.collectAsState()
     val profile by vm.deviceProfile.collectAsState()
+    val zeroOutboundLocked by vm.zeroOutboundLocked.collectAsState()
+    val trafficRadar by vm.trafficRadar.collectAsState()
+    val neuralBenchReport by vm.neuralBenchReport.collectAsState()
     val clipboard = LocalClipboardManager.current
 
     val activeBot = bots.firstOrNull { it.id == selectedBotId } ?: bots.first()
@@ -71,6 +74,8 @@ fun LearningAndSecurityScreen(vm: MobileBotViewModel) {
     var feedbackText by remember { mutableStateOf("") }
     var feedbackSavedNotice by remember { mutableStateOf<String?>(null) }
     var diagnosticCopiedNotice by remember { mutableStateOf(false) }
+    var radarCopiedNotice by remember { mutableStateOf(false) }
+    var benchCopiedNotice by remember { mutableStateOf(false) }
     var injectionTestInput by remember { mutableStateOf("") }
     var urlCheckInput by remember { mutableStateOf("") }
     var auditFilter by remember { mutableStateOf("ALL") }
@@ -139,7 +144,165 @@ fun LearningAndSecurityScreen(vm: MobileBotViewModel) {
             }
         }
 
-        // Beginner-friendly Hardware Check Card (hermit doctor style)
+        // HandPilot v0.1.17: Radar de Tráfico Zero-Leak (Firewall saliente activo + Cerrojo Offline Total)
+        item {
+            MbCard(
+                containerColor = MbColors.SurfaceElevated,
+                borderColor = if (zeroOutboundLocked) MbColors.Warning.copy(alpha = 0.6f) else MbColors.Success.copy(alpha = 0.35f),
+            ) {
+                MbSectionHeader(
+                    title = "Radar de Tráfico Zero-Leak",
+                    subtitle = "Firewall saliente activo: audita y bloquea cualquier dominio desde este celular.",
+                    trailing = {
+                        MbBadge(
+                            text = if (zeroOutboundLocked) "Cerrojo Offline" else "${trafficRadar.size} hosts",
+                            color = if (zeroOutboundLocked) MbColors.Warning else MbColors.Success,
+                        )
+                    },
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Cerrojo Offline Total (Kill Switch)",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MbColors.TextPrimary,
+                        )
+                        Text(
+                            if (zeroOutboundLocked) "ACTIVO · 0 bytes salientes permitidos (ni búsqueda ni APIs)." else "Permite solo búsquedas y Stellar autorizados por ti.",
+                            fontSize = 12.sp,
+                            color = if (zeroOutboundLocked) MbColors.Warning else MbColors.TextSecondary,
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = zeroOutboundLocked,
+                        onCheckedChange = { vm.toggleZeroOutboundLock(it) },
+                    )
+                }
+                if (trafficRadar.isEmpty()) {
+                    Text(
+                        "0 conexiones salientes registradas en esta sesión. Tu IA opera 100% local.",
+                        fontSize = 12.5.sp,
+                        color = MbColors.Success,
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        trafficRadar.take(8).forEach { rec ->
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        rec.host,
+                                        fontSize = 12.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = if (rec.userBlocked) MbColors.Danger else MbColors.TextPrimary,
+                                    )
+                                    Text(
+                                        "${rec.category} · ok=${rec.allowedCount} · block=${rec.blockedCount}",
+                                        fontSize = 11.sp,
+                                        color = MbColors.TextMuted,
+                                    )
+                                }
+                                MbPillChip(
+                                    text = if (rec.userBlocked) "Permitir" else "Bloquear",
+                                    selected = rec.userBlocked,
+                                    onClick = {
+                                        if (rec.userBlocked) vm.unblockRadarHost(rec.host) else vm.blockRadarHost(rec.host)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    MbSecondaryButton(
+                        text = "Actualizar",
+                        onClick = { vm.refreshTrafficRadar() },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MbSecondaryButton(
+                        text = if (radarCopiedNotice) "Prueba copiada ✓" else "Copiar prueba",
+                        onClick = {
+                            clipboard.setText(AnnotatedString(vm.exportPrivacyRadarReport()))
+                            radarCopiedNotice = true
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        // HandPilot v0.1.17: Banco de Pruebas Neural (8 pruebas epistémicas, código, SSRF y hardware)
+        item {
+            MbCard(
+                containerColor = MbColors.SurfaceElevated,
+                borderColor = MbColors.Border,
+            ) {
+                MbSectionHeader(
+                    title = "Banco de Pruebas Neural",
+                    subtitle = "Laboratorio on-device: evalúa anti-alucinación, analizador de código, anti-SSRF y velocidad.",
+                    trailing = {
+                        neuralBenchReport?.let { rep ->
+                            MbBadge(
+                                text = "Grado ${rep.grade} · ${rep.passedCount}/${rep.totalCount}",
+                                color = if (rep.passedCount == rep.totalCount) MbColors.Success else MbColors.Warning,
+                            )
+                        }
+                    },
+                )
+                neuralBenchReport?.let { rep ->
+                    Text(
+                        "RAM libre: ${rep.availableRamMb}/${rep.totalRamMb} MB · ${rep.cpuCores} núcleos · dotprod=${if (rep.supportsDotProd) "SÍ" else "NO"} · ${"%.1f".format(rep.measuredTokensPerSec)} tok/s · Bat ${rep.batteryPercent}%",
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MbColors.TextSecondary,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        rep.checks.forEach { chk ->
+                            Text(
+                                "${if (chk.passed) "✓" else "✗"} [${chk.id}] ${chk.title} (${chk.latencyMs}ms)",
+                                fontSize = 12.sp,
+                                color = if (chk.passed) MbColors.TextPrimary else MbColors.Danger,
+                            )
+                        }
+                    }
+                } ?: Text(
+                    "Ejecuta 8 pruebas deterministas en tu celular para certificar las defensas locales de HandPilot.",
+                    fontSize = 12.5.sp,
+                    color = MbColors.TextSecondary,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    MbPrimaryButton(
+                        text = "Ejecutar Diagnóstico (8)",
+                        onClick = {
+                            benchCopiedNotice = false
+                            vm.runNeuralBenchmarkLab()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (neuralBenchReport != null) {
+                        MbSecondaryButton(
+                            text = if (benchCopiedNotice) "Copiado ✓" else "Copiar",
+                            onClick = {
+                                neuralBenchReport?.let {
+                                    clipboard.setText(AnnotatedString(it.toShareableText()))
+                                    benchCopiedNotice = true
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Beginner-friendly Hardware Check Card
         item {
             val totalGb = "%.1f".format(profile.memory.totalRamMb / 1024f)
             val freeMb = profile.memory.availableRamMb
