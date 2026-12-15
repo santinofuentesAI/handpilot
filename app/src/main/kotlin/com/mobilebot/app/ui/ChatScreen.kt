@@ -170,6 +170,7 @@ fun ChatScreen(
     onNavigateTab: (Int) -> Unit = {},
     onOpenModels: () -> Unit = { onNavigateTab(3) },
     onOpenSkills: () -> Unit = { onNavigateTab(3) },
+    onOpenBlockchainMode: () -> Unit = {},
 ) {
     val bots by vm.bots.collectAsState()
     val themes by vm.themes.collectAsState()
@@ -821,6 +822,34 @@ fun ChatScreen(
                         )
                     }
                 }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xFF0C1A13))
+                        .border(0.9.dp, Color(0xFF9DFF8A).copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                        .mbClickable(pressedScale = 0.94f) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenBlockchainMode()
+                        }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.AccountBalanceWallet,
+                        contentDescription = "Modo Blockchain",
+                        tint = Color(0xFF9DFF8A),
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        "Chain",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        color = Color(0xFF9DFF8A),
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),

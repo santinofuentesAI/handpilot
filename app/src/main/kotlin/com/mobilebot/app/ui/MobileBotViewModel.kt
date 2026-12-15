@@ -3132,6 +3132,20 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun inspectTrustlessWorkEscrow(contractId: String, apiKey: String = "") {
+        viewModelScope.launch(Dispatchers.IO) {
+            _stellarWalletState.update { it.copy(isLoading = true, escrowInspectResult = "Consultando Trustless Work Core API v2...") }
+            c.stellarClient.fetchTrustlessWorkEscrowStatus(contractId, apiKey).fold(
+                onSuccess = { summary ->
+                    _stellarWalletState.update { it.copy(isLoading = false, escrowInspectResult = summary) }
+                },
+                onFailure = { err ->
+                    _stellarWalletState.update { it.copy(isLoading = false, escrowInspectResult = "Error Trustless Work: ${err.message}") }
+                },
+            )
+        }
+    }
+
     // Android OS-Wide Share Sheet (ACTION_SEND) state
     private val _incomingShare = MutableStateFlow<PendingSharedPayload?>(null)
     val incomingShare: StateFlow<PendingSharedPayload?> = _incomingShare.asStateFlow()
@@ -3391,6 +3405,7 @@ data class StellarWalletUiState(
     val lastWitnessReceipt: com.mobilebot.ecosystem.CodeWitnessReceipt? = null,
     val witnessAuditHistory: List<com.mobilebot.ecosystem.CodeWitnessReceipt> = emptyList(),
     val horizonAuditResult: String? = null,
+    val escrowInspectResult: String? = null,
     val isLoading: Boolean = false,
     val statusMessage: String? = null,
 )

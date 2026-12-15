@@ -49,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.mobilebot.app.ui.BlockchainModeScreen
 import com.mobilebot.app.ui.BookStudyScreen
 import com.mobilebot.app.ui.BotsAndModelsScreen
 import com.mobilebot.app.ui.ChatScreen
@@ -172,6 +174,7 @@ private data class DockTab(
 @Composable
 fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
     val showOnboarding by vm.showOnboarding.collectAsState()
+    var isBlockchainMode by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableIntStateOf(0) }
     var initialSettingsSection by remember { mutableIntStateOf(0) }
     var initialMoreSection by remember { mutableIntStateOf(0) }
@@ -186,6 +189,13 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                 initialSettingsSection = 1
                 selectedTab = 3
             },
+        )
+        return
+    }
+    if (isBlockchainMode) {
+        BlockchainModeScreen(
+            vm = vm,
+            onExit = { isBlockchainMode = false },
         )
         return
     }
@@ -287,6 +297,7 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                             initialMoreSection = 1
                             selectedTab = 3
                         },
+                        onOpenBlockchainMode = { isBlockchainMode = true },
                     )
                     1 -> BookStudyScreen(vm)
                     2 -> ImagineAndVoiceScreen(vm = vm, onNavigateTab = { selectedTab = it })
