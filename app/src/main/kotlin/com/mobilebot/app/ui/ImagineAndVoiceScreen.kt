@@ -250,6 +250,21 @@ fun ImagineAndVoiceScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(top = 4.dp)) {
+            Text(
+                "Estudio",
+                fontSize = 24.sp,
+                letterSpacing = (-0.5).sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MbColors.TextPrimary,
+            )
+            Text(
+                "Imagen, voz y música 100% en tu celular",
+                fontSize = 12.5.sp,
+                color = MbColors.TextMuted,
+            )
+        }
+
         MbSegmentedToggle(
             options = listOf("Imagen", "Voz", "Música"),
             selectedIndex = studioMode,
@@ -278,34 +293,48 @@ fun ImagineAndVoiceScreen(
                 }
             }
 
-            MbCard(containerColor = MbColors.SurfaceElevated) {
+            MbCard(containerColor = MbColors.Surface) {
                 MbSectionHeader(
-                    title = "Generador de Música (sa3.cpp)",
-                    subtitle = "Crea beats e instrumentales estéreo 44.1 kHz 100% offline en tu celular.",
+                    title = "Música offline",
+                    subtitle = "Describe un ritmo o ambiente y genera audio estéreo sin internet.",
                     trailing = {
                         MbBadge(
-                            text = if (sa3Installed) "Listo ✓" else "685 MB",
+                            text = if (sa3Installed) "Listo" else "685 MB",
                             color = if (sa3Installed) MbColors.Success else MbColors.TextSecondary,
                         )
                     },
                 )
                 if (!sa3Installed) {
                     Text(
-                        "Descarga Stable Audio 3 Small-Music (0.5B Q4_K_M + SAME + T5Gemma, 685 MB) una sola vez para generar música sin internet.",
+                        "Requiere una descarga única (685 MB) para componer pistas directamente en tu teléfono.",
                         fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
                         color = MbColors.TextSecondary,
                     )
                     MbPrimaryButton(
-                        text = if (sa3Downloading) "Descargando modelos..." else "Instalar Stable Audio 3 (685 MB)",
+                        text = if (sa3Downloading) "Descargando..." else "Descargar motor de música",
                         enabled = !sa3Downloading,
                         onClick = { vm.downloadSa3MusicBundle() },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "Lo-fi chill" to "warm lo-fi hip hop beat with soft vinyl crackle",
+                            "Piano suave" to "calm minimal piano melody for studying",
+                            "Synthwave" to "retro synthwave bassline with soft pads",
+                        ).forEach { (label, preset) ->
+                            MbPillChip(
+                                text = label,
+                                selected = musicPrompt == preset,
+                                onClick = { musicPrompt = preset },
+                            )
+                        }
+                    }
                     MbTextField(
                         value = musicPrompt,
                         onValueChange = { musicPrompt = it },
-                        placeholder = "Ej: upbeat electronic lofi beat with warm synth",
+                        placeholder = "Describe el estilo, instrumento o ambiente...",
                         singleLine = false,
                         minLines = 2,
                         maxLines = 4,
@@ -320,7 +349,7 @@ fun ImagineAndVoiceScreen(
                         }
                     }
                     MbPrimaryButton(
-                        text = if (busy) "Generando audio..." else "Generar Música (${musicDuration}s)",
+                        text = if (busy) "Generando audio..." else "Generar pista (${musicDuration}s)",
                         enabled = !busy && musicPrompt.isNotBlank(),
                         onClick = { vm.generateMusicTrack(musicPrompt, durationSec = musicDuration.toDouble()) },
                         modifier = Modifier.fillMaxWidth(),
@@ -359,58 +388,53 @@ fun ImagineAndVoiceScreen(
                 }
             }
         } else if (studioMode == 0) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            if (!preferApi && !isDiffInstalled) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 40.dp, horizontal = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(MbColors.Surface)
+                            .border(0.75.dp, MbColors.Border, RoundedCornerShape(18.dp)),
+                    ) {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MbColors.TextPrimary,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
                     Text(
-                        "Crear imagen",
-                        fontSize = 22.sp,
-                        letterSpacing = (-0.5).sp,
-                        fontWeight = FontWeight.SemiBold,
+                        "Crea imágenes sin internet",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = (-0.3).sp,
                         color = MbColors.TextPrimary,
                     )
-                    MbBadge(
-                        text = if (isDiffInstalled) "Listo sin internet" else "${activeDiffSpec.diskSizeMb} MB",
-                        color = if (isDiffInstalled) MbColors.Success else MbColors.TextSecondary,
+                    Text(
+                        "Descarga el motor una sola vez para generar imágenes privadas en tu teléfono.",
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = MbColors.TextSecondary,
+                        textAlign = TextAlign.Center,
                     )
-                }
-                Text(
-                    "Describe lo que imaginas o elige una idea rápida.",
-                    fontSize = 13.sp,
-                    color = MbColors.TextSecondary,
-                )
-            }
-
-            // Quick 1-tap starter ideas for beginners
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(starterIdeas) { (label, ideaPrompt) ->
-                    MbPillChip(
-                        text = label,
-                        selected = prompt == ideaPrompt,
-                        onClick = { prompt = ideaPrompt },
-                    )
-                }
-            }
-
-            MbCard(containerColor = MbColors.SurfaceElevated) {
-                MbTextField(
-                    value = prompt,
-                    onValueChange = { prompt = it },
-                    placeholder = "Ej: un bosque mágico con luz azul al amanecer...",
-                    singleLine = false,
-                    minLines = 3,
-                    maxLines = 5,
-                )
-
-                if (!preferApi && !isDiffInstalled) {
+                    Spacer(Modifier.height(4.dp))
                     if (activeDiffDl != null) {
                         LinearProgressIndicator(
                             progress = { activeDiffDl },
-                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
+                            modifier = Modifier.fillMaxWidth(0.85f).height(4.dp).clip(RoundedCornerShape(999.dp)),
                             color = MbColors.PureWhite,
                             trackColor = MbColors.SurfaceSoft,
                         )
                         Text(
-                            activeDiffStatus ?: "Descargando motor de imágenes...",
+                            activeDiffStatus ?: "Descargando motor...",
                             fontSize = 12.sp,
                             color = MbColors.TextSecondary,
                         )
@@ -418,24 +442,39 @@ fun ImagineAndVoiceScreen(
                             text = "Cancelar descarga",
                             leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp)) },
                             onClick = { vm.cancelModelDownload(activeDiffSpec.id) },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth(0.8f),
                         )
                     } else {
-                        Text(
-                            "Para crear imágenes sin internet, instala el motor ligero (${activeDiffSpec.diskSizeMb} MB) una sola vez.",
-                            fontSize = 12.5.sp,
-                            color = MbColors.TextSecondary,
-                        )
                         MbPrimaryButton(
-                            text = "Instalar creador de imágenes (${activeDiffSpec.diskSizeMb} MB)",
+                            text = "Descargar motor (${activeDiffSpec.diskSizeMb} MB)",
                             leadingIcon = {
                                 Icon(Icons.Rounded.Download, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(17.dp))
                             },
                             onClick = { vm.downloadModel(activeDiffSpec) },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth(0.82f),
                         )
                     }
-                } else {
+                }
+            } else {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    starterIdeas.forEach { (label, ideaPrompt) ->
+                        MbPillChip(
+                            text = label,
+                            selected = prompt == ideaPrompt,
+                            onClick = { prompt = ideaPrompt },
+                        )
+                    }
+                }
+
+                MbCard(containerColor = MbColors.Surface) {
+                    MbTextField(
+                        value = prompt,
+                        onValueChange = { prompt = it },
+                        placeholder = "Describe la imagen que quieres crear...",
+                        singleLine = false,
+                        minLines = 3,
+                        maxLines = 5,
+                    )
                     if (busy) {
                         MbSecondaryButton(
                             text = "Cancelar generación",
@@ -467,7 +506,6 @@ fun ImagineAndVoiceScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                }
 
                 if (imagineProgText != null && imagineProgFrac < 1f) {
                     Text(imagineProgText!!, fontSize = 12.sp, color = MbColors.TextSecondary)
@@ -534,6 +572,7 @@ fun ImagineAndVoiceScreen(
                         )
                     }
                 }
+            }
             }
 
             if (gallery.isNotEmpty()) {

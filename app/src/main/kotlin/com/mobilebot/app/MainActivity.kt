@@ -31,14 +31,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.ChatBubble
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.LibraryBooks
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LibraryBooks
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -245,10 +245,10 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
     }
     val tabs = remember {
         listOf(
-            DockTab("Chat", Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline),
-            DockTab("Libros", Icons.AutoMirrored.Rounded.MenuBook, Icons.AutoMirrored.Outlined.MenuBook),
-            DockTab("Crear", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome),
-            DockTab("Ajustes", Icons.Rounded.Tune, Icons.Outlined.Tune),
+            DockTab("Chat", Icons.Rounded.Forum, Icons.Outlined.Forum),
+            DockTab("Biblioteca", Icons.Rounded.LibraryBooks, Icons.Outlined.LibraryBooks),
+            DockTab("Estudio", Icons.Rounded.GraphicEq, Icons.Outlined.GraphicEq),
+            DockTab("Ajustes", Icons.Rounded.Settings, Icons.Outlined.Settings),
         )
     }
 
@@ -266,8 +266,8 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(68.dp)
-                        .padding(horizontal = 10.dp),
+                        .height(62.dp)
+                        .padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -279,29 +279,30 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                             modifier = Modifier
                                 .weight(1f)
                                 .semantics { contentDescription = tab.label }
-                                .mbClickable(pressedScale = 0.93f) {
+                                .mbClickable(pressedScale = 0.94f) {
                                     if (selectedTab != idx) {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         selectedTab = idx
                                     }
                                 }
-                                .padding(vertical = 6.dp),
+                                .padding(vertical = 4.dp),
                         ) {
                             Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .width(24.dp)
-                                    .height(3.dp)
+                                    .width(48.dp)
+                                    .height(28.dp)
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(if (active) MbColors.PureWhite else Color.Transparent),
-                            )
-                            Spacer(Modifier.height(5.dp))
-                            Icon(
-                                imageVector = if (active) tab.selectedIcon else tab.unselectedIcon,
-                                contentDescription = tab.label,
-                                tint = if (active) MbColors.PureWhite else MbColors.TextMuted,
-                                modifier = Modifier.size(24.dp),
-                            )
-                            Spacer(Modifier.height(3.dp))
+                                    .background(if (active) MbColors.SurfaceElevated else Color.Transparent),
+                            ) {
+                                Icon(
+                                    imageVector = if (active) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = tab.label,
+                                    tint = if (active) MbColors.PureWhite else MbColors.TextMuted,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Spacer(Modifier.height(2.dp))
                             Text(
                                 text = tab.label,
                                 fontSize = 12.5.sp,

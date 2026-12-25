@@ -768,7 +768,7 @@ fun ChatScreen(
                 IconButton(onClick = { scope.launch { drawerState.open() } }) {
                     Icon(Icons.Rounded.Menu, contentDescription = "Bots", tint = MbColors.TextPrimary, modifier = Modifier.size(24.dp))
                 }
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -776,14 +776,14 @@ fun ChatScreen(
                             .background(MbColors.Surface)
                             .border(0.75.dp, MbColors.BorderSubtle, RoundedCornerShape(999.dp))
                             .mbClickable(pressedScale = 0.97f) { showTechDetails = !showTechDetails }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         ProceduralAvatar(
                             config = vm.c.avatarConfig,
                             state = selectedVisualState,
                             theme = selectedTheme,
                             seed = selectedBot.avatarSeed,
-                            size = 24.dp,
+                            size = 22.dp,
                             maxFps = 24,
                             raySamples = 96,
                             includeHalo = false,
@@ -792,14 +792,17 @@ fun ChatScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             selectedBot.name,
-                            fontSize = 15.5.sp,
+                            fontSize = 14.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MbColors.TextPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Spacer(Modifier.width(7.dp))
                         Box(
                             Modifier
-                                .size(7.dp)
+                                .size(6.dp)
                                 .clip(CircleShape)
                                 .background(if (isCurrentBotBusy) Color(selectedTheme.accentArgb) else MbColors.Success)
                         )
@@ -814,7 +817,7 @@ fun ChatScreen(
                             if (showSearchBar) Icons.Rounded.Close else Icons.Rounded.Search,
                             contentDescription = "Buscar en el chat",
                             tint = if (showSearchBar) MbColors.PureWhite else MbColors.TextSecondary,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                     IconButton(onClick = { confirmClearChat = true }) {
@@ -822,81 +825,53 @@ fun ChatScreen(
                             Icons.Outlined.Delete,
                             contentDescription = "Borrar chat actual",
                             tint = MbColors.TextSecondary,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
                 Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(MbColors.SurfaceElevated)
-                        .border(0.75.dp, MbColors.BorderSubtle, RoundedCornerShape(999.dp))
-                        .mbClickable(pressedScale = 0.94f) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            vm.captureScreenForCopilot()
-                        }
-                        .padding(horizontal = 9.dp, vertical = 7.dp),
                 ) {
-                    Icon(
-                        Icons.Rounded.PhoneAndroid,
-                        contentDescription = "Copiloto de Pantalla",
-                        tint = MbColors.PureWhite,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        "Pantalla",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MbColors.PureWhite,
-                    )
-                }
-                Spacer(Modifier.width(6.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xFF0C1A13))
-                        .border(0.9.dp, Color(0xFF9DFF8A).copy(alpha = 0.55f), RoundedCornerShape(999.dp))
-                        .mbClickable(pressedScale = 0.94f) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenBlockchainMode()
-                        }
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                ) {
-                    Icon(
-                        Icons.Rounded.AccountBalanceWallet,
-                        contentDescription = "Modo Blockchain",
-                        tint = Color(0xFF9DFF8A),
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        "Chain",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                        color = Color(0xFF9DFF8A),
-                    )
-                }
-                Spacer(Modifier.width(6.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(MbColors.SurfaceElevated)
-                        .border(0.75.dp, MbColors.BorderSubtle, RoundedCornerShape(999.dp))
-                        .mbClickable(pressedScale = 0.95f) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            val created = vm.createNewChatThread()
-                            actionFeedback = if (created) "Nueva conversación iniciada" else "Ya estás en un chat nuevo"
-                        }
-                        .padding(horizontal = 11.dp, vertical = 7.dp),
-                ) {
-                    Icon(Icons.Outlined.Edit, contentDescription = null, tint = MbColors.PureWhite, modifier = Modifier.size(16.dp))
-                    Text("Nuevo", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = MbColors.PureWhite)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MbColors.SurfaceElevated)
+                            .border(0.75.dp, MbColors.BorderSubtle, CircleShape)
+                            .mbClickable(pressedScale = 0.94f) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenBlockchainMode()
+                            },
+                    ) {
+                        Icon(
+                            Icons.Rounded.AccountBalanceWallet,
+                            contentDescription = "Stellar Wallet",
+                            tint = MbColors.TextPrimary,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MbColors.SurfaceElevated)
+                            .border(0.75.dp, MbColors.BorderSubtle, CircleShape)
+                            .mbClickable(pressedScale = 0.94f) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val created = vm.createNewChatThread()
+                                actionFeedback = if (created) "Nueva conversación iniciada" else "Ya estás en un chat nuevo"
+                            },
+                    ) {
+                        Icon(
+                            Icons.Outlined.Edit,
+                            contentDescription = "Nuevo chat",
+                            tint = MbColors.PureWhite,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
                 }
             }
 
@@ -1437,193 +1412,38 @@ fun ChatScreen(
                         lowBattery = batteryPct in 1..15,
                         tokensPerSec = lastTokensPerSec,
                     )
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(14.dp))
                     Text(
-                        "¿En qué te ayudo hoy?",
-                        fontSize = 27.sp,
-                        letterSpacing = (-0.6).sp,
-                        fontWeight = FontWeight.SemiBold,
+                        "¿En qué te ayudo?",
+                        fontSize = 24.sp,
+                        letterSpacing = (-0.5).sp,
+                        fontWeight = FontWeight.Medium,
                         color = MbColors.TextPrimary,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(5.dp))
-                    Text(
-                        "${selectedBot.name} · ${selectedBot.role}",
-                        fontSize = 14.5.sp,
-                        color = MbColors.TextSecondary,
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(18.dp))
 
-                    // Calm 2x2 essentials by default; secondary actions stay behind progressive disclosure
-                    var showMoreStartActions by remember { mutableStateOf(false) }
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                    // Style A (Minimal Dark): single calm row of lightweight chips + generous whitespace
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                     ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            QuickActionTile(
-                                title = "Resumen del día",
-                                subtitle = "Agenda y pendientes",
-                                icon = Icons.Rounded.CalendarToday,
-                                onClick = { vm.sendMessage("dame mi resumen del día con lo que tengo pendiente hoy") },
-                                modifier = Modifier.weight(1f),
-                            )
-                            QuickActionTile(
-                                title = "Llamada de voz",
-                                subtitle = "Conversación en vivo",
-                                icon = Icons.Rounded.Call,
-                                onClick = { onNavigateTab(2) },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            QuickActionTile(
-                                title = "Estado del teléfono",
-                                subtitle = "RAM, batería y archivos",
-                                icon = Icons.Rounded.PhoneAndroid,
-                                onClick = { vm.sendMessage("revisa cuánta memoria RAM, almacenamiento y batería tiene mi celular") },
-                                modifier = Modifier.weight(1f),
-                            )
-                            QuickActionTile(
-                                title = "Leer PDF o doc",
-                                subtitle = "Resumir y consultar",
-                                icon = Icons.Rounded.PictureAsPdf,
-                                onClick = { launchDocumentPicker() },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        if (showMoreStartActions) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                QuickActionTile(
-                                    title = "Modo Enfoque 25m",
-                                    subtitle = "Pomodoro con alarma",
-                                    icon = Icons.Rounded.Timer,
-                                    onClick = { vm.sendMessage("ponme modo enfoque 25 minutos para avanzar en mis tareas") },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                QuickActionTile(
-                                    title = "Crear imagen",
-                                    subtitle = "Generación local",
-                                    icon = Icons.Rounded.AutoAwesome,
-                                    onClick = { onNavigateTab(2) },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                QuickActionTile(
-                                    title = "Analizar foto",
-                                    subtitle = "Texto o descripción",
-                                    icon = Icons.Outlined.Image,
-                                    onClick = {
-                                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                QuickActionTile(
-                                    title = "Dictar por voz",
-                                    subtitle = "Offline o sistema",
-                                    icon = Icons.Rounded.Mic,
-                                    onClick = {
-                                        if (!vm.voiceController.hasMicPermission()) {
-                                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        } else if (vm.voiceController.isSpeechRecognitionSupported()) {
-                                            vm.triggerVoiceDictation()
-                                        } else {
-                                            runCatching {
-                                                systemSpeechLauncher.launch(vm.voiceController.buildSystemVoiceDialogIntent("Habla para preguntar"))
-                                            }.onFailure {
-                                                actionFeedback = "Dictado por voz no disponible en este dispositivo."
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                        Text(
-                            text = if (showMoreStartActions) "Ver menos" else "Más herramientas",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MbColors.TextSecondary,
-                            modifier = Modifier
-                                .align(Alignment.CenterHorizontally)
-                                .mbClickable { showMoreStartActions = !showMoreStartActions }
-                                .padding(vertical = 6.dp, horizontal = 10.dp),
-                        )
-                    }
-                }
-
-                // Secondary quick prompts right above composer
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    item {
                         MbPillChip(
-                            text = "Informe PDF → Descargas",
-                            leadingIcon = {
-                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
-                            },
-                            onClick = { vm.sendMessage("crea un informe en pdf sobre productividad diaria") },
+                            text = "Resumen",
+                            onClick = { vm.sendMessage("dame mi resumen del día con lo que tengo pendiente hoy") },
                         )
-                    }
-                    item {
                         MbPillChip(
-                            text = "Flashcards de estudio",
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Psychology, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
-                            },
-                            onClick = { vm.sendMessage("crea flashcards de estudio sobre hábitos efectivos") },
+                            text = "Leer PDF",
+                            onClick = { launchDocumentPicker() },
                         )
-                    }
-                    item {
                         MbPillChip(
-                            text = "Buscar en internet",
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Public, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
-                            },
-                            onClick = { vm.sendMessage("busca en internet noticias de tecnología hoy") },
+                            text = "Teléfono",
+                            onClick = { vm.sendMessage("revisa cuánta memoria RAM, almacenamiento y batería tiene mi celular") },
                         )
-                    }
-                    item {
                         MbPillChip(
-                            text = "Calcular 20% de 450",
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Code, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
-                            },
-                            onClick = { vm.sendMessage("calcula 20% de 450") },
-                        )
-                    }
-                    item {
-                        MbPillChip(
-                            text = "Wallet Stellar",
-                            leadingIcon = {
-                                Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
-                            },
-                            onClick = { vm.sendMessage("cuál es mi saldo en Stellar Testnet USDC") },
-                        )
-                    }
-                    item {
-                        MbPillChip(
-                            text = "Nuevo asistente",
-                            onClick = { showCreateBotDialog = true },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Add, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
-                            },
+                            text = "Voz",
+                            onClick = { onNavigateTab(2) },
                         )
                     }
                 }
@@ -2433,31 +2253,43 @@ private fun QuickActionTile(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MbColors.SurfaceElevated,
-        border = BorderStroke(0.75.dp, MbColors.BorderSubtle),
+        shape = RoundedCornerShape(18.dp),
+        color = MbColors.Surface,
+        border = BorderStroke(0.75.dp, MbColors.Border),
         modifier = modifier.mbClickable(pressedScale = 0.97f, onClick = onClick),
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 12.dp),
         ) {
-            Icon(icon, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(21.dp))
-            Text(
-                title,
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MbColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                subtitle,
-                fontSize = 12.sp,
-                color = MbColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(MbColors.SurfaceElevated)
+                    .border(0.75.dp, MbColors.BorderSubtle, RoundedCornerShape(9.dp)),
+            ) {
+                Icon(icon, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(16.dp))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    title,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.2).sp,
+                    color = MbColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    subtitle,
+                    fontSize = 11.5.sp,
+                    color = MbColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

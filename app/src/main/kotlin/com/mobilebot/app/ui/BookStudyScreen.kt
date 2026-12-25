@@ -122,107 +122,118 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
         modifier = Modifier.fillMaxSize().background(MbColors.Bg).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Editorial Header
+        // Clean Minimal Header
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        "Libros y PDFs",
-                        fontSize = 22.sp,
+                        "Biblioteca",
+                        fontSize = 24.sp,
                         letterSpacing = (-0.5).sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MbColors.TextPrimary,
                     )
-                    MbBadge("Sin internet", MbColors.Success)
+                    Text(
+                        if (books.isEmpty()) "Documentos 100% privados en tu celular" else "${books.size} documento(s) listo(s) offline",
+                        fontSize = 12.5.sp,
+                        color = MbColors.TextMuted,
+                    )
                 }
-                Text(
-                    "Sube PDF, EPUB o apuntes. Ábrelos aquí mismo, busca palabras por página y obtén respuestas con citas.",
-                    fontSize = 13.sp,
-                    color = MbColors.TextSecondary,
-                )
+                if (books.isNotEmpty()) {
+                    MbSecondaryButton(
+                        text = "+ Subir",
+                        onClick = {
+                            documentPicker.launch(
+                                arrayOf("application/pdf", "application/epub+zip", "text/plain", "text/markdown", "*/*")
+                            )
+                        },
+                    )
+                } else {
+                    MbBadge("Offline", MbColors.Success)
+                }
             }
         }
 
-        // Upload & Library Action Card
-        item {
-            MbCard(containerColor = MbColors.SurfaceElevated) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        // First-time calm empty state OR compact controls when documents exist
+        if (books.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 44.dp, horizontal = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(MbColors.Surface)
+                            .border(0.75.dp, MbColors.Border, RoundedCornerShape(18.dp)),
+                    ) {
+                        Icon(
+                            Icons.Rounded.PictureAsPdf,
+                            contentDescription = null,
+                            tint = MbColors.TextPrimary,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                    Text(
+                        "Sube tu primer documento",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = (-0.3).sp,
+                        color = MbColors.TextPrimary,
+                    )
+                    Text(
+                        "PDF, EPUB o apuntes. Léelos aquí mismo, busca por página y pregúntale a tu asistente con citas exactas.",
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = MbColors.TextSecondary,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(4.dp))
                     MbPrimaryButton(
-                        text = "Subir PDF / Libro",
+                        text = "Subir PDF o libro",
                         leadingIcon = { Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(17.dp)) },
                         onClick = {
                             documentPicker.launch(
                                 arrayOf("application/pdf", "application/epub+zip", "text/plain", "text/markdown", "*/*")
                             )
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(0.78f),
                     )
-                    if (books.isEmpty()) {
-                        MbSecondaryButton(
-                            text = "Guía Demo",
-                            onClick = { vm.loadSampleStudyGuide() },
-                        )
-                    }
-                }
-
-                // Multi-Document Vault Controls (HandPilot Bóveda RAG)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    MbSecondaryButton(
-                        text = "Varios archivos",
-                        onClick = {
-                            multiDocumentPicker.launch(
-                                arrayOf("application/pdf", "application/epub+zip", "text/plain", "text/markdown", "*/*")
-                            )
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    MbSecondaryButton(
-                        text = "Carpeta RAG",
-                        onClick = { folderTreePicker.launch(null) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    MbSecondaryButton(
-                        text = "Sync Local",
-                        onClick = { vm.syncWorkspaceToVault() },
-                    )
-                }
-
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
                     Text(
-                        "Auto-citar Bóveda RAG dentro del Chat principal",
-                        fontSize = 12.5.sp,
+                        "Probar con guía demo",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
                         color = MbColors.TextSecondary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    androidx.compose.material3.Switch(
-                        checked = autoVaultRag,
-                        onCheckedChange = { vm.setAutoVaultRagEnabled(it) },
+                        modifier = Modifier
+                            .mbClickable { vm.loadSampleStudyGuide() }
+                            .padding(vertical = 6.dp, horizontal = 12.dp),
                     )
                 }
+            }
+        }
 
-                if (books.isEmpty()) {
-                    Text(
-                        "Nuevo aquí: toca \"Guía Demo\" o sube cualquier PDF. Luego toca \"Ver / Buscar\" para leerlo y buscar dentro de sus páginas.",
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        color = MbColors.TextMuted,
-                    )
-                }
-
+        // Progressive disclosure for vault/batch/sync options (keeps first impression ultra clean)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.mbClickable { showAdvanced = !showAdvanced }.padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .mbClickable { showAdvanced = !showAdvanced }
+                        .padding(vertical = 6.dp),
                 ) {
                     Text(
-                        if (showAdvanced) "Ocultar opciones" else "Título personalizado y filtros",
+                        if (showAdvanced) "Ocultar opciones de biblioteca" else "Más opciones (lotes, carpeta, citas en chat)",
                         fontSize = 12.5.sp,
                         color = MbColors.TextSecondary,
                     )
@@ -236,21 +247,59 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                 }
 
                 if (showAdvanced) {
-                    MbTextField(
-                        value = customBookTitle,
-                        onValueChange = { customBookTitle = it },
-                        placeholder = "Nombre para tu archivo antes de subir (opcional)",
-                    )
-                    if (selectedBookIds.isNotEmpty()) {
-                        MbSecondaryButton(
-                            text = "Buscar en todos (${books.size})",
-                            onClick = { vm.clearBookSelection() },
+                    MbCard(containerColor = MbColors.Surface) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            MbSecondaryButton(
+                                text = "Varios archivos",
+                                onClick = {
+                                    multiDocumentPicker.launch(
+                                        arrayOf("application/pdf", "application/epub+zip", "text/plain", "text/markdown", "*/*")
+                                    )
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            MbSecondaryButton(
+                                text = "Carpeta",
+                                onClick = { folderTreePicker.launch(null) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            MbSecondaryButton(
+                                text = "Sincronizar",
+                                onClick = { vm.syncWorkspaceToVault() },
+                            )
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Auto-citar documentos en el chat",
+                                fontSize = 12.5.sp,
+                                color = MbColors.TextSecondary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            androidx.compose.material3.Switch(
+                                checked = autoVaultRag,
+                                onCheckedChange = { vm.setAutoVaultRagEnabled(it) },
+                            )
+                        }
+                        MbTextField(
+                            value = customBookTitle,
+                            onValueChange = { customBookTitle = it },
+                            placeholder = "Título personalizado antes de subir (opcional)",
                         )
+                        if (selectedBookIds.isNotEmpty()) {
+                            MbSecondaryButton(
+                                text = "Buscar en todos (${books.size})",
+                                onClick = { vm.clearBookSelection() },
+                            )
+                        }
                     }
                 }
 
                 ingestStatus?.let {
-                    Text(it, fontSize = 12.5.sp, color = MbColors.Success)
+                    Text(it, fontSize = 12.5.sp, color = MbColors.Success, modifier = Modifier.padding(horizontal = 4.dp))
                 }
             }
         }
