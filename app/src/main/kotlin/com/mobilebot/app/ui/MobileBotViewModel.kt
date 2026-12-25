@@ -421,6 +421,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         refreshWorkspace()
+        refreshSavedMicroApps()
         refreshOAuthStates()
         refreshInstalledModels()
         for (skill in SkillManager.builtInStarterSkills) {
@@ -894,6 +895,30 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
             _busyBotId.value = sessionBot.id
             AgentForegroundService.start(getApplication(), "Procesando turno...")
             try {
+                val builtInMicroApp = if (attachments.isEmpty()) MicroAppBuilder.buildBuiltInMicroApp(promptToSend) else null
+                if (builtInMicroApp != null) {
+                    val primaryBot = bots.value.firstOrNull { it.id == sessionBot.id } ?: sessionBot
+                    AgentForegroundService.start(getApplication(), "Creando ${builtInMicroApp.title}...")
+                    delay(280)
+                    val replyText = "${builtInMicroApp.intro}\n\n```html\n${builtInMicroApp.html}\n```"
+                    val botMsg = ThreadMessage(
+                        threadId = threadId,
+                        senderId = primaryBot.id,
+                        senderName = primaryBot.name,
+                        isUser = false,
+                        content = replyText,
+                        cardType = MessageCardType.NONE,
+                    )
+                    appendPersistedMessage(primaryBot, botMsg)
+                    return@launch
+                }
+
+                val effectivePrompt = if (attachments.isEmpty() && MicroAppBuilder.isMicroAppRequest(promptToSend)) {
+                    promptToSend + MicroAppBuilder.buildCustomMicroAppPromptHint()
+                } else {
+                    promptToSend
+                }
+
                 val botMap = bots.value.associateBy { it.id }
                 val targets = GroupCoordinator(botMap).resolveTargetBots(promptToSend, sessionBot.id)
                 targets.forEachIndexed { idx, bot ->
@@ -907,7 +932,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                     val res = c.agentOrchestrator.runTurn(
                         threadId = threadId,
                         bot = bot,
-                        userPrompt = promptToSend,
+                        userPrompt = effectivePrompt,
                         history = sessionHistory,
                         attachmentPaths = attachments,
                         initialTaint = turnTaint,
@@ -3904,54 +3929,111 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     private val _generatedMusicFile = MutableStateFlow<File?>(null)
     val generatedMusicFile: StateFlow<File?> = _generatedMusicFile.asStateFlow()
 
+    private val sa3RequiredFiles: List<Triple<String, String, Long>> = listOf(
+        Triple(
+            "stable-audio-3-small-music-conditioner-v1.0-F32.gguf",
+            "https://huggingface.co/thepatch/stable-audio-3-small-music-GGUF/resolve/main/stable-audio-3-small-music-conditioner-v1.0-F32.gguf",
+            500_000L, // ~775 KB
+        ),
+        Triple(
+            "t5gemma-b-b-ul2-v1.0-vocab.gguf",
+            "https://huggingface.co/thepatch/t5gemma-b-b-ul2-GGUF/resolve/main/t5gemma-b-b-ul2-v1.0-vocab.gguf",
+            10_000_000L, // ~14 MB
+        ),
+        Triple(
+            "stable-audio-3-small-music-same-s-v1.0-Q4_K_M.gguf",
+            "https://huggingface.co/thepatch/stable-audio-3-small-music-GGUF/resolve/main/stable-audio-3-small-music-same-s-v1.0-Q4_K_M.gguf",
+            60_000_000L, // ~72 MB
+        ),
+        Triple(
+            "t5gemma-b-b-ul2-encoder-0.3B-v1.0-Q8_0.gguf",
+            "https://huggingface.co/thepatch/t5gemma-b-b-ul2-GGUF/resolve/main/t5gemma-b-b-ul2-encoder-0.3B-v1.0-Q8_0.gguf",
+            250_000_000L, // ~286 MB
+        ),
+        Triple(
+            "stable-audio-3-small-music-dit-0.5B-v1.0-Q4_K_M.gguf",
+            "https://huggingface.co/thepatch/stable-audio-3-small-music-GGUF/resolve/main/stable-audio-3-small-music-dit-0.5B-v1.0-Q4_K_M.gguf",
+            280_000_000L, // ~312 MB
+        ),
+    )
+
     private fun checkSa3ModelsInstalled(): Boolean {
         val dir = sa3ModelsDir
-        return listOf(
-            "t5gemma-b-b-ul2-v1.0-vocab.gguf",
-            "t5gemma-b-b-ul2-encoder-0.3B-v1.0-Q8_0.gguf",
-            "stable-audio-3-small-music-conditioner-v1.0-F32.gguf",
-            "stable-audio-3-small-music-dit-0.5B-v1.0-Q4_K_M.gguf",
-            "stable-audio-3-small-music-same-s-v1.0-Q4_K_M.gguf",
-        ).all { name -> File(dir, name).let { it.isFile && it.length() > 0L } }
+        return sa3RequiredFiles.all { (name, _, minBytes) ->
+            File(dir, name).let { it.isFile && it.length() >= minBytes }
+        }
+    }
+
+    fun repairSa3MusicBundle() {
+        runCatching { sa3ModelsDir.deleteRecursively() }
+        _sa3Installed.value = false
+        downloadSa3MusicBundle()
     }
 
     fun downloadSa3MusicBundle() {
         if (_sa3Downloading.value) return
         viewModelScope.launch(Dispatchers.IO) {
             _sa3Downloading.value = true
-            val files = listOf(
-                "stable-audio-3-small-music-conditioner-v1.0-F32.gguf" to "https://huggingface.co/thepatch/stable-audio-3-small-music-GGUF/resolve/main/stable-audio-3-small-music-conditioner-v1.0-F32.gguf",
-                "t5gemma-b-b-ul2-v1.0-vocab.gguf" to "https://huggingface.co/thepatch/t5gemma-b-b-ul2-GGUF/resolve/main/t5gemma-b-b-ul2-v1.0-vocab.gguf",
-                "stable-audio-3-small-music-same-s-v1.0-Q4_K_M.gguf" to "https://huggingface.co/thepatch/stable-audio-3-small-music-GGUF/resolve/main/stable-audio-3-small-music-same-s-v1.0-Q4_K_M.gguf",
-                "t5gemma-b-b-ul2-encoder-0.3B-v1.0-Q8_0.gguf" to "https://huggingface.co/thepatch/t5gemma-b-b-ul2-GGUF/resolve/main/t5gemma-b-b-ul2-encoder-0.3B-v1.0-Q8_0.gguf",
-                "stable-audio-3-small-music-dit-0.5B-v1.0-Q4_K_M.gguf" to "https://huggingface.co/thepatch/stable-audio-3-small-music-GGUF/resolve/main/stable-audio-3-small-music-dit-0.5B-v1.0-Q4_K_M.gguf",
-            )
             sa3ModelsDir.mkdirs()
             val client = okhttp3.OkHttpClient.Builder()
-                .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .connectTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(180, java.util.concurrent.TimeUnit.SECONDS)
                 .build()
             runCatching {
-                files.forEachIndexed { idx, (name, url) ->
+                sa3RequiredFiles.forEachIndexed { idx, (name, url, minBytes) ->
                     val dest = File(sa3ModelsDir, name)
-                    if (dest.isFile && dest.length() > 1024L) return@forEachIndexed
-                    _sa3Status.value = "Descargando (${idx + 1}/5): $name..."
+                    if (dest.isFile && dest.length() >= minBytes) return@forEachIndexed
+                    if (dest.exists()) dest.delete()
+                    val tmp = File(sa3ModelsDir, "$name.part")
+                    if (tmp.exists()) tmp.delete()
+                    _sa3Status.value = "Descargando (${idx + 1}/5)..."
                     val req = okhttp3.Request.Builder().url(url).header("User-Agent", "HandPilot/1.0").build()
                     client.newCall(req).execute().use { resp ->
-                        require(resp.isSuccessful) { "HTTP ${resp.code} al descargar $name" }
-                        val tmp = File(sa3ModelsDir, "$name.part")
-                        resp.body?.byteStream()?.use { input ->
-                            tmp.outputStream().use { out -> input.copyTo(out) }
+                        require(resp.isSuccessful) { "Error HTTP ${resp.code} al descargar $name" }
+                        val body = resp.body ?: error("Respuesta vacía al descargar $name")
+                        val expectedLen = body.contentLength()
+                        var downloaded = 0L
+                        var lastReport = 0L
+                        body.byteStream().use { input ->
+                            tmp.outputStream().use { out ->
+                                val buf = ByteArray(64 * 1024)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    out.write(buf, 0, n)
+                                    downloaded += n
+                                    if (downloaded - lastReport >= 2_000_000L) {
+                                        lastReport = downloaded
+                                        val mb = downloaded / (1024 * 1024)
+                                        val totalMb = if (expectedLen > 0) " / ${expectedLen / (1024 * 1024)} MB" else ""
+                                        _sa3Status.value = "Descargando (${idx + 1}/5): $mb MB$totalMb"
+                                    }
+                                }
+                            }
                         }
-                        tmp.renameTo(dest)
+                        if (expectedLen > 0L && tmp.length() != expectedLen) {
+                            tmp.delete()
+                            error("Descarga incompleta de $name (${tmp.length()} != $expectedLen bytes)")
+                        }
+                        require(tmp.length() >= minBytes) { "Archivo descargado incompleto: $name" }
+                        if (dest.exists()) dest.delete()
+                        check(tmp.renameTo(dest)) { "No se pudo guardar $name" }
                     }
                 }
             }.fold(
                 onSuccess = {
-                    _sa3Installed.value = checkSa3ModelsInstalled()
-                    _sa3Status.value = "Stable Audio 3 Small-Music listo offline ✓"
+                    val ok = checkSa3ModelsInstalled()
+                    _sa3Installed.value = ok
+                    _sa3Status.value = if (ok) {
+                        "Listo para crear música sin internet."
+                    } else {
+                        "Error: faltan archivos completos. Toca Reparar."
+                    }
                 },
                 onFailure = { err ->
+                    _sa3Installed.value = checkSa3ModelsInstalled()
                     _sa3Status.value = "Error descargando música: ${err.message}"
                 },
             )
@@ -3959,35 +4041,174 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun generateMusicTrack(prompt: String, durationSec: Double = 6.0, steps: Int = 12) {
+    fun generateMusicTrack(prompt: String, durationSec: Double = 6.0, steps: Int = 8) {
         val clean = prompt.trim()
-        if (clean.isBlank() || _isBusy.value) return
+        if (clean.isBlank()) {
+            _sa3Status.value = "Error: escribe primero una descripción para la pista."
+            return
+        }
+        if (_isBusy.value) {
+            _sa3Status.value = "Espera un momento: hay otra tarea en curso."
+            return
+        }
+        if (!checkSa3ModelsInstalled()) {
+            _sa3Installed.value = false
+            _sa3Status.value = "Error: faltan archivos o están incompletos. Descárgalos de nuevo."
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             _isBusy.value = true
-            _sa3Status.value = "Generando ${durationSec.toInt()}s de audio estéreo offline (sa3.cpp)..."
-            val outFile = c.workspace.resolveSafe("music/track_${System.currentTimeMillis() / 1000}.wav")
-            val threads = _deviceProfile.value.constraints.inferenceThreads.coerceIn(2, 6)
-            val res = com.mobilebot.sa3.Sa3MusicBridge.generateMusicWav(
-                modelsDir = sa3ModelsDir,
-                prompt = clean,
-                durationSec = durationSec,
-                steps = steps,
-                seed = System.currentTimeMillis() % 100000L,
-                threads = threads,
-                outWavFile = outFile,
-            )
-            res.fold(
-                onSuccess = { f ->
-                    _generatedMusicFile.value = f
-                    refreshWorkspace()
-                    _sa3Status.value = "Pista lista (${f.length() / 1024} KB · 44.1 kHz WAV) ✓"
-                },
-                onFailure = { err ->
-                    _sa3Status.value = "Error: ${err.message}"
-                },
-            )
-            _isBusy.value = false
+            _sa3Status.value = "Liberando memoria y generando ${durationSec.toInt()}s..."
+            try {
+                // Free any loaded LLM / diffusion slot so 4-8 GB phones don't OOM during sa3.cpp inference
+                runCatching { c.slotOrchestrator.unloadCurrent("music_generation") }
+                val outFile = c.workspace.resolveSafe("music/track_${System.currentTimeMillis() / 1000}.wav")
+                outFile.parentFile?.mkdirs()
+                val threads = _deviceProfile.value.constraints.inferenceThreads.coerceIn(2, 4)
+                val res = com.mobilebot.sa3.Sa3MusicBridge.generateMusicWav(
+                    modelsDir = sa3ModelsDir,
+                    prompt = clean,
+                    durationSec = durationSec,
+                    steps = steps,
+                    seed = System.currentTimeMillis() % 100000L,
+                    threads = threads,
+                    outWavFile = outFile,
+                )
+                res.fold(
+                    onSuccess = { f ->
+                        _generatedMusicFile.value = f
+                        refreshWorkspace()
+                        _sa3Status.value = "Pista lista (${f.length() / 1024} KB · 44.1 kHz WAV)"
+                    },
+                    onFailure = { err ->
+                        _sa3Status.value = "Error generando música: ${err.message}"
+                    },
+                )
+            } catch (t: Throwable) {
+                _sa3Status.value = "Error inesperado: ${t.message}"
+            } finally {
+                _isBusy.value = false
+            }
         }
+    }
+
+    // =========================================================================
+    // Saved Micro-Apps Shelf (offline HTML5 apps persisted in workspace/microapps)
+    // =========================================================================
+    data class SavedMicroApp(
+        val id: String,
+        val title: String,
+        val file: File,
+        val html: String,
+        val updatedAt: Long,
+    )
+
+    private val microAppsDir: File get() = File(c.workspaceDir, "microapps")
+    private val _savedMicroApps = MutableStateFlow<List<SavedMicroApp>>(emptyList())
+    val savedMicroApps: StateFlow<List<SavedMicroApp>> = _savedMicroApps.asStateFlow()
+
+    fun refreshSavedMicroApps() {
+        runCatching {
+            val dir = microAppsDir
+            if (!dir.isDirectory) {
+                _savedMicroApps.value = emptyList()
+                return
+            }
+            val apps = dir.listFiles()
+                ?.filter { it.isFile && it.extension.equals("html", ignoreCase = true) }
+                ?.sortedByDescending { it.lastModified() }
+                ?.map { f ->
+                    val content = runCatching { f.readText() }.getOrDefault("")
+                    SavedMicroApp(
+                        id = f.nameWithoutExtension,
+                        title = MicroAppBuilder.extractMicroAppTitle(content),
+                        file = f,
+                        html = content,
+                        updatedAt = f.lastModified(),
+                    )
+                }
+                .orEmpty()
+            _savedMicroApps.value = apps
+        }
+    }
+
+    fun saveMicroApp(title: String, html: String): Boolean {
+        return runCatching {
+            val dir = microAppsDir
+            dir.mkdirs()
+            val safeSlug = title.lowercase()
+                .replace(Regex("[^a-z0-9]+"), "_")
+                .trim('_')
+                .ifBlank { "app" }
+                .take(28)
+            val file = File(dir, "${safeSlug}.html")
+            file.writeText(MicroAppBuilder.ensureRunnableHtml(html))
+            refreshSavedMicroApps()
+            true
+        }.getOrDefault(false)
+    }
+
+    fun deleteMicroApp(id: String) {
+        runCatching {
+            val target = File(microAppsDir, "$id.html")
+            if (target.isFile) target.delete()
+            refreshSavedMicroApps()
+        }
+    }
+
+    // =========================================================================
+    // Book Audio Podcast Summary ("Escuchar resumen" in Biblioteca)
+    // =========================================================================
+    private val _podcastTitle = MutableStateFlow<String?>(null)
+    val podcastTitle: StateFlow<String?> = _podcastTitle.asStateFlow()
+    private val _podcastPlaying = MutableStateFlow(false)
+    val podcastPlaying: StateFlow<Boolean> = _podcastPlaying.asStateFlow()
+
+    fun playBookPodcast(book: IndexedBook) {
+        val chunks = runCatching { c.memoryEngine.chunksForBook(book.id) }.getOrDefault(emptyList())
+        val highlights = chunks
+            .map { it.text.replace(Regex("\\s+"), " ").trim() }
+            .filter { it.length >= 40 }
+            .take(3)
+            .map { if (it.length > 210) it.take(207).trimEnd() + "..." else it }
+
+        val script = buildString {
+            append("Resumen en voz de ${book.title}. ")
+            if (highlights.isEmpty()) {
+                append("Este documento está indexado en tu biblioteca local y tiene ${book.totalPages} páginas listas para preguntas y citas.")
+            } else {
+                append("Idea principal: ${highlights[0]} ")
+                if (highlights.size > 1) append("Además destaca que: ${highlights[1]} ")
+                if (highlights.size > 2) append("Y para cerrar: ${highlights[2]}")
+            }
+        }
+        _podcastTitle.value = book.title
+        _podcastPlaying.value = true
+        voiceController.speakReply(script, onFinishedFallbackMs = 2400L)
+    }
+
+    fun stopBookPodcast() {
+        voiceController.stopSpeaking()
+        _podcastPlaying.value = false
+    }
+
+    // =========================================================================
+    // 1-Tap Performance Profile switcher (Ajustes Home)
+    // =========================================================================
+    fun applyPerformanceProfile(profile: com.mobilebot.runtime.PerformanceProfile) {
+        val bot = currentBot()
+        val cfg = bot.brainConfig
+        updateBotApiConfig(
+            botId = bot.id,
+            mode = cfg.mode,
+            provider = cfg.apiProvider,
+            apiKey = cfg.apiKey,
+            baseUrl = cfg.apiBaseUrl,
+            model = cfg.apiModel,
+            localModelId = cfg.localModelId,
+            temperature = profile.factualTemperature.toDouble(),
+            maxTokens = profile.maxOutputTokens,
+        )
     }
 
     // Android OS-Wide Share Sheet (ACTION_SEND) state

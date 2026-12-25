@@ -14,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,16 +30,28 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LibraryBooks
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -192,7 +205,7 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
     val showOnboarding by vm.showOnboarding.collectAsState()
     var isBlockchainMode by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableIntStateOf(0) }
-    var initialSettingsSection by remember { mutableIntStateOf(0) }
+    var initialSettingsSection by remember { mutableIntStateOf(-1) }
     var initialMoreSection by remember { mutableIntStateOf(0) }
     val pendingShortcut by vm.pendingSystemShortcut.collectAsState()
     val pendingChainPrefill by vm.pendingBlockchainPrefill.collectAsState()
@@ -280,6 +293,9 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                                 .weight(1f)
                                 .semantics { contentDescription = tab.label }
                                 .mbClickable(pressedScale = 0.94f) {
+                                    if (idx == 3 && selectedTab != 3) {
+                                        initialSettingsSection = -1
+                                    }
                                     if (selectedTab != idx) {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         selectedTab = idx
@@ -358,56 +374,425 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
     }
 }
 
+private enum class SettingsDestination(val title: String) {
+    HOME("Ajustes"),
+    BOTS("Mis Bots"),
+    MODELS("Modelos locales"),
+    SKILLS("Habilidades"),
+    ROUTINES("Rutinas y conectores"),
+    TERMINAL("Terminal y navegador"),
+    PRIVACY("Privacidad y seguridad"),
+}
+
 @Composable
 private fun SystemHubScreen(
     vm: MobileBotViewModel,
-    initialSection: Int = 0,
+    initialSection: Int = -1,
     initialMoreSection: Int = 0,
     onNavigateTab: (Int) -> Unit = {},
 ) {
-    var section by remember(initialSection) { mutableIntStateOf(initialSection) }
-    Column(Modifier.fillMaxSize().background(MbColors.Bg)) {
-        MbSegmentedToggle(
-            options = listOf("Mis Bots", "Modelos", "Más"),
-            selectedIndex = section,
-            onSelect = { section = it },
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-        )
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (section) {
-                0 -> BotsAndModelsScreen(vm)
-                1 -> ModelHubScreen(vm)
-                2 -> AdvancedSettingsHub(
-                    vm = vm,
-                    initialMoreSection = initialMoreSection,
-                    onNavigateTab = onNavigateTab,
+    fun resolveInitial(): SettingsDestination = when (initialSection) {
+        0 -> SettingsDestination.BOTS
+        1 -> SettingsDestination.MODELS
+        2 -> when (initialMoreSection) {
+            1 -> SettingsDestination.SKILLS
+            2 -> SettingsDestination.ROUTINES
+            3 -> SettingsDestination.TERMINAL
+            else -> SettingsDestination.PRIVACY
+        }
+        else -> SettingsDestination.HOME
+    }
+
+    var destination by remember(initialSection, initialMoreSection) {
+        mutableStateOf(resolveInitial())
+    }
+    val bots by vm.bots.collectAsState()
+    val selectedBotId by vm.selectedBotId.collectAsState()
+    val installedIds by vm.installedModelIds.collectAsState()
+    val profile by vm.deviceProfile.collectAsState()
+    val activeBot = bots.firstOrNull { it.id == selectedBotId } ?: bots.firstOrNull()
+    val ramGb = (profile.memory.totalRamMb / 1024.0).let {
+        if (it >= 1.0) "%.1f GB".format(it) else "${profile.memory.totalRamMb} MB"
+    }
+
+    if (destination == SettingsDestination.HOME) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MbColors.Bg)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "Ajustes",
+                        fontSize = 24.sp,
+                        letterSpacing = (-0.5).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MbColors.TextPrimary,
+                    )
+                    Text(
+                        "Configura tu IA local sin perderte",
+                        fontSize = 12.5.sp,
+                        color = MbColors.TextMuted,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MbColors.Success.copy(alpha = 0.12f))
+                        .border(0.5.dp, MbColors.Success.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        "100% Offline",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MbColors.Success,
+                    )
+                }
+            }
+
+            // Live device & active AI status card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MbColors.Surface)
+                    .border(0.75.dp, MbColors.Border, RoundedCornerShape(18.dp))
+                    .mbClickable(pressedScale = 0.985f) { destination = SettingsDestination.MODELS }
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MbColors.SurfaceElevated)
+                                .border(0.5.dp, MbColors.Border, RoundedCornerShape(12.dp)),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Memory,
+                                contentDescription = null,
+                                tint = MbColors.TextPrimary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                activeBot?.name ?: "HandPilot",
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MbColors.TextPrimary,
+                            )
+                            Text(
+                                activeBot?.brainConfig?.localModelId ?: "Sin modelo activo",
+                                fontSize = 12.sp,
+                                color = MbColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = MbColors.TextMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = MbColors.BorderSubtle)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SettingsStatPill("RAM $ramGb", Modifier.weight(1f))
+                    SettingsStatPill("${installedIds.size} modelos", Modifier.weight(1f))
+                    SettingsStatPill("${bots.size} bots", Modifier.weight(1f))
+                }
+                val activeMaxTok = activeBot?.brainConfig?.maxTokens
+                val activeProfile = com.mobilebot.runtime.PerformanceProfile.entries
+                    .firstOrNull { it.maxOutputTokens == activeMaxTok }
+                    ?: com.mobilebot.runtime.PerformanceProfile.BALANCED
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(MbColors.Bg)
+                        .border(0.5.dp, MbColors.BorderSubtle, RoundedCornerShape(11.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    com.mobilebot.runtime.PerformanceProfile.entries.forEach { profileOption ->
+                        val selected = profileOption == activeProfile
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) MbColors.SurfaceElevated else Color.Transparent)
+                                .mbClickable(pressedScale = 0.96f) {
+                                    vm.applyPerformanceProfile(profileOption)
+                                }
+                                .padding(vertical = 6.dp),
+                        ) {
+                            Text(
+                                profileOption.label,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) MbColors.TextPrimary else MbColors.TextMuted,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    activeProfile.summary,
+                    fontSize = 11.sp,
+                    color = MbColors.TextMuted,
+                    modifier = Modifier.padding(horizontal = 2.dp),
                 )
+            }
+
+            // Section 1: Asistentes e IA
+            SettingsSectionGroup(title = "Asistentes e IA") {
+                SettingsRowItem(
+                    icon = Icons.Rounded.SmartToy,
+                    title = "Mis Bots",
+                    subtitle = "Mascotas pixel, personalidad y voz",
+                    onClick = { destination = SettingsDestination.BOTS },
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = MbColors.BorderSubtle, modifier = Modifier.padding(start = 56.dp))
+                SettingsRowItem(
+                    icon = Icons.Rounded.Memory,
+                    title = "Modelos locales",
+                    subtitle = "Descarga y cambia modelos de texto, imagen y audio",
+                    badgeText = if (installedIds.isNotEmpty()) "${installedIds.size}" else null,
+                    onClick = { destination = SettingsDestination.MODELS },
+                )
+            }
+
+            // Section 2: Herramientas del agente
+            SettingsSectionGroup(title = "Herramientas del agente") {
+                SettingsRowItem(
+                    icon = Icons.Rounded.Extension,
+                    title = "Habilidades (Skills)",
+                    subtitle = "Reglas y acciones que tu asistente puede usar",
+                    onClick = { destination = SettingsDestination.SKILLS },
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = MbColors.BorderSubtle, modifier = Modifier.padding(start = 56.dp))
+                SettingsRowItem(
+                    icon = Icons.Rounded.Schedule,
+                    title = "Rutinas y conectores",
+                    subtitle = "Automatizaciones, calendario y recordatorios",
+                    onClick = { destination = SettingsDestination.ROUTINES },
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = MbColors.BorderSubtle, modifier = Modifier.padding(start = 56.dp))
+                SettingsRowItem(
+                    icon = Icons.Rounded.Terminal,
+                    title = "Terminal y navegador",
+                    subtitle = "Consola local, sandbox web y archivos",
+                    onClick = { destination = SettingsDestination.TERMINAL },
+                )
+            }
+
+            // Section 3: Seguridad
+            SettingsSectionGroup(title = "Seguridad y sistema") {
+                SettingsRowItem(
+                    icon = Icons.Rounded.Shield,
+                    title = "Privacidad y seguridad",
+                    subtitle = "Permisos, sandbox offline y recibos SHA-256",
+                    onClick = { destination = SettingsDestination.PRIVACY },
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+        }
+    } else {
+        Column(Modifier.fillMaxSize().background(MbColors.Bg)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MbColors.Bg)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .mbClickable(pressedScale = 0.94f) { destination = SettingsDestination.HOME }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Volver a Ajustes",
+                        tint = MbColors.TextPrimary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Text(
+                        "Ajustes",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MbColors.TextSecondary,
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    destination.title,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MbColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = MbColors.BorderSubtle)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (destination) {
+                    SettingsDestination.HOME -> Unit
+                    SettingsDestination.BOTS -> BotsAndModelsScreen(vm)
+                    SettingsDestination.MODELS -> ModelHubScreen(vm)
+                    SettingsDestination.SKILLS -> SkillsAndGuidelinesScreen(vm = vm, onNavigateTab = onNavigateTab)
+                    SettingsDestination.ROUTINES -> RoutinesAndConnectorsScreen(vm)
+                    SettingsDestination.TERMINAL -> ComputerAndCanvasScreen(vm)
+                    SettingsDestination.PRIVACY -> LearningAndSecurityScreen(vm)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun AdvancedSettingsHub(
-    vm: MobileBotViewModel,
-    initialMoreSection: Int = 0,
-    onNavigateTab: (Int) -> Unit = {},
-) {
-    var advSection by remember(initialMoreSection) { mutableIntStateOf(initialMoreSection) }
-    Column(Modifier.fillMaxSize().background(MbColors.Bg)) {
-        MbSegmentedToggle(
-            options = listOf("Privacidad", "Skills", "Rutinas", "Terminal"),
-            selectedIndex = advSection,
-            onSelect = { advSection = it },
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+private fun SettingsStatPill(label: String, modifier: Modifier = Modifier) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(MbColors.SurfaceElevated)
+            .padding(vertical = 6.dp, horizontal = 8.dp),
+    ) {
+        Text(
+            label,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = MbColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (advSection) {
-                0 -> LearningAndSecurityScreen(vm)
-                1 -> SkillsAndGuidelinesScreen(vm = vm, onNavigateTab = onNavigateTab)
-                2 -> RoutinesAndConnectorsScreen(vm)
-                3 -> ComputerAndCanvasScreen(vm)
-            }
+    }
+}
+
+@Composable
+private fun SettingsSectionGroup(
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            title.uppercase(),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.6.sp,
+            color = MbColors.TextMuted,
+            modifier = Modifier.padding(start = 6.dp),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(MbColors.Surface)
+                .border(0.75.dp, MbColors.Border, RoundedCornerShape(18.dp)),
+        ) {
+            content()
         }
+    }
+}
+
+@Composable
+private fun SettingsRowItem(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    badgeText: String? = null,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .mbClickable(pressedScale = 0.985f, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MbColors.SurfaceElevated),
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = MbColors.TextPrimary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                title,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = MbColors.TextPrimary,
+            )
+            Text(
+                subtitle,
+                fontSize = 12.sp,
+                color = MbColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (badgeText != null) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(MbColors.SurfaceElevated)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    badgeText,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MbColors.TextSecondary,
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+        }
+        Icon(
+            Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = MbColors.TextMuted,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }

@@ -66,6 +66,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -242,6 +243,18 @@ fun ImagineAndVoiceScreen(
     val generatedBitmap = rememberAsyncImageBitmap(generatedFile)
     val initBitmap = rememberAsyncImageBitmap(initImageFile)
 
+    val sa3InstalledGlobal by vm.sa3Installed.collectAsState()
+    val savedMicroApps by vm.savedMicroApps.collectAsState()
+    var activeMicroAppHtml by remember { mutableStateOf<String?>(null) }
+    val anyDiffInstalled = diffusionModels.any { it.id in installedIds }
+
+    activeMicroAppHtml?.let { htmlSource ->
+        InteractiveArtifactDialog(
+            htmlSource = htmlSource,
+            onDismiss = { activeMicroAppHtml = null },
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -250,28 +263,220 @@ fun ImagineAndVoiceScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(top = 4.dp)) {
-            Text(
-                "Estudio",
-                fontSize = 24.sp,
-                letterSpacing = (-0.5).sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MbColors.TextPrimary,
-            )
-            Text(
-                "Imagen, voz y música 100% en tu celular",
-                fontSize = 12.5.sp,
-                color = MbColors.TextMuted,
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "Estudio",
+                    fontSize = 24.sp,
+                    letterSpacing = (-0.5).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MbColors.TextPrimary,
+                )
+                Text(
+                    "Imagen, voz y música 100% en tu celular",
+                    fontSize = 12.5.sp,
+                    color = MbColors.TextMuted,
+                )
+            }
+            MbBadge("100% Offline", MbColors.Success)
         }
 
-        MbSegmentedToggle(
-            options = listOf("Imagen", "Voz", "Música"),
-            selectedIndex = studioMode,
-            onSelect = { studioMode = it },
-        )
+        // Clean mode switcher with live local readiness dot for each engine
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(MbColors.Surface)
+                .border(0.75.dp, MbColors.Border, RoundedCornerShape(14.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            val modes = listOf(
+                Triple(0, "Imagen", anyDiffInstalled),
+                Triple(1, "Voz", true),
+                Triple(2, "Música", sa3InstalledGlobal),
+                Triple(3, "Apps", savedMicroApps.isNotEmpty()),
+            )
+            modes.forEach { (idx, label, ready) ->
+                val active = studioMode == idx
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (active) MbColors.SurfaceElevated else Color.Transparent)
+                        .border(
+                            width = if (active) 0.5.dp else 0.dp,
+                            color = if (active) MbColors.Border else Color.Transparent,
+                            shape = RoundedCornerShape(10.dp),
+                        )
+                        .mbClickable(pressedScale = 0.96f) { studioMode = idx }
+                        .padding(vertical = 9.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(if (ready) MbColors.Success else MbColors.TextMuted.copy(alpha = 0.45f)),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        label,
+                        fontSize = 13.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (active) MbColors.TextPrimary else MbColors.TextSecondary,
+                    )
+                }
+            }
+        }
 
-        if (studioMode == 2) {
+        if (studioMode == 3) {
+            // =========================================================================
+            // GALERÍA DE MICRO-APPS OFFLINE (guardadas desde el chat o plantillas)
+            // =========================================================================
+            val starterPrompts = remember {
+                listOf(
+                    "Snake" to "hazme un juego de snake",
+                    "Tres en raya" to "hazme un juego de tres en raya",
+                    "Calculadora" to "crea una calculadora",
+                    "Pomodoro" to "crea un pomodoro",
+                )
+            }
+
+            if (savedMicroApps.isEmpty()) {
+                MbCard(containerColor = MbColors.Surface) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        MbSectionHeader(
+                            title = "Tus Mini-Apps",
+                            subtitle = "Pide un juego o herramienta en el chat y toca el icono de guardar para tenerla aquí sin internet.",
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            starterPrompts.take(2).forEach { (label, promptText) ->
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(MbColors.SurfaceElevated)
+                                        .border(0.75.dp, MbColors.Border, RoundedCornerShape(14.dp))
+                                        .mbClickable(pressedScale = 0.96f) {
+                                            val built = MicroAppBuilder.buildBuiltInMicroApp(promptText)
+                                            if (built != null) {
+                                                vm.saveMicroApp(built.title, built.html)
+                                                activeMicroAppHtml = built.html
+                                            }
+                                        }
+                                        .padding(14.dp),
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                                        Text("Abrir y guardar", fontSize = 11.5.sp, color = MbColors.Success)
+                                    }
+                                }
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            starterPrompts.drop(2).forEach { (label, promptText) ->
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(MbColors.SurfaceElevated)
+                                        .border(0.75.dp, MbColors.Border, RoundedCornerShape(14.dp))
+                                        .mbClickable(pressedScale = 0.96f) {
+                                            val built = MicroAppBuilder.buildBuiltInMicroApp(promptText)
+                                            if (built != null) {
+                                                vm.saveMicroApp(built.title, built.html)
+                                                activeMicroAppHtml = built.html
+                                            }
+                                        }
+                                        .padding(14.dp),
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                                        Text("Abrir y guardar", fontSize = 11.5.sp, color = MbColors.Success)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                MbCard(containerColor = MbColors.Surface) {
+                    MbSectionHeader(
+                        title = "Tus Mini-Apps (${savedMicroApps.size})",
+                        subtitle = "Toca cualquiera para abrirla en pantalla completa sin internet.",
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        savedMicroApps.chunked(2).forEach { pair ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                pair.forEach { app ->
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(MbColors.SurfaceElevated)
+                                            .border(0.75.dp, MbColors.Border, RoundedCornerShape(14.dp))
+                                            .mbClickable(pressedScale = 0.96f) { activeMicroAppHtml = app.html }
+                                            .padding(12.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                app.title,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MbColors.TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Icon(
+                                                Icons.Outlined.Delete,
+                                                contentDescription = "Eliminar mini-app",
+                                                tint = MbColors.TextMuted,
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .mbClickable { vm.deleteMicroApp(app.id) },
+                                            )
+                                        }
+                                        Text(
+                                            "Offline · Abrir",
+                                            fontSize = 11.5.sp,
+                                            color = MbColors.Success,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
+                                }
+                                if (pair.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (studioMode == 2) {
             // =========================================================================
             // MODO MÚSICA OFFLINE (sa3.cpp + Stable Audio 3 Small-Music Q4_K_M)
             // =========================================================================
@@ -353,6 +558,14 @@ fun ImagineAndVoiceScreen(
                         enabled = !busy && musicPrompt.isNotBlank(),
                         onClick = { vm.generateMusicTrack(musicPrompt, durationSec = musicDuration.toDouble()) },
                         modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "¿Falló la descarga o el audio? Reparar archivos",
+                        fontSize = 11.5.sp,
+                        color = MbColors.TextMuted,
+                        modifier = Modifier
+                            .mbClickable { vm.repairSa3MusicBundle() }
+                            .padding(vertical = 2.dp),
                     )
                 }
                 sa3Status?.let { st ->

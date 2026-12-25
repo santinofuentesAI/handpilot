@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.view.MotionEvent
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -49,6 +50,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.key
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -83,6 +85,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayCircleOutline
@@ -1576,6 +1579,10 @@ fun ChatScreen(
                                     onRunHtmlArtifact = { html ->
                                         interactiveHtmlArtifact = html
                                     },
+                                    onSaveMicroApp = { title, html ->
+                                        val ok = vm.saveMicroApp(title, html)
+                                        actionFeedback = if (ok) "Mini-App '$title' guardada en Estudio → Apps" else "No se pudo guardar la mini-app"
+                                    },
                                 )
                                 MessageAttachments(
                                     paths = msg.attachmentPaths,
@@ -2710,7 +2717,7 @@ private fun SafeWebPreviewDialog(
  * (calculators, expense charts, Kanban boards, interactive flashcards) — blocks all network/file exfiltration.
  */
 @Composable
-private fun InteractiveArtifactDialog(
+internal fun InteractiveArtifactDialog(
     htmlSource: String,
     onDismiss: () -> Unit,
 ) {
@@ -2974,6 +2981,7 @@ private fun EditorialReplyContent(
     raw: String,
     onCopyCodeBlock: (String) -> Unit,
     onRunHtmlArtifact: ((String) -> Unit)? = null,
+    onSaveMicroApp: ((String, String) -> Unit)? = null,
 ) {
     val segments = remember(raw) { parseReplySegments(raw) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -2991,51 +2999,37 @@ private fun EditorialReplyContent(
                 is ReplySegment.CodeBlock -> {
                     val isRunnableHtml = seg.language.lowercase() in setOf("html", "htm", "svg", "artifact", "artifact-html") ||
                         ("<html" in seg.code.lowercase() && "<body" in seg.code.lowercase())
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF0A0A0E))
-                            .border(0.75.dp, MbColors.Border, RoundedCornerShape(14.dp)),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                    if (isRunnableHtml) {
+                        val normalizedHtml = remember(seg.code) { MicroAppBuilder.ensureRunnableHtml(seg.code) }
+                        InlineMicroAppCard(
+                            htmlSource = normalizedHtml,
+                            rawCode = seg.code,
+                            onCopyCodeBlock = onCopyCodeBlock,
+                            onExpandFullscreen = { onRunHtmlArtifact?.invoke(normalizedHtml) },
+                            onSaveMicroApp = onSaveMicroApp,
+                        )
+                    } else {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(MbColors.SurfaceElevated)
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF0A0A0E))
+                                .border(0.75.dp, MbColors.Border, RoundedCornerShape(14.dp)),
                         ) {
-                            Text(
-                                seg.language.lowercase(),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MbColors.TextSecondary,
-                            )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MbColors.SurfaceElevated)
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
                             ) {
-                                if (isRunnableHtml && onRunHtmlArtifact != null) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.mbClickable(pressedScale = 0.92f) { onRunHtmlArtifact(seg.code) },
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.PlayCircleOutline,
-                                            contentDescription = "Ejecutar Mini-App",
-                                            tint = MbColors.Success,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                        Text(
-                                            "Mini-App",
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MbColors.Success,
-                                        )
-                                    }
-                                }
+                                Text(
+                                    seg.language.lowercase(),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MbColors.TextSecondary,
+                                )
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -3055,23 +3049,221 @@ private fun EditorialReplyContent(
                                     )
                                 }
                             }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                        ) {
-                            Text(
-                                seg.code,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.5.sp,
-                                lineHeight = 18.sp,
-                                color = Color(0xFFE4E4E7),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Text(
+                                    seg.code,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 18.sp,
+                                    color = Color(0xFFE4E4E7),
+                                )
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Renders runnable HTML/CSS/JS micro-apps (games, calculators, trackers) live right inside the
+ * chat bubble using an offline zero-network WebView sandbox. Includes touch interception guard
+ * so playing games inside LazyColumn does not accidentally scroll the chat.
+ */
+@Composable
+private fun InlineMicroAppCard(
+    htmlSource: String,
+    rawCode: String,
+    onCopyCodeBlock: (String) -> Unit,
+    onExpandFullscreen: (() -> Unit)?,
+    onSaveMicroApp: ((String, String) -> Unit)? = null,
+) {
+    var showLive by remember(htmlSource) { mutableStateOf(true) }
+    var reloadNonce by remember(htmlSource) { mutableStateOf(0) }
+    var isSaved by remember(htmlSource) { mutableStateOf(false) }
+    val appTitle = remember(htmlSource) { MicroAppBuilder.extractMicroAppTitle(htmlSource) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xFF0A0A0D))
+            .border(0.75.dp, MbColors.Border, RoundedCornerShape(16.dp)),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MbColors.SurfaceElevated)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(MbColors.Success),
+                )
+                Text(
+                    text = appTitle,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MbColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "Offline",
+                    fontSize = 10.sp,
+                    color = MbColors.TextSecondary.copy(alpha = 0.75f),
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (showLive) MbColors.Success.copy(alpha = 0.14f) else Color(0xFF1F1F27))
+                        .border(
+                            0.5.dp,
+                            if (showLive) MbColors.Success.copy(alpha = 0.45f) else MbColors.Border,
+                            RoundedCornerShape(999.dp),
+                        )
+                        .mbClickable(pressedScale = 0.94f) { showLive = !showLive }
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = if (showLive) "Código" else "En vivo",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (showLive) MbColors.Success else MbColors.TextPrimary,
+                    )
+                }
+                if (showLive) {
+                    if (onSaveMicroApp != null) {
+                        Icon(
+                            imageVector = if (isSaved) Icons.Rounded.Check else Icons.Outlined.BookmarkAdd,
+                            contentDescription = "Guardar mini-app",
+                            tint = if (isSaved) MbColors.Success else MbColors.TextSecondary,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .mbClickable(pressedScale = 0.9f) {
+                                    onSaveMicroApp(appTitle, htmlSource)
+                                    isSaved = true
+                                },
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Reiniciar mini-app",
+                        tint = MbColors.TextSecondary,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .mbClickable(pressedScale = 0.9f) { reloadNonce++ },
+                    )
+                    if (onExpandFullscreen != null) {
+                        Icon(
+                            imageVector = Icons.Rounded.OpenInFull,
+                            contentDescription = "Pantalla completa",
+                            tint = MbColors.TextSecondary,
+                            modifier = Modifier
+                                .size(17.dp)
+                                .mbClickable(pressedScale = 0.9f) { onExpandFullscreen() },
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCopy,
+                        contentDescription = "Copiar código",
+                        tint = MbColors.TextSecondary,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .mbClickable(pressedScale = 0.9f) { onCopyCodeBlock(rawCode) },
+                    )
+                }
+            }
+        }
+
+        if (showLive) {
+            key(htmlSource, reloadNonce) {
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            setBackgroundColor(android.graphics.Color.parseColor("#0A0A0D"))
+                            CookieManager.getInstance().setAcceptCookie(false)
+                            settings.apply {
+                                javaScriptEnabled = true
+                                domStorageEnabled = false
+                                blockNetworkLoads = true
+                                blockNetworkImage = true
+                                allowFileAccess = false
+                                allowContentAccess = false
+                                @Suppress("DEPRECATION")
+                                allowFileAccessFromFileURLs = false
+                                @Suppress("DEPRECATION")
+                                allowUniversalAccessFromFileURLs = false
+                                setSupportMultipleWindows(false)
+                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                ): Boolean = true
+                            }
+                            setOnTouchListener { v, event ->
+                                when (event.actionMasked) {
+                                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                                    }
+                                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                                    }
+                                }
+                                false
+                            }
+                            loadDataWithBaseURL(
+                                "https://sandbox.handpilot.local/",
+                                htmlSource,
+                                "text/html",
+                                "UTF-8",
+                                null,
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(390.dp),
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(260.dp)
+                    .verticalScroll(rememberScrollState())
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    rawCode,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    lineHeight = 17.5.sp,
+                    color = Color(0xFFE4E4E7),
+                )
             }
         }
     }

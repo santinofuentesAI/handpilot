@@ -64,6 +64,8 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
     val quiz by vm.studyQuiz.collectAsState()
     val isBusy by vm.isBusy.collectAsState()
     val autoVaultRag by vm.autoVaultRagEnabled.collectAsState()
+    val podcastTitle by vm.podcastTitle.collectAsState()
+    val podcastPlaying by vm.podcastPlaying.collectAsState()
 
     var studyTab by remember { mutableIntStateOf(0) }
     var showAdvanced by remember { mutableStateOf(false) }
@@ -153,7 +155,106 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                         },
                     )
                 } else {
-                    MbBadge("Offline", MbColors.Success)
+                    MbBadge("100% Offline", MbColors.Success)
+                }
+            }
+        }
+
+        // Active audio summary mini-player
+        if (podcastPlaying && podcastTitle != null) {
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MbColors.Success.copy(alpha = 0.12f))
+                        .border(0.75.dp, MbColors.Success.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            "Reproduciendo resumen",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MbColors.Success,
+                        )
+                        Text(
+                            podcastTitle.orEmpty(),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MbColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    MbPillChip(
+                        text = "Detener",
+                        selected = true,
+                        onClick = { vm.stopBookPodcast() },
+                    )
+                }
+            }
+        }
+
+        // Compact overview strip when documents exist
+        if (books.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MbColors.Surface)
+                            .border(0.75.dp, MbColors.Border, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text("${books.size}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                            Text("Documentos", fontSize = 11.sp, color = MbColors.TextMuted)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MbColors.Surface)
+                            .border(0.75.dp, MbColors.Border, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text("${selectedBookIds.size}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                            Text("Activos", fontSize = 11.sp, color = MbColors.TextMuted)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (autoVaultRag) MbColors.Success.copy(alpha = 0.12f) else MbColors.Surface)
+                            .border(
+                                0.75.dp,
+                                if (autoVaultRag) MbColors.Success.copy(alpha = 0.4f) else MbColors.Border,
+                                RoundedCornerShape(12.dp),
+                            )
+                            .mbClickable(pressedScale = 0.96f) { vm.setAutoVaultRagEnabled(!autoVaultRag) }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                if (autoVaultRag) "Citas ON" else "Citas OFF",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (autoVaultRag) MbColors.Success else MbColors.TextSecondary,
+                            )
+                            Text("Auto en chat", fontSize = 11.sp, color = MbColors.TextMuted)
+                        }
+                    }
                 }
             }
         }
@@ -164,7 +265,7 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 44.dp, horizontal = 12.dp),
+                        .padding(vertical = 36.dp, horizontal = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
@@ -197,6 +298,23 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                         color = MbColors.TextSecondary,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
+                    // 3 clear capability pills so first-time users immediately see the value
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        listOf("Citas exactas", "Flashcards", "Quiz offline").forEach { tag ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(MbColors.Surface)
+                                    .border(0.5.dp, MbColors.Border, RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                Text(tag, fontSize = 11.5.sp, color = MbColors.TextSecondary)
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(4.dp))
                     MbPrimaryButton(
                         text = "Subir PDF o libro",
@@ -385,6 +503,15 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                                         text = if (checked) "Filtrado ✓" else "Filtrar",
                                         selected = checked,
                                         onClick = { vm.toggleBookSelection(book.id) },
+                                    )
+                                    val isThisPlaying = podcastPlaying && podcastTitle == book.title
+                                    MbPillChip(
+                                        text = if (isThisPlaying) "Detener" else "Escuchar",
+                                        selected = isThisPlaying,
+                                        onClick = {
+                                            if (isThisPlaying) vm.stopBookPodcast()
+                                            else vm.playBookPodcast(book)
+                                        },
                                     )
                                 }
                             }
