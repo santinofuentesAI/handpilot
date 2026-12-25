@@ -73,13 +73,13 @@ fun OnboardingScreen(
     val slides = remember {
         listOf(
             OnboardingSlide(
-                title = "Hola, soy MobileBot",
-                subtitle = "Tu asistente de IA privado que funciona directamente en tu celular, sin internet y sin suscripciones.",
+                title = "Hola, soy HandPilot",
+                subtitle = "Tu asistente de IA privado con mascota pixel-art que funciona directamente en tu celular, sin internet y sin suscripciones.",
                 avatarState = "happy",
                 theme = BotAvatarTheme(
-                    shapeName = "sphere",
+                    shapeName = "pixel_axo",
                     glow = GlowPresets.BOT_BLUE,
-                    accentArgb = 0xFF4F7CFF.toInt(),
+                    accentArgb = 0xFFF4B4C2.toInt(),
                 ),
                 bullets = listOf(
                     Icons.Rounded.Lock to "Tus chats, PDFs y fotos nunca salen de tu teléfono.",
@@ -91,9 +91,9 @@ fun OnboardingScreen(
                 subtitle = "Sube libros o documentos para verlos aquí mismo, buscar páginas exactas, dictar con tu voz o hacer cálculos verificados.",
                 avatarState = "searching",
                 theme = BotAvatarTheme(
-                    shapeName = "hex",
+                    shapeName = "pixel_pingu",
                     glow = GlowPresets.CODER_EMERALD,
-                    accentArgb = 0xFF00B894.toInt(),
+                    accentArgb = 0xFF34D399.toInt(),
                 ),
                 bullets = listOf(
                     Icons.Rounded.Description to "Abre PDFs y EPUBs, busca dentro de ellos y salta a la página exacta.",
@@ -101,17 +101,17 @@ fun OnboardingScreen(
                 ),
             ),
             OnboardingSlide(
-                title = "Elige tu propio ritmo",
-                subtitle = "Cada bot tiene su propio chat independiente. Cuando quieras IA aún más potente offline, instala un kit ligero o personalizado.",
+                title = "Elige tu mascota y tu ritmo",
+                subtitle = "Elige entre Axo, Pingu y Kinoko — o dibuja tu propia mascota 16×16 compartible con código HPET1.",
                 avatarState = "coding",
                 theme = BotAvatarTheme(
-                    shapeName = "squircle",
+                    shapeName = "pixel_kinoko",
                     glow = GlowPresets.DESIGN_AMETHYST,
-                    accentArgb = 0xFF9B59B6.toInt(),
+                    accentArgb = 0xFFD96459.toInt(),
                 ),
                 bullets = listOf(
-                    Icons.Rounded.AutoAwesome to "Kit Ultra Ligero (378 MB), Recomendado o Personalizado a tu medida.",
-                    Icons.Rounded.Check to "Crea tus propios bots con colores, forma y personalidad única.",
+                    Icons.Rounded.AutoAwesome to "Perfil Ahorro / Equilibrado / Calidad en 1 toque.",
+                    Icons.Rounded.Check to "Crea tus propios bots y mascotas con personalidad única.",
                 ),
             ),
         )

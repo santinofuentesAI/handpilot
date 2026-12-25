@@ -104,7 +104,7 @@ object ChatExporter {
             var y = 48f
 
             fun startNewPage() {
-                canvas.drawText("MobileBot · Página $pageNumber", marginX, pageHeight - 22f, metaPaint)
+                canvas.drawText("HandPilot · Página $pageNumber", marginX, pageHeight - 22f, metaPaint)
                 doc.finishPage(page)
                 pageNumber++
                 page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
@@ -153,7 +153,7 @@ object ChatExporter {
                 }
             }
 
-            canvas.drawText("MobileBot · Página $pageNumber", marginX, pageHeight - 22f, metaPaint)
+            canvas.drawText("HandPilot · Página $pageNumber", marginX, pageHeight - 22f, metaPaint)
             doc.finishPage(page)
 
             FileOutputStream(file).use { out ->

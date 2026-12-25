@@ -235,13 +235,13 @@ class AppContainer(val app: Application) {
     private val defaultBots: List<BotProfile> = listOf(
         BotProfile(
             id = "mobile_bot",
-            name = "MobileBot",
+            name = "HandPilot",
             role = "Asistente general & DeepSearch",
             systemPrompt = "Eres HandPilot, asistente personal local-first en español que responde con claridad, detalle útil y sin acortar explicaciones importantes.",
             brainConfig = BotBrainConfig(mode = BrainMode.HYBRID_SMART, localModelId = ModelCatalog.starterTextModel().id),
-            avatarShape = "sphere",
+            avatarShape = "pixel_axo",
             avatarSeed = 1,
-            accentArgb = 0xFF4F7CFF.toInt(),
+            accentArgb = 0xFFF4B4C2.toInt(),
         ),
         BotProfile(
             id = "coder",
@@ -249,9 +249,9 @@ class AppContainer(val app: Application) {
             role = "Terminal, archivos & Skills",
             systemPrompt = "Eres Coder, especialista en scripts, archivos del workspace y reparación de skills.",
             brainConfig = BotBrainConfig(mode = BrainMode.HYBRID_SMART, localModelId = ModelCatalog.starterTextModel().id),
-            avatarShape = "hex",
+            avatarShape = "pixel_pingu",
             avatarSeed = 42,
-            accentArgb = 0xFF00B894.toInt(),
+            accentArgb = 0xFF34D399.toInt(),
         ),
         BotProfile(
             id = "disenador",
@@ -259,9 +259,9 @@ class AppContainer(val app: Application) {
             role = "Imágenes locales & Presentaciones",
             systemPrompt = "Eres Diseñador, creas imágenes offline y diapositivas claras.",
             brainConfig = BotBrainConfig(mode = BrainMode.LOCAL_ONLY, localModelId = ModelCatalog.starterTextModel().id),
-            avatarShape = "squircle",
+            avatarShape = "pixel_kinoko",
             avatarSeed = 99,
-            accentArgb = 0xFF9B59B6.toInt(),
+            accentArgb = 0xFFD96459.toInt(),
         ),
         BotProfile(
             id = "control_telefono",
@@ -269,9 +269,9 @@ class AppContainer(val app: Application) {
             role = "Memoria, Archivos & Sistema Seguro",
             systemPrompt = "Eres Control Teléfono, administrador seguro del dispositivo en español. Supervisas RAM, batería, almacenamiento y archivos en Descargas, Documentos y workspace aplicando siempre respaldo previo, sandbox estricto y confirmación antes de modificar o borrar.",
             brainConfig = BotBrainConfig(mode = BrainMode.LOCAL_ONLY, localModelId = ModelCatalog.starterTextModel().id),
-            avatarShape = "hex",
+            avatarShape = "pixel_pingu",
             avatarSeed = 77,
-            accentArgb = 0xFF10B981.toInt(),
+            accentArgb = 0xFF34D399.toInt(),
         ),
         BotProfile(
             id = "companion_pro",
@@ -279,37 +279,37 @@ class AppContainer(val app: Application) {
             role = "Briefing Diario, Enfoque & Hábitos",
             systemPrompt = "Eres Compañero Pro, tu asistente personal diario en español. Eres claro, directo, proactivo y honesto: resumes agenda y pendientes, activas sesiones de enfoque Pomodoro, registras rachas de hábitos, creas flashcards de estudio y verificas hechos sin alucinar jamás.",
             brainConfig = BotBrainConfig(mode = BrainMode.LOCAL_ONLY, localModelId = ModelCatalog.starterTextModel().id),
-            avatarShape = "sphere",
+            avatarShape = "pixel_axo",
             avatarSeed = 42,
-            accentArgb = 0xFF06B6D4.toInt(),
+            accentArgb = 0xFFF4B4C2.toInt(),
         ),
     )
 
     private val defaultThemes: Map<String, BotAvatarTheme> = mapOf(
         "mobile_bot" to BotAvatarTheme(
-            shapeName = "sphere",
+            shapeName = "pixel_axo",
             glow = GlowPresets.BOT_BLUE,
-            accentArgb = 0xFF4F7CFF.toInt(),
+            accentArgb = 0xFFF4B4C2.toInt(),
         ),
         "coder" to BotAvatarTheme(
-            shapeName = "hex",
+            shapeName = "pixel_pingu",
             glow = GlowPresets.CODER_EMERALD,
-            accentArgb = 0xFF00B894.toInt(),
+            accentArgb = 0xFF34D399.toInt(),
         ),
         "disenador" to BotAvatarTheme(
-            shapeName = "squircle",
+            shapeName = "pixel_kinoko",
             glow = GlowPresets.DESIGN_AMETHYST,
-            accentArgb = 0xFF9B59B6.toInt(),
+            accentArgb = 0xFFD96459.toInt(),
         ),
         "control_telefono" to BotAvatarTheme(
-            shapeName = "hex",
+            shapeName = "pixel_pingu",
             glow = GlowPresets.CODER_EMERALD,
-            accentArgb = 0xFF10B981.toInt(),
+            accentArgb = 0xFF34D399.toInt(),
         ),
         "companion_pro" to BotAvatarTheme(
-            shapeName = "sphere",
+            shapeName = "pixel_axo",
             glow = GlowPresets.BOT_BLUE,
-            accentArgb = 0xFF06B6D4.toInt(),
+            accentArgb = 0xFFF4B4C2.toInt(),
         ),
     )
 
@@ -342,21 +342,47 @@ class AppContainer(val app: Application) {
             if (loaded.bots.isEmpty()) return@runCatching PersistedBotState(defaultBots, defaultThemes)
             // Ensure seamless upgrade if an older persisted profile used a legacy default bot id
             val legacyId = "g" + "rok_lite"
-            val needsMigration = loaded.bots.any { it.id == legacyId } || loaded.themes.containsKey(legacyId)
-            if (!needsMigration) return@runCatching loaded
+            val legacyShapeMap = mapOf(
+                "mobile_bot" to "pixel_axo",
+                "coder" to "pixel_pingu",
+                "disenador" to "pixel_kinoko",
+                "control_telefono" to "pixel_pingu",
+                "companion_pro" to "pixel_axo",
+            )
+            val alreadyMigratedPets = db.getSetting("migrated_pixel_pets_v21", "0") == "1"
+            val needsLegacyIdMigration = loaded.bots.any { it.id == legacyId } || loaded.themes.containsKey(legacyId)
+            val needsPetMigration = !alreadyMigratedPets && (
+                loaded.bots.any { b -> b.id == "mobile_bot" && b.name == "MobileBot" } ||
+                    loaded.themes.any { (id, t) -> id in legacyShapeMap && t.shapeName in setOf("sphere", "hex", "squircle") }
+                )
+            if (!needsLegacyIdMigration && !needsPetMigration) return@runCatching loaded
             val migratedBots = loaded.bots.map { bot ->
-                if (bot.id == legacyId) {
-                    bot.copy(
+                when {
+                    bot.id == legacyId -> bot.copy(
                         id = "mobile_bot",
-                        name = "MobileBot",
-                        systemPrompt = "Eres MobileBot, asistente autónomo local-first conciso en español.",
+                        name = "HandPilot",
+                        avatarShape = "pixel_axo",
+                        systemPrompt = "Eres HandPilot, asistente autónomo local-first conciso en español.",
                         policyConfig = bot.policyConfig.copy(botId = "mobile_bot"),
                     )
-                } else bot
+                    needsPetMigration && bot.id in legacyShapeMap -> {
+                        val nextShape = if (bot.avatarShape in setOf("sphere", "hex", "squircle")) {
+                            legacyShapeMap.getValue(bot.id)
+                        } else bot.avatarShape
+                        val nextName = if (bot.id == "mobile_bot" && bot.name == "MobileBot") "HandPilot" else bot.name
+                        bot.copy(name = nextName, avatarShape = nextShape)
+                    }
+                    else -> bot
+                }
             }
             val migratedThemes = loaded.themes.entries.associate { (k, v) ->
-                (if (k == legacyId) "mobile_bot" else k) to v
+                val newKey = if (k == legacyId) "mobile_bot" else k
+                val newTheme = if (needsPetMigration && newKey in legacyShapeMap && v.shapeName in setOf("sphere", "hex", "squircle")) {
+                    v.copy(shapeName = legacyShapeMap.getValue(newKey))
+                } else v
+                newKey to newTheme
             }
+            runCatching { db.setSetting("migrated_pixel_pets_v21", "1") }
             PersistedBotState(migratedBots, migratedThemes).also { migrated ->
                 runCatching { botStateFile.writeText(persistJson.encodeToString(migrated)) }
             }

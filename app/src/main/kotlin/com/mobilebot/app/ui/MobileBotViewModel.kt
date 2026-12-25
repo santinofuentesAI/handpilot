@@ -88,7 +88,7 @@ data class VoiceCallUiState(
     val isActive: Boolean = false,
     val phase: VoiceCallPhase = VoiceCallPhase.IDLE,
     val botId: String = "mobile_bot",
-    val botName: String = "MobileBot",
+    val botName: String = "HandPilot",
     val liveUserPartial: String = "",
     val lastBotReply: String = "",
     val turns: List<VoiceCallTurn> = emptyList(),
@@ -2799,7 +2799,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     val picturesDir = File(
                         android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_PICTURES),
-                        "MobileBot",
+                        "HandPilot",
                     ).apply { mkdirs() }
                     val dst = File(picturesDir, fileName)
                     sourceFile.copyTo(dst, overwrite = true)
