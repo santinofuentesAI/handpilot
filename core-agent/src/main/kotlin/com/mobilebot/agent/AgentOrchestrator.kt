@@ -486,8 +486,20 @@ class AgentOrchestrator(
             }
         }
 
-        val transcript = mutableListOf(ChatTurnMessage("system", systemBlock))
-        for (h in history.takeLast(4)) {
+        val compressedHistory = HistoryCompressor.compress(
+            turns = history.map { (if (it.isUser) "user" else "assistant") to it.content },
+            tokenBudget = 550,
+            minRecentTurns = 4,
+        )
+        val systemWithSessionMemory = if (compressedHistory.memorySummary.isNotBlank()) {
+            "$systemBlock\n\n${compressedHistory.memorySummary}"
+        } else {
+            systemBlock
+        }
+        val transcript = mutableListOf(ChatTurnMessage("system", systemWithSessionMemory))
+        // Keep recent turns tightly bounded for low-end mobile prefill speed (never more than 6 raw turns)
+        val recentTurns = history.takeLast(compressedHistory.keptRecent.size.coerceIn(1, 6))
+        for (h in recentTurns) {
             val trimmedContent = if (h.content.length > 600) h.content.take(600) + "…" else h.content
             transcript += ChatTurnMessage(
                 role = if (h.isUser) "user" else "assistant",
@@ -557,11 +569,17 @@ class AgentOrchestrator(
             } else {
                 transcript
             }
+            val adaptiveTemp = when {
+                preFetchedWebObservation != null -> bot.brainConfig.temperature.coerceAtMost(0.10)
+                epistemicRisk != EpistemicRisk.NORMAL -> bot.brainConfig.temperature.coerceAtMost(0.12)
+                step > 0 -> bot.brainConfig.temperature.coerceAtMost(0.12)
+                else -> bot.brainConfig.temperature
+            }
             val req = LlmRequest(
                 messages = stepMessages,
                 tools = selectedTools.map { it.spec },
                 gbnfGrammar = if (backend is LocalSlotLlmBackend && !transcript.any { it.imagePaths.isNotEmpty() }) gbnf else null,
-                temperature = bot.brainConfig.temperature,
+                temperature = adaptiveTemp,
                 maxTokens = if (useThinkingThisStep) maxOf(bot.brainConfig.maxTokens, 768) else bot.brainConfig.maxTokens,
                 taskCategory = taskCategory,
                 enableThinking = useThinkingThisStep,

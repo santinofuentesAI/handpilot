@@ -48,14 +48,18 @@ class OnDeviceBenchmarkLabTest {
             profile = profile,
             lastTokensPerSec = 18.4,
             batteryPercent = 82,
+            lastTtftMs = 420.0,
+            cachedPrefixTokens = 212,
         )
 
-        assertEquals(8, report.totalCount)
-        assertEquals(8, report.passedCount, "Failed checks: ${report.checks.filter { !it.passed }}")
+        assertEquals(10, report.totalCount)
+        assertEquals(10, report.passedCount, "Failed checks: ${report.checks.filter { !it.passed }}")
         assertEquals("S", report.grade)
         val text = report.toShareableText()
         assertTrue(text.contains("BANCO DE PRUEBAS NEURAL"))
         assertTrue(text.contains("Calificación: S"))
-        assertTrue(text.contains("8/8"))
+        assertTrue(text.contains("10/10"))
+        assertTrue(text.contains("TTFT: 420ms"))
+        assertTrue(text.contains("KV cache: 212 tok"))
     }
 }

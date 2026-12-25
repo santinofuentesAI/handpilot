@@ -43,6 +43,41 @@ data class MemorySnapshot(
 )
 
 @Serializable
+enum class PerformanceProfile(
+    val label: String,
+    val summary: String,
+    val maxContextTokens: Int,
+    val maxOutputTokens: Int,
+    val factualTemperature: Float,
+    val creativeTemperature: Float,
+) {
+    SAVING(
+        label = "Ahorro",
+        summary = "Más rápido y menos RAM para gama baja.",
+        maxContextTokens = 1536,
+        maxOutputTokens = 320,
+        factualTemperature = 0.08f,
+        creativeTemperature = 0.32f,
+    ),
+    BALANCED(
+        label = "Equilibrado",
+        summary = "Buena velocidad con memoria y fidelidad estables.",
+        maxContextTokens = 2048,
+        maxOutputTokens = 512,
+        factualTemperature = 0.12f,
+        creativeTemperature = 0.38f,
+    ),
+    QUALITY(
+        label = "Calidad",
+        summary = "Más contexto y respuestas largas en equipos potentes.",
+        maxContextTokens = 3072,
+        maxOutputTokens = 768,
+        factualTemperature = 0.15f,
+        creativeTemperature = 0.45f,
+    ),
+}
+
+@Serializable
 data class RuntimeConstraints(
     val tier: DeviceTier,
     val maxModelRamMb: Long,
@@ -53,7 +88,23 @@ data class RuntimeConstraints(
     val avatarMaxFps: Int,
     val avatarRaySamples: Int,
     val allowAvatarHalo: Boolean,
-)
+) {
+    fun applyProfile(profile: PerformanceProfile): RuntimeConstraints {
+        val ctx = profile.maxContextTokens.coerceAtMost(
+            when (tier) {
+                DeviceTier.TIER_ULTRA_LITE -> 2048
+                DeviceTier.TIER_BALANCED -> 3072
+                DeviceTier.TIER_PERFORMANCE -> 4096
+            },
+        )
+        val threads = when (profile) {
+            PerformanceProfile.SAVING -> inferenceThreads.coerceAtMost(3).coerceAtLeast(2)
+            PerformanceProfile.BALANCED -> inferenceThreads
+            PerformanceProfile.QUALITY -> inferenceThreads.coerceAtLeast(2).coerceAtMost(4)
+        }
+        return copy(defaultContextTokens = ctx, inferenceThreads = threads)
+    }
+}
 
 @Serializable
 data class DeviceProfile(

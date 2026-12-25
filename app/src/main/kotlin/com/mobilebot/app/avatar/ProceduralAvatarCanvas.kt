@@ -63,8 +63,46 @@ fun ProceduralAvatar(
     voiceAudioLevel: Double = 0.0,
     interactive: Boolean = true,
     onPoke: (() -> Unit)? = null,
+    petAccessory: PixelPetAccessory = PixelPetAccessory.NONE,
+    thermalHot: Boolean = false,
+    lowBattery: Boolean = false,
+    tokensPerSec: Double = 0.0,
     modifier: Modifier = Modifier,
 ) {
+    val pixelPetKind = PixelPetKind.fromShapeName(theme.shapeName)
+    if (pixelPetKind != null) {
+        PixelPetAvatar(
+            kind = pixelPetKind,
+            state = state,
+            size = size,
+            voiceAudioLevel = voiceAudioLevel,
+            interactive = interactive,
+            onPoke = onPoke,
+            accessory = petAccessory,
+            thermalHot = thermalHot,
+            lowBattery = lowBattery,
+            tokensPerSec = tokensPerSec,
+            modifier = modifier,
+        )
+        return
+    }
+    val customPet = CustomPixelPetRegistry.findByShapeName(theme.shapeName)
+    if (customPet != null) {
+        CustomPixelPetAvatar(
+            pet = customPet,
+            state = state,
+            size = size,
+            voiceAudioLevel = voiceAudioLevel,
+            interactive = interactive,
+            onPoke = onPoke,
+            accessory = petAccessory,
+            thermalHot = thermalHot,
+            lowBattery = lowBattery,
+            tokensPerSec = tokensPerSec,
+            modifier = modifier,
+        )
+        return
+    }
     val sizePx = with(LocalDensity.current) { size.toPx().toDouble() }
     val isCompact = size < 48.dp
     val compositor = remember(config) { MorphOverlayCompositor(config) }

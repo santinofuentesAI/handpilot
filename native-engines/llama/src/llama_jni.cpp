@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -106,6 +107,9 @@ struct LlamaHost {
     std::string loaded_path;
     std::vector<llama_token> last_tokens;
     std::atomic<bool> cancel_requested{false};
+    double last_ttft_ms = 0.0;
+    double last_tok_per_sec = 0.0;
+    double last_cached_prefix = 0.0;
 
     ~LlamaHost() {
         unload_locked();
@@ -148,8 +152,10 @@ struct LlamaHost {
 
         llama_context_params cparams = llama_context_default_params();
         cparams.n_ctx = static_cast<uint32_t>(n_ctx);
-        cparams.n_batch = 512;
-        cparams.n_ubatch = 512;
+        // Smaller micro-batch on compact contexts cuts peak RAM & cache thrashing on budget SoCs
+        const uint32_t batch_size = (n_ctx <= 1536) ? 256u : 512u;
+        cparams.n_batch = batch_size;
+        cparams.n_ubatch = batch_size;
         cparams.n_threads = n_threads;
         cparams.n_threads_batch = std::clamp<int32_t>(threads, 2, 4);
         cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
@@ -186,6 +192,32 @@ struct LlamaHost {
         std::lock_guard<std::mutex> lock(mu);
         if (ctx == nullptr || path.empty()) return false;
         return llama_state_save_file(ctx, path.c_str(), last_tokens.data(), last_tokens.size());
+    }
+
+    bool restore_snapshot(const std::string& path) {
+        std::lock_guard<std::mutex> lock(mu);
+        if (ctx == nullptr || path.empty()) return false;
+        std::vector<llama_token> restored(static_cast<size_t>(std::max(1, n_ctx)));
+        size_t restored_count = 0;
+        const bool ok = llama_state_load_file(
+            ctx,
+            path.c_str(),
+            restored.data(),
+            restored.size(),
+            &restored_count);
+        if (!ok) {
+            LOGE("Failed to restore KV snapshot: %s", path.c_str());
+            return false;
+        }
+        restored.resize(std::min(restored_count, restored.size()));
+        last_tokens = std::move(restored);
+        LOGI("Restored KV snapshot OK: %s (%zu tokens)", path.c_str(), last_tokens.size());
+        return true;
+    }
+
+    std::vector<double> get_last_metrics() {
+        std::lock_guard<std::mutex> lock(mu);
+        return { last_ttft_ms, last_tok_per_sec, last_cached_prefix };
     }
 
     std::string generate(
@@ -237,11 +269,39 @@ struct LlamaHost {
         if (n_prompt <= 0) return "";
         prompt_tokens.resize(static_cast<size_t>(n_prompt));
 
-        // Guard against context overflow: keep system head + most recent prompt tail
+        const auto gen_start = std::chrono::steady_clock::now();
+        // Guard against context overflow: ALWAYS preserve system prompt head + most recent tail
+        // so anti-hallucination guardrails and KV-cache prefix reuse survive long conversations.
         const int32_t max_prompt = std::max<int32_t>(256, n_ctx - std::clamp<int32_t>(max_tokens, 64, 1024));
         if (static_cast<int32_t>(prompt_tokens.size()) > max_prompt) {
-            const size_t keep_tail = static_cast<size_t>(max_prompt);
-            prompt_tokens.erase(prompt_tokens.begin(), prompt_tokens.end() - keep_tail);
+            const size_t max_head_budget = std::min<size_t>(
+                static_cast<size_t>(max_prompt / 3),
+                static_cast<size_t>(384));
+            size_t head_keep = max_head_budget;
+            std::string scan_buf;
+            scan_buf.reserve(max_head_budget * 6);
+            for (size_t i = 0; i < std::min(prompt_tokens.size(), max_head_budget); ++i) {
+                char pbuf[64];
+                const int32_t plen = llama_token_to_piece(vocab, prompt_tokens[i], pbuf, sizeof(pbuf), 0, false);
+                if (plen > 0) {
+                    scan_buf.append(pbuf, static_cast<size_t>(std::min<int32_t>(plen, static_cast<int32_t>(sizeof(pbuf)))));
+                    if (scan_buf.find("<|im_end|>") != std::string::npos ||
+                        scan_buf.find("<end_of_turn>") != std::string::npos ||
+                        scan_buf.find("<|eot_id|>") != std::string::npos) {
+                        head_keep = i + 1;
+                        break;
+                    }
+                }
+            }
+            const size_t tail_keep = static_cast<size_t>(max_prompt) - head_keep;
+            if (head_keep < prompt_tokens.size() && tail_keep < prompt_tokens.size() - head_keep) {
+                const size_t drop_end = prompt_tokens.size() - tail_keep;
+                prompt_tokens.erase(
+                    prompt_tokens.begin() + static_cast<std::ptrdiff_t>(head_keep),
+                    prompt_tokens.begin() + static_cast<std::ptrdiff_t>(drop_end));
+                LOGI("Context trimmed safely: preserved system_head=%zu tail=%zu total=%zu",
+                     head_keep, tail_keep, prompt_tokens.size());
+            }
         }
 
         // Reuse matching KV-cache prefix so the system prompt + prior turns are NOT re-evaluated every message!
@@ -265,14 +325,15 @@ struct LlamaHost {
             llama_memory_clear(mem, true);
         }
 
+        last_cached_prefix = static_cast<double>(common_prefix);
         LOGI(
             "Prompt prefill: total=%zu cached_prefix=%zu eval=%zu",
             prompt_tokens.size(),
             common_prefix,
             prompt_tokens.size() - common_prefix);
 
-        // Evaluate only the uncached prompt suffix in batches of 512
-        const int32_t batch_cap = 512;
+        // Evaluate only the uncached prompt suffix in compact micro-batches
+        const int32_t batch_cap = (n_ctx <= 1536) ? 256 : 512;
         llama_batch batch = llama_batch_init(batch_cap, 0, 1);
         int32_t pos = static_cast<int32_t>(common_prefix);
         bool prefill_aborted = false;
@@ -308,13 +369,19 @@ struct LlamaHost {
         }
 
         // Configure fast sampler chain:
-        // 1) top-k(40) + top-p(0.90) FIRST so penalties/grammar never scan all 150K-256K vocab tokens!
-        // 2) Lazy GBNF grammar activates ONLY if the model emits "<tool_call>" (0% overhead on normal text).
+        // 1) ALWAYS apply top-k(40) FIRST so penalties/grammar never scan all 150K-256K vocab tokens!
+        // 2) Greedy fast-path for low-temp tool calls / factual verification (0 randomness, faster decode)
+        // 3) Lazy GBNF grammar activates ONLY if the model emits "<tool_call>" (0% overhead on normal text)
         llama_sampler_chain_params sparams = llama_sampler_chain_default_params();
         llama_sampler* smpl = llama_sampler_chain_init(sparams);
+        const bool use_greedy = (temperature <= 0.12f);
         llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
-        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.90f, 1));
-        llama_sampler_chain_add(smpl, llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, 1.12f, 0.0f, 0.0f));
+        if (!use_greedy) {
+            llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.90f, 1));
+            llama_sampler_chain_add(smpl, llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 64, 1.12f, 0.0f, 0.0f));
+        } else {
+            llama_sampler_chain_add(smpl, llama_sampler_init_penalties(llama_vocab_n_tokens(vocab), 48, 1.06f, 0.0f, 0.0f));
+        }
         if (!gbnf_grammar.empty() && gbnf_grammar.find("<tool_call>") != std::string::npos) {
             static const char* kToolTriggers[] = { "<tool_call>" };
             llama_sampler* gbnf_smpl = llama_sampler_init_grammar_lazy_patterns(
@@ -329,20 +396,34 @@ struct LlamaHost {
                 llama_sampler_chain_add(smpl, gbnf_smpl);
             }
         }
-        const float safe_temp = std::clamp(temperature, 0.05f, 1.5f);
-        llama_sampler_chain_add(smpl, llama_sampler_init_temp(safe_temp));
-        llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+        if (use_greedy) {
+            llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
+        } else {
+            const float safe_temp = std::clamp(temperature, 0.13f, 1.5f);
+            llama_sampler_chain_add(smpl, llama_sampler_init_temp(safe_temp));
+            llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+        }
 
         last_tokens = prompt_tokens;
         std::string full_output;
         std::string pending_utf8;
         const int32_t safe_max_tokens = std::clamp<int32_t>(max_tokens, 32, 1024);
+        int32_t generated_tokens = 0;
+        bool first_token_recorded = false;
+        auto decode_start = gen_start;
 
         for (int32_t step = 0; step < safe_max_tokens; ++step) {
             if (cancel_requested.load() || pos >= n_ctx - 4) break;
 
             const llama_token next_tok = llama_sampler_sample(smpl, ctx, -1);
             llama_sampler_accept(smpl, next_tok);
+            if (!first_token_recorded) {
+                const auto now = std::chrono::steady_clock::now();
+                last_ttft_ms = std::chrono::duration<double, std::milli>(now - gen_start).count();
+                decode_start = now;
+                first_token_recorded = true;
+            }
+            ++generated_tokens;
 
             if (llama_vocab_is_eog(vocab, next_tok)) {
                 break;
@@ -398,6 +479,10 @@ struct LlamaHost {
             }
         }
 
+        if (generated_tokens > 0) {
+            const double decode_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - decode_start).count();
+            last_tok_per_sec = (decode_sec > 0.001) ? (static_cast<double>(generated_tokens) / decode_sec) : 0.0;
+        }
         llama_sampler_free(smpl);
         llama_batch_free(batch);
         return full_output;
@@ -441,6 +526,25 @@ Java_com_mobilebot_llama_NativeLlamaEngine_nativeSaveSnapshot(
     auto* host = reinterpret_cast<LlamaHost*>(ptr);
     if (!host) return JNI_FALSE;
     return host->save_snapshot(to_std_string(env, path)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_mobilebot_llama_NativeLlamaEngine_nativeRestoreSnapshot(
+    JNIEnv* env, jobject, jlong ptr, jstring path) {
+    auto* host = reinterpret_cast<LlamaHost*>(ptr);
+    if (!host) return JNI_FALSE;
+    return host->restore_snapshot(to_std_string(env, path)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jdoubleArray JNICALL
+Java_com_mobilebot_llama_NativeLlamaEngine_nativeGetLastMetrics(
+    JNIEnv* env, jobject, jlong ptr) {
+    jdoubleArray out = env->NewDoubleArray(3);
+    if (!out) return nullptr;
+    auto* host = reinterpret_cast<LlamaHost*>(ptr);
+    const std::vector<double> vals = host ? host->get_last_metrics() : std::vector<double>{0.0, 0.0, 0.0};
+    env->SetDoubleArrayRegion(out, 0, 3, vals.data());
+    return out;
 }
 
 JNIEXPORT void JNICALL

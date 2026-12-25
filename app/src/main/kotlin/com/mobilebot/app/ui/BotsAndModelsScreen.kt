@@ -47,10 +47,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mobilebot.agent.ApiProviderKind
 import com.mobilebot.agent.BrainMode
+import com.mobilebot.app.avatar.CustomPixelPetRegistry
+import com.mobilebot.app.avatar.PixelPetKind
 import com.mobilebot.app.avatar.ProceduralAvatar
 import com.mobilebot.avatar.BotAvatarTheme
 import com.mobilebot.runtime.ModelCatalog
 import com.mobilebot.runtime.ModelModality
+import com.mobilebot.runtime.PerformanceProfile
 
 /**
  * Simple, beginner-friendly Bot Manager in Noir Craft aesthetic:
@@ -266,6 +269,101 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
                     text = "Guardar cambios",
                     onClick = { vm.updateBotIdentityAndInstructions(selectedBot.id, botName, botRole, systemPrompt) },
                     modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        // 1-Tap Pocket Pet Mascot Selector (Axo / Pingu / Kinoko / Custom 16x16 / Orbe clásico)
+        item {
+            val customPets by CustomPixelPetRegistry.pets.collectAsState()
+            var showPetEditor by remember { mutableStateOf(false) }
+            if (showPetEditor) {
+                PixelPetEditorDialog(
+                    onDismiss = { showPetEditor = false },
+                    onSaved = { created ->
+                        vm.updateBotTheme(selectedBot.id, selectedTheme.copy(shapeName = created.shapeId))
+                        showPetEditor = false
+                    },
+                )
+            }
+            MbCard {
+                MbSectionHeader(
+                    title = "Mascota",
+                    subtitle = "Elige Axo, Pingu, Kinoko o dibuja/importa la tuya (16×16).",
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PixelPetKind.entries.forEach { pet ->
+                        MbPillChip(
+                            text = "${pet.displayName} · ${pet.tagline}",
+                            selected = selectedTheme.shapeName.equals(pet.shapeId, ignoreCase = true),
+                            onClick = {
+                                vm.updateBotTheme(selectedBot.id, selectedTheme.copy(shapeName = pet.shapeId))
+                            },
+                        )
+                    }
+                    customPets.forEach { custom ->
+                        MbPillChip(
+                            text = custom.name,
+                            selected = selectedTheme.shapeName == custom.shapeId,
+                            onClick = {
+                                vm.updateBotTheme(selectedBot.id, selectedTheme.copy(shapeName = custom.shapeId))
+                            },
+                        )
+                    }
+                    MbPillChip(
+                        text = "+ Crear mascota",
+                        selected = false,
+                        onClick = { showPetEditor = true },
+                    )
+                    MbPillChip(
+                        text = "Orbe clásico",
+                        selected = PixelPetKind.fromShapeName(selectedTheme.shapeName) == null &&
+                            CustomPixelPetRegistry.findByShapeName(selectedTheme.shapeName) == null,
+                        onClick = {
+                            vm.updateBotTheme(selectedBot.id, selectedTheme.copy(shapeName = "gem"))
+                        },
+                    )
+                }
+            }
+        }
+
+        // Simple 1-tap Performance Profile before technical settings
+        item {
+            MbCard {
+                MbSectionHeader(
+                    title = "Rendimiento",
+                    subtitle = "Ajusta velocidad y fidelidad en un toque sin tocar parámetros técnicos.",
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PerformanceProfile.entries.forEach { profile ->
+                        val isSelected = maxTokens == profile.maxOutputTokens
+                        MbPillChip(
+                            text = profile.label,
+                            selected = isSelected,
+                            onClick = {
+                                maxTokens = profile.maxOutputTokens
+                                temperature = profile.factualTemperature.toDouble()
+                                vm.updateBotApiConfig(
+                                    botId = selectedBot.id,
+                                    mode = brainMode,
+                                    provider = apiProvider,
+                                    apiKey = apiKey,
+                                    baseUrl = baseUrl,
+                                    model = apiModel,
+                                    localModelId = localModelId,
+                                    temperature = temperature,
+                                    maxTokens = maxTokens,
+                                )
+                            },
+                        )
+                    }
+                }
+                val activeProfile = PerformanceProfile.entries.firstOrNull { it.maxOutputTokens == maxTokens }
+                    ?: PerformanceProfile.BALANCED
+                Text(
+                    "${activeProfile.summary} (${activeProfile.maxOutputTokens} tok máx.)",
+                    fontSize = 12.sp,
+                    color = MbColors.TextMuted,
                 )
             }
         }

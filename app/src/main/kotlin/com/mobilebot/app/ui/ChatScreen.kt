@@ -194,6 +194,7 @@ fun ChatScreen(
     val interruptedCheckpoints by vm.interruptedCheckpoints.collectAsState()
     val incomingShare by vm.incomingShare.collectAsState()
     val morningPulse by vm.morningPulse.collectAsState()
+    val latestActionSnapshot by vm.latestActionSnapshot.collectAsState()
     val screenCopilot by vm.screenCopilotSnapshot.collectAsState()
     val screenCopilotStatus by vm.screenCopilotStatus.collectAsState()
     var interactiveHtmlArtifact by remember { mutableStateOf<String?>(null) }
@@ -972,7 +973,7 @@ fun ChatScreen(
                             Text(
                                 "Detectado Chain: ${snap.stellarAddresses.firstOrNull()?.take(10) ?: "sin G..."} · ${snap.detectedUsdcAmount ?: 1.0} USDC",
                                 fontSize = 11.5.sp,
-                                color = Color(0xFF9DFF8A),
+                                color = MbColors.Success,
                             )
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1001,6 +1002,47 @@ fun ChatScreen(
             }
 
             // HandPilot v0.1.17: Dismissible Pulso Matutino card (Zero-Write Read-Only Digest)
+            latestActionSnapshot?.let { snap ->
+                MbCard(
+                    containerColor = MbColors.SurfaceElevated,
+                    borderColor = MbColors.Border,
+                    cornerRadius = 14.dp,
+                    contentPadding = 12.dp,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            snap.label,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MbColors.TextPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                "Deshacer",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MbColors.Success,
+                                modifier = Modifier.mbClickable {
+                                    actionFeedback = vm.undoLatestFileAction()
+                                },
+                            )
+                            Text(
+                                "Cerrar",
+                                fontSize = 12.sp,
+                                color = MbColors.TextMuted,
+                                modifier = Modifier.mbClickable { vm.dismissActionSnapshot() },
+                            )
+                        }
+                    }
+                }
+            }
+
             morningPulse?.takeIf { it.executedSafely }?.let { pulse ->
                 MbCard(
                     containerColor = MbColors.SurfaceElevated,
@@ -1371,6 +1413,16 @@ fun ChatScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
+                    val hourOfDay = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
+                    val batteryPct = remember(profile.thermal) { vm.readBatteryPercentSafe() }
+                    val isThermalHot = profile.thermal == com.mobilebot.runtime.ThermalStatus.SEVERE ||
+                        profile.thermal == com.mobilebot.runtime.ThermalStatus.CRITICAL
+                    val activePetAccessory = when {
+                        isChatVoiceActive || isBotSpeaking -> com.mobilebot.app.avatar.PixelPetAccessory.HEADPHONES
+                        activeChatDocument != null -> com.mobilebot.app.avatar.PixelPetAccessory.GLASSES
+                        hourOfDay >= 23 || hourOfDay < 6 -> com.mobilebot.app.avatar.PixelPetAccessory.NIGHTCAP
+                        else -> com.mobilebot.app.avatar.PixelPetAccessory.NONE
+                    }
                     ProceduralAvatar(
                         config = vm.c.avatarConfig,
                         state = selectedVisualState,
@@ -1380,6 +1432,10 @@ fun ChatScreen(
                         maxFps = profile.constraints.avatarMaxFps,
                         raySamples = profile.constraints.avatarRaySamples,
                         includeHalo = profile.constraints.allowAvatarHalo,
+                        petAccessory = activePetAccessory,
+                        thermalHot = isThermalHot,
+                        lowBattery = batteryPct in 1..15,
+                        tokensPerSec = lastTokensPerSec,
                     )
                     Spacer(Modifier.height(16.dp))
                     Text(
@@ -1397,16 +1453,10 @@ fun ChatScreen(
                         color = MbColors.TextSecondary,
                         textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Toca un botón grande o escribe con tus palabras.",
-                        fontSize = 13.5.sp,
-                        color = MbColors.TextMuted,
-                        textAlign = TextAlign.Center,
-                    )
                     Spacer(Modifier.height(18.dp))
 
-                    // Big 2x4 1-Tap Action Grid showcasing everyday + Companion + Device features
+                    // Calm 2x2 essentials by default; secondary actions stay behind progressive disclosure
+                    var showMoreStartActions by remember { mutableStateOf(false) }
                     Column(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -1416,15 +1466,15 @@ fun ChatScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             QuickActionTile(
-                                title = "Resumen de mi día",
-                                subtitle = "Agenda, notas y alertas",
+                                title = "Resumen del día",
+                                subtitle = "Agenda y pendientes",
                                 icon = Icons.Rounded.CalendarToday,
                                 onClick = { vm.sendMessage("dame mi resumen del día con lo que tengo pendiente hoy") },
                                 modifier = Modifier.weight(1f),
                             )
                             QuickActionTile(
-                                title = "Llamada Voz IA",
-                                subtitle = "Habla en vivo con avatar",
+                                title = "Llamada de voz",
+                                subtitle = "Conversación en vivo",
                                 icon = Icons.Rounded.Call,
                                 onClick = { onNavigateTab(2) },
                                 modifier = Modifier.weight(1f),
@@ -1435,72 +1485,84 @@ fun ChatScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             QuickActionTile(
-                                title = "Control Teléfono",
+                                title = "Estado del teléfono",
                                 subtitle = "RAM, batería y archivos",
                                 icon = Icons.Rounded.PhoneAndroid,
                                 onClick = { vm.sendMessage("revisa cuánta memoria RAM, almacenamiento y batería tiene mi celular") },
                                 modifier = Modifier.weight(1f),
                             )
                             QuickActionTile(
-                                title = "Modo Enfoque 25m",
-                                subtitle = "Pomodoro con alarma",
-                                icon = Icons.Rounded.Timer,
-                                onClick = { vm.sendMessage("ponme modo enfoque 25 minutos para avanzar en mis tareas") },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            QuickActionTile(
-                                title = "Crear imagen",
-                                subtitle = "Dibujar en tu celular",
-                                icon = Icons.Rounded.AutoAwesome,
-                                onClick = { onNavigateTab(2) },
-                                modifier = Modifier.weight(1f),
-                            )
-                            QuickActionTile(
                                 title = "Leer PDF o doc",
-                                subtitle = "Resumir y preguntar",
+                                subtitle = "Resumir y consultar",
                                 icon = Icons.Rounded.PictureAsPdf,
                                 onClick = { launchDocumentPicker() },
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            QuickActionTile(
-                                title = "Analizar foto",
-                                subtitle = "Leer texto o describir",
-                                icon = Icons.Outlined.Image,
-                                onClick = {
-                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                            QuickActionTile(
-                                title = "Dictar por voz",
-                                subtitle = "Offline o sistema",
-                                icon = Icons.Rounded.Mic,
-                                onClick = {
-                                    if (!vm.voiceController.hasMicPermission()) {
-                                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    } else if (vm.voiceController.isSpeechRecognitionSupported()) {
-                                        vm.triggerVoiceDictation()
-                                    } else {
-                                        runCatching {
-                                            systemSpeechLauncher.launch(vm.voiceController.buildSystemVoiceDialogIntent("Habla para preguntar"))
-                                        }.onFailure {
-                                            actionFeedback = "Dictado por voz no disponible en este dispositivo."
+                        if (showMoreStartActions) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                QuickActionTile(
+                                    title = "Modo Enfoque 25m",
+                                    subtitle = "Pomodoro con alarma",
+                                    icon = Icons.Rounded.Timer,
+                                    onClick = { vm.sendMessage("ponme modo enfoque 25 minutos para avanzar en mis tareas") },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                QuickActionTile(
+                                    title = "Crear imagen",
+                                    subtitle = "Generación local",
+                                    icon = Icons.Rounded.AutoAwesome,
+                                    onClick = { onNavigateTab(2) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                QuickActionTile(
+                                    title = "Analizar foto",
+                                    subtitle = "Texto o descripción",
+                                    icon = Icons.Outlined.Image,
+                                    onClick = {
+                                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                QuickActionTile(
+                                    title = "Dictar por voz",
+                                    subtitle = "Offline o sistema",
+                                    icon = Icons.Rounded.Mic,
+                                    onClick = {
+                                        if (!vm.voiceController.hasMicPermission()) {
+                                            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        } else if (vm.voiceController.isSpeechRecognitionSupported()) {
+                                            vm.triggerVoiceDictation()
+                                        } else {
+                                            runCatching {
+                                                systemSpeechLauncher.launch(vm.voiceController.buildSystemVoiceDialogIntent("Habla para preguntar"))
+                                            }.onFailure {
+                                                actionFeedback = "Dictado por voz no disponible en este dispositivo."
+                                            }
                                         }
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
+                        Text(
+                            text = if (showMoreStartActions) "Ver menos" else "Más herramientas",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MbColors.TextSecondary,
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .mbClickable { showMoreStartActions = !showMoreStartActions }
+                                .padding(vertical = 6.dp, horizontal = 10.dp),
+                        )
                     }
                 }
 

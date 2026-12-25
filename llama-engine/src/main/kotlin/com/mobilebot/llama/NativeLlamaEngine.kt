@@ -8,6 +8,12 @@ fun interface LlamaTokenCallback {
     fun onToken(piece: String)
 }
 
+data class LlamaRunMetrics(
+    val ttftMs: Double = 0.0,
+    val tokensPerSec: Double = 0.0,
+    val cachedPrefixTokens: Int = 0,
+)
+
 /**
  * Isolated JNI wrapper around upstream `llama.cpp` (`libmobilebot_llama.so`).
  * All static ggml/llama symbols are hidden with `-Wl,--exclude-libs,ALL` so this module
@@ -31,6 +37,22 @@ class NativeLlamaEngine {
     fun saveSnapshot(path: String): Boolean {
         if (!isAvailable) return false
         return nativeSaveSnapshot(hostPtr, path)
+    }
+
+    fun restoreSnapshot(path: String): Boolean {
+        if (!isAvailable) return false
+        return nativeRestoreSnapshot(hostPtr, path)
+    }
+
+    fun getLastMetrics(): LlamaRunMetrics {
+        if (!isAvailable) return LlamaRunMetrics()
+        val raw = nativeGetLastMetrics(hostPtr) ?: return LlamaRunMetrics()
+        if (raw.size < 3) return LlamaRunMetrics()
+        return LlamaRunMetrics(
+            ttftMs = raw[0],
+            tokensPerSec = raw[1],
+            cachedPrefixTokens = raw[2].toInt().coerceAtLeast(0),
+        )
     }
 
     fun cancel() {
@@ -61,6 +83,8 @@ class NativeLlamaEngine {
     private external fun nativeLoadModel(ptr: Long, modelPath: String, ctxTokens: Int, threads: Int): Boolean
     private external fun nativeUnloadModel(ptr: Long)
     private external fun nativeSaveSnapshot(ptr: Long, path: String): Boolean
+    private external fun nativeRestoreSnapshot(ptr: Long, path: String): Boolean
+    private external fun nativeGetLastMetrics(ptr: Long): DoubleArray?
     private external fun nativeCancel(ptr: Long)
     private external fun nativeGenerate(
         ptr: Long,

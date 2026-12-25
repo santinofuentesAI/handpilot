@@ -172,7 +172,15 @@ class AppContainer(val app: Application) {
     }
 
     val workspace = WorkspaceManager(workspaceDir)
+    val actionSnapshotStore = com.mobilebot.agent.ActionSnapshotStore(File(workspaceDir, ".undo_snapshots"))
+    val latestActionSnapshot = kotlinx.coroutines.flow.MutableStateFlow<com.mobilebot.agent.ActionSnapshot?>(null)
+    val actionReceiptLedger = com.mobilebot.security.AgentActionReceiptLedger(File(app.filesDir, "agent_action_receipts.json"))
+    val localMemoryIndex = com.mobilebot.agent.LocalMemoryIndex(File(app.filesDir, "local_memory_index.json"))
     val teachRecorder = TeachTaskRecorder()
+
+    init {
+        com.mobilebot.app.avatar.CustomPixelPetRegistry.init(File(app.filesDir, "custom_pixel_pets.json"))
+    }
     val takeoverTracker = TakeoverSessionTracker()
     val mobileBrowser = AndroidMobileBrowser(teachRecorder)
     val termuxBridge = AndroidTermuxBridge(app)
@@ -1376,8 +1384,16 @@ class AppContainer(val app: Application) {
                                 bak.parentFile?.mkdirs()
                                 target.copyTo(bak, overwrite = true)
                             }
+                            val snap = runCatching {
+                                actionSnapshotStore.captureBeforeWrite(target, "Cambio en ${target.name}")
+                            }.getOrNull()
                             target.writeText(content, Charsets.UTF_8)
-                            ToolExecutionResult(spec.name, true, "Archivo guardado de forma segura en $relPath (con respaldo previo si existía).", artifactsProduced = listOf(relPath))
+                            if (snap != null) latestActionSnapshot.value = snap
+                            runCatching { actionReceiptLedger.record("file_write", relPath, "Escrito (${content.length} chars)") }
+                            if (content.length <= 80_000 && target.extension.lowercase() in setOf("txt", "md", "csv", "json")) {
+                                runCatching { localMemoryIndex.indexSingleText(target.name, content) }
+                            }
+                            ToolExecutionResult(spec.name, true, "Archivo guardado de forma segura en $relPath (con respaldo en backups/ y botón Deshacer).", artifactsProduced = listOf(relPath))
                         }
                         "delete_temp", "delete" -> {
                             if (!target.exists()) {
@@ -1387,11 +1403,16 @@ class AppContainer(val app: Application) {
                             val bak = workspace.resolveSafe(bakRel)
                             bak.parentFile?.mkdirs()
                             target.copyTo(bak, overwrite = true)
+                            val snap = runCatching {
+                                actionSnapshotStore.captureBeforeWrite(target, "Eliminado ${target.name}")
+                            }.getOrNull()
                             val deleted = target.delete()
+                            if (deleted && snap != null) latestActionSnapshot.value = snap
+                            if (deleted) runCatching { actionReceiptLedger.record("file_delete", relPath, "Eliminado con respaldo") }
                             ToolExecutionResult(
                                 spec.name,
                                 deleted,
-                                if (deleted) "Archivo '$relPath' eliminado con respaldo automático en $bakRel." else "No se pudo eliminar '$relPath'.",
+                                if (deleted) "Archivo '$relPath' eliminado con respaldo en $bakRel (y botón Deshacer)." else "No se pudo eliminar '$relPath'.",
                             )
                         }
                         else -> ToolExecutionResult(spec.name, false, "Acción no reconocida: usa 'backup', 'create' o 'delete_temp'.")

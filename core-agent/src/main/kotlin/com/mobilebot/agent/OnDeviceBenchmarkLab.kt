@@ -33,12 +33,14 @@ data class NeuralBenchReport(
     val measuredTokensPerSec: Double,
     val grade: String, // "S" | "A" | "B" | "C"
     val checks: List<NeuralBenchCheck>,
+    val measuredTtftMs: Double = 0.0,
+    val cachedPrefixTokens: Int = 0,
 ) {
     fun toShareableText(): String = buildString {
         appendLine("=== HANDPILOT · BANCO DE PRUEBAS NEURAL ===")
         appendLine("Calificación: $grade · Precisión defensas: $passedCount/$totalCount")
         appendLine("Hardware: ${availableRamMb}MB/${totalRamMb}MB RAM libre · $cpuCores núcleos · ARMv8.2 dotprod=${if (supportsDotProd) "SÍ" else "NO"}")
-        appendLine("Energía: $batteryPercent% · Térmica: $thermalLabel · Velocidad: ${"%.1f".format(measuredTokensPerSec)} tok/s")
+        appendLine("Energía: $batteryPercent% · Térmica: $thermalLabel · Velocidad: ${"%.1f".format(measuredTokensPerSec)} tok/s · TTFT: ${"%.0f".format(measuredTtftMs)}ms · KV cache: $cachedPrefixTokens tok")
         appendLine()
         checks.forEach { c ->
             appendLine("${if (c.passed) "✓" else "✗"} [${c.id}] ${c.title} (${c.latencyMs}ms): ${c.detail}")
@@ -52,6 +54,8 @@ object OnDeviceBenchmarkLab {
         profile: DeviceProfile,
         lastTokensPerSec: Double,
         batteryPercent: Int = 100,
+        lastTtftMs: Double = 0.0,
+        cachedPrefixTokens: Int = 0,
     ): NeuralBenchReport {
         val checks = mutableListOf<NeuralBenchCheck>()
 
@@ -105,6 +109,30 @@ object OnDeviceBenchmarkLab {
             val out = EpistemicGuard.verifyToolOutputConsistency("Cálculo listo.", "code_calc", "Resultado exacto: 90")
             ("90" in out) to "Número verificado anclado automáticamente"
         }
+        probe("H1", "Compresión de historial con preservación de hechos") {
+            val turns = (1..10).map { i ->
+                if (i == 1) "user" to "Me llamo Ana y mi presupuesto es \$1250 para la app."
+                else if (i % 2 == 1) "user" to "Necesito más detalles largos sobre el paso número $i con explicación extensa para ocupar tokens en el contexto."
+                else "assistant" to "Respuesta detallada del paso $i con varias observaciones técnicas repetitivas para simular una conversación real extensa."
+            }
+            val res = HistoryCompressor.compress(turns, tokenBudget = 220, minRecentTurns = 4)
+            val ok = res.compressedTurnCount > 0 && "1250" in res.memorySummary && res.keptRecent.size >= 4
+            ok to "Comprimió ${res.compressedTurnCount} turnos (~${res.estimatedTokensSaved} tok ahorrados)"
+        }
+        probe("H2", "ActionSnapshotStore (respaldo y rollback seguro)") {
+            val tmpDir = java.nio.file.Files.createTempDirectory("hp_bench_snap").toFile()
+            try {
+                val target = java.io.File(tmpDir, "nota.txt").apply { writeText("original") }
+                val store = ActionSnapshotStore(java.io.File(tmpDir, "backups"))
+                val snap = store.captureBeforeWrite(target, "Editar nota")
+                target.writeText("modificado")
+                val rolled = store.rollback(snap.id).isSuccess
+                val restored = target.readText() == "original"
+                (rolled && restored) to if (rolled && restored) "Rollback restauró contenido exacto" else "Fallo de rollback"
+            } finally {
+                tmpDir.deleteRecursively()
+            }
+        }
 
         val passed = checks.count { it.passed }
         val grade = when {
@@ -127,6 +155,8 @@ object OnDeviceBenchmarkLab {
             measuredTokensPerSec = lastTokensPerSec,
             grade = grade,
             checks = checks,
+            measuredTtftMs = lastTtftMs,
+            cachedPrefixTokens = cachedPrefixTokens,
         )
     }
 }

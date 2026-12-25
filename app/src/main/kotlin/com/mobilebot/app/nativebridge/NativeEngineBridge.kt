@@ -145,12 +145,30 @@ class NativeEngineBridge(
                     installed.length() > 1024L &&
                     installed.extension != "starter" &&
                     llamaEngine.isAvailable
+                val snapFile = File(snapshotsDir, "${spec.id}.kv")
+                val snapMetaFile = File(snapshotsDir, "${spec.id}.kv.meta")
+                val expectedMeta = "${installed.length()}:${constraints.defaultContextTokens}"
                 val loadedRealLlama = if (useRealGguf) {
-                    llamaEngine.loadModel(
+                    val ok = llamaEngine.loadModel(
                         modelPath = installed.absolutePath,
                         ctxTokens = constraints.defaultContextTokens,
                         threads = constraints.inferenceThreads,
                     )
+                    if (ok && snapFile.isFile && snapFile.length() > 1024L && snapMetaFile.isFile) {
+                        val savedMeta = runCatching { snapMetaFile.readText().trim() }.getOrDefault("")
+                        if (savedMeta == expectedMeta) {
+                            val restored = runCatching { llamaEngine.restoreSnapshot(snapFile.absolutePath) }.getOrDefault(false)
+                            if (!restored) {
+                                runCatching { snapFile.delete() }
+                                runCatching { snapMetaFile.delete() }
+                            }
+                        } else {
+                            // Model file or context size changed: discard stale KV snapshot safely
+                            runCatching { snapFile.delete() }
+                            runCatching { snapMetaFile.delete() }
+                        }
+                    }
+                    ok
                 } else {
                     false
                 }
@@ -161,8 +179,24 @@ class NativeEngineBridge(
 
                     override suspend fun saveSnapshotIfSupported(): Boolean {
                         if (!loadedRealLlama) return false
-                        val snap = File(snapshotsDir, "${spec.id}.kv")
-                        return llamaEngine.saveSnapshot(snap.absolutePath)
+                        return runCatching {
+                            val tmpSnap = File(snapshotsDir, "${spec.id}.kv.tmp")
+                            val saved = llamaEngine.saveSnapshot(tmpSnap.absolutePath)
+                            if (saved && tmpSnap.isFile && tmpSnap.length() > 1024L) {
+                                if (snapFile.exists()) snapFile.delete()
+                                val moved = tmpSnap.renameTo(snapFile)
+                                if (moved) {
+                                    snapMetaFile.writeText(expectedMeta)
+                                    true
+                                } else {
+                                    tmpSnap.delete()
+                                    false
+                                }
+                            } else {
+                                runCatching { tmpSnap.delete() }
+                                false
+                            }
+                        }.getOrDefault(false)
                     }
 
                     override suspend fun unload() {

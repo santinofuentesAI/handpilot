@@ -152,6 +152,39 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
 
     val liveStreamingText: StateFlow<String> = c.agentOrchestrator.liveStreamingText
     val lastTokensPerSec: StateFlow<Double> = c.agentOrchestrator.lastTokensPerSec
+    val latestActionSnapshot: StateFlow<com.mobilebot.agent.ActionSnapshot?> = c.latestActionSnapshot.asStateFlow()
+
+    fun undoLatestFileAction(): String {
+        val snap = c.latestActionSnapshot.value ?: return "No hay cambios recientes para deshacer."
+        val res = c.actionSnapshotStore.rollback(snap.id)
+        if (res.isSuccess) {
+            runCatching { c.actionReceiptLedger.record("file_rollback", snap.targetPath, "Revertido: ${snap.label}") }
+        }
+        c.latestActionSnapshot.value = c.actionSnapshotStore.listSnapshots().firstOrNull()
+        refreshWorkspace()
+        return res.getOrElse { "No se pudo deshacer: ${it.message}" }
+    }
+
+    fun verifyActionReceiptChain(): Boolean = c.actionReceiptLedger.verifyChain()
+
+    fun searchUnifiedMemory(query: String, limit: Int = 5): String =
+        com.mobilebot.agent.UnifiedMemorySearch.formatReport(
+            query = query,
+            localIndex = c.localMemoryIndex,
+            recentMessages = _messages.value.takeLast(40).map { (if (it.isUser) "user" else "assistant") to it.content },
+            snapshots = c.actionSnapshotStore.listSnapshots(),
+            limit = limit,
+        )
+
+    fun dismissActionSnapshot() {
+        c.latestActionSnapshot.value = null
+    }
+
+    fun readBatteryPercentSafe(): Int =
+        runCatching { c.hardwareProbe.readBatteryPercent() }.getOrDefault(100)
+
+    fun searchLocalMemory(query: String, limit: Int = 4): String =
+        c.localMemoryIndex.formatSearchSummary(query, limit)
 
     private val _interruptedCheckpoints = MutableStateFlow<List<TurnCheckpoint>>(c.checkpointStore.listInterrupted())
     val interruptedCheckpoints: StateFlow<List<TurnCheckpoint>> = _interruptedCheckpoints.asStateFlow()
@@ -2293,6 +2326,20 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                     scopeId = "global",
                 ) { cur, total ->
                     _bookIngestStatus.value = "Indexando ${copied.name}: $cur/$total..."
+                }
+                // Mirror document pages into crash-proof BM25 LocalMemoryIndex for instant cited search
+                runCatching {
+                    if (copied.extension.lowercase() in setOf("txt", "md", "csv", "json")) {
+                        c.localMemoryIndex.indexSingleText(indexed.title, copied.readText(Charsets.UTF_8).take(40_000))
+                    } else if (copied.length() <= 4_000_000L) {
+                        val pages = AndroidPdfExtractor(getApplication()).extractPages(copied)
+                        if (pages.isNotEmpty()) {
+                            c.localMemoryIndex.indexDocument(
+                                sourceName = indexed.title,
+                                pages = pages.mapIndexed { idx, p -> (idx + 1) to p.text },
+                            )
+                        }
+                    }
                 }
                 activeChatDocumentByBot[activeBot.id] = indexed
                 if (_selectedBotId.value == activeBot.id) {

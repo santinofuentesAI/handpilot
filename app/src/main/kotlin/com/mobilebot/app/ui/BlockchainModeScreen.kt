@@ -81,20 +81,21 @@ import com.mobilebot.ecosystem.Rfc6962MerkleTree
 import com.mobilebot.ecosystem.StellarAddressCodec
 
 /**
- * Distinct Blockchain Terminal Palette (HandPilot × Code Witness — Stellar Testnet + Soroban).
- * Completely separate from HandPilot's monochrome Noir UI.
+ * Calm matte-dark wallet palette (Stellar Testnet + Code Witness).
+ * Aligned with Noir Craft: neutral graphite surfaces, hairline borders, one restrained accent.
  */
 private object ChainColors {
-    val Bg = Color(0xFF050A08)
-    val Surface = Color(0xFF0B1410)
-    val SurfaceElevated = Color(0xFF101D17)
-    val Border = Color(0xFF1E362B)
-    val BorderStrong = Color(0xFF2E5744)
-    val NeonMint = Color(0xFF9DFF8A)
-    val Amber = Color(0xFFFFB000)
-    val Crimson = Color(0xFFFF4D6D)
-    val TextPrimary = Color(0xFFEAF7F0)
-    val TextMuted = Color(0xFF7FA392)
+    val Bg = Color(0xFF0A0B0D)
+    val Surface = Color(0xFF111317)
+    val SurfaceElevated = Color(0xFF171A20)
+    val Border = Color(0xFF22262E)
+    val BorderStrong = Color(0xFF313744)
+    val NeonMint = Color(0xFF34D399) // Restrained emerald semantic accent (verified/active states)
+    val AccentWhite = Color(0xFFF3F4F6)
+    val Amber = Color(0xFFF59E0B)
+    val Crimson = Color(0xFFEF4444)
+    val TextPrimary = Color(0xFFF3F4F6)
+    val TextMuted = Color(0xFF8B929E)
 }
 
 private data class ChainNavTab(
@@ -136,9 +137,9 @@ fun BlockchainModeScreen(
     val navTabs = remember {
         listOf(
             ChainNavTab("Wallet", Icons.Rounded.AccountBalanceWallet),
-            ChainNavTab("Agente", Icons.Rounded.SmartToy),
-            ChainNavTab("Pagos G0–G5", Icons.Rounded.Payments),
-            ChainNavTab("Auditor", Icons.Rounded.VerifiedUser),
+            ChainNavTab("Asistente", Icons.Rounded.SmartToy),
+            ChainNavTab("Pagos", Icons.Rounded.Payments),
+            ChainNavTab("Auditoría", Icons.Rounded.VerifiedUser),
         )
     }
 
@@ -150,87 +151,83 @@ fun BlockchainModeScreen(
             .navigationBarsPadding()
             .imePadding(),
     ) {
-        // Dedicated Blockchain Terminal Header + Prominent Exit Button
+        // Calm wallet header with neutral Exit button
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
-                .background(ChainColors.Surface)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .background(ChainColors.Bg)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(9.dp)
+                        .size(8.dp)
                         .clip(CircleShape)
-                        .background(ChainColors.NeonMint),
+                        .background(if (st.publicKey.isNotBlank()) ChainColors.NeonMint else ChainColors.TextMuted),
                 )
                 Column {
                     Text(
-                        "CODE WITNESS // STELLAR",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                        color = ChainColors.NeonMint,
-                        letterSpacing = 0.8.sp,
+                        "Stellar Wallet",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ChainColors.TextPrimary,
+                        letterSpacing = (-0.3).sp,
                     )
                     Text(
-                        "TESTNET · G0–G5 · RFC 6962 MERKLE",
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
+                        "Testnet · Code Witness",
+                        fontSize = 12.sp,
                         color = ChainColors.TextMuted,
                     )
                 }
             }
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = ChainColors.Crimson.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, ChainColors.Crimson.copy(alpha = 0.55f)),
-                modifier = Modifier.mbClickable(pressedScale = 0.94f, onClick = onExit),
+                color = ChainColors.SurfaceElevated,
+                border = BorderStroke(0.75.dp, ChainColors.BorderStrong),
+                modifier = Modifier.mbClickable(pressedScale = 0.95f, onClick = onExit),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
                 ) {
                     Icon(
                         Icons.AutoMirrored.Rounded.ExitToApp,
-                        contentDescription = "Salir de Modo Blockchain",
-                        tint = ChainColors.Crimson,
+                        contentDescription = "Salir de Wallet",
+                        tint = ChainColors.TextPrimary,
                         modifier = Modifier.size(15.dp),
                     )
                     Text(
                         "Salir",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                        color = ChainColors.Crimson,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = ChainColors.TextPrimary,
                     )
                 }
             }
         }
-        HorizontalDivider(thickness = 1.dp, color = ChainColors.Border)
+        HorizontalDivider(thickness = 0.75.dp, color = ChainColors.Border)
 
-        // Pinned Terminal Status Banner (always visible regardless of scroll)
+        // Subtle inline status banner
         (localToast ?: st.statusMessage)?.let { msg ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(ChainColors.SurfaceElevated)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .background(ChainColors.Surface)
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
             ) {
                 Text(
-                    "› $msg",
-                    fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = ChainColors.NeonMint,
+                    msg,
+                    fontSize = 12.5.sp,
+                    color = ChainColors.TextPrimary,
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
@@ -288,13 +285,13 @@ fun BlockchainModeScreen(
             }
         }
 
-        // Dedicated Blockchain Bottom Navigation Bar
-        HorizontalDivider(thickness = 1.dp, color = ChainColors.Border)
+        // Calm Bottom Navigation Bar (no glowing green boxes)
+        HorizontalDivider(thickness = 0.75.dp, color = ChainColors.Border)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(ChainColors.Surface)
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .background(ChainColors.Bg)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -305,28 +302,22 @@ fun BlockchainModeScreen(
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (active) ChainColors.NeonMint.copy(alpha = 0.12f) else Color.Transparent)
-                        .border(
-                            width = if (active) 1.dp else 0.dp,
-                            color = if (active) ChainColors.NeonMint.copy(alpha = 0.45f) else Color.Transparent,
-                            shape = RoundedCornerShape(12.dp),
-                        )
-                        .mbClickable(pressedScale = 0.94f) { activeTab = idx }
-                        .padding(vertical = 7.dp),
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (active) ChainColors.SurfaceElevated else Color.Transparent)
+                        .mbClickable(pressedScale = 0.95f) { activeTab = idx }
+                        .padding(vertical = 8.dp),
                 ) {
                     Icon(
                         imageVector = tab.icon,
                         contentDescription = tab.label,
-                        tint = if (active) ChainColors.NeonMint else ChainColors.TextMuted,
-                        modifier = Modifier.size(20.dp),
+                        tint = if (active) ChainColors.AccentWhite else ChainColors.TextMuted,
+                        modifier = Modifier.size(19.dp),
                     )
                     Text(
                         tab.label,
                         fontSize = 11.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        fontFamily = FontFamily.Monospace,
-                        color = if (active) ChainColors.NeonMint else ChainColors.TextMuted,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (active) ChainColors.AccentWhite else ChainColors.TextMuted,
                         maxLines = 1,
                     )
                 }
@@ -342,14 +333,14 @@ private fun ChainCard(
     content: @Composable () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(0.75.dp, borderColor),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(16.dp),
         ) {
             content()
         }
@@ -359,17 +350,16 @@ private fun ChainCard(
 @Composable
 private fun ChainBadge(text: String, color: Color) {
     Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = color.copy(alpha = 0.14f),
-        border = BorderStroke(0.75.dp, color.copy(alpha = 0.55f)),
+        shape = RoundedCornerShape(999.dp),
+        color = color.copy(alpha = 0.12f),
+        border = BorderStroke(0.75.dp, color.copy(alpha = 0.30f)),
     ) {
         Text(
             text = text,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
             color = color,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
         )
     }
 }
@@ -379,23 +369,22 @@ private fun ChainPrimaryButton(
     text: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
-    accent: Color = ChainColors.NeonMint,
+    accent: Color = ChainColors.AccentWhite,
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(999.dp),
         color = if (enabled) accent else ChainColors.Border,
         modifier = modifier.mbClickable(enabled = enabled, pressedScale = 0.97f, onClick = onClick),
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
             Text(
                 text = text,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = if (enabled) ChainColors.Bg else ChainColors.TextMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -414,20 +403,19 @@ private fun ChainGhostButton(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(999.dp),
         color = ChainColors.SurfaceElevated,
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(0.75.dp, borderColor),
         modifier = modifier.mbClickable(enabled = enabled, pressedScale = 0.97f, onClick = onClick),
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
         ) {
             Text(
                 text = text,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = FontFamily.Monospace,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
                 color = if (enabled) textColor else ChainColors.TextMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -508,19 +496,18 @@ private fun ChainWalletTab(
     ) {
         item {
             ChainCard(
-                containerColor = ChainColors.SurfaceElevated,
-                borderColor = ChainColors.NeonMint.copy(alpha = 0.45f),
+                containerColor = ChainColors.Surface,
+                borderColor = ChainColors.Border,
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "WALLET AFILIADA · NO-CUSTODIAL",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
+                        "Cuenta no-custodial",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
                         color = ChainColors.TextMuted,
                     )
                     ChainBadge(
-                        text = if (st.hasSecretInKeystore) "KEYSTORE AES-256 ✓" else if (st.publicKey.isNotBlank()) "SOLO LECTURA" else "SIN WALLET",
+                        text = if (st.hasSecretInKeystore) "Keystore protegido" else if (st.publicKey.isNotBlank()) "Solo lectura" else "Sin vincular",
                         color = if (st.hasSecretInKeystore) ChainColors.NeonMint else ChainColors.Amber,
                     )
                 }
@@ -528,7 +515,8 @@ private fun ChainWalletTab(
                 if (st.publicKey.isBlank()) {
                     Text(
                         "Crea una wallet Ed25519 en AndroidKeyStore o vincula tu clave pública Stellar Testnet.",
-                        fontSize = 13.sp,
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
                         color = ChainColors.TextPrimary,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -539,7 +527,7 @@ private fun ChainWalletTab(
                             modifier = Modifier.weight(1f),
                         )
                         ChainGhostButton(
-                            text = if (showImport) "Ocultar" else "Importar G...",
+                            text = if (showImport) "Ocultar" else "Importar",
                             onClick = { showImport = !showImport },
                             modifier = Modifier.weight(1f),
                         )
@@ -556,26 +544,32 @@ private fun ChainWalletTab(
                         )
                     }
                 } else {
-                    // Big Crypto Balance Display
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
-                        Column {
-                            Text("BALANCE USDC (TESTNET)", fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = ChainColors.TextMuted)
+                    // Calm fintech balance hierarchy with tabular figures
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Saldo disponible · Testnet", fontSize = 12.sp, color = ChainColors.TextMuted)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
                             Text(
                                 "${st.usdcBalance} USDC",
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                color = ChainColors.NeonMint,
+                                style = TextStyle(
+                                    fontSize = 30.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = (-0.8).sp,
+                                    fontFeatureSettings = "tnum",
+                                    color = ChainColors.TextPrimary,
+                                ),
                             )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text("GAS XLM", fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = ChainColors.TextMuted)
                             Text(
-                                "${st.xlmBalance} XLM",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFamily = FontFamily.Monospace,
-                                color = ChainColors.TextPrimary,
+                                "${st.xlmBalance} XLM gas",
+                                style = TextStyle(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFeatureSettings = "tnum",
+                                    color = ChainColors.TextMuted,
+                                ),
                             )
                         }
                     }
@@ -938,46 +932,112 @@ private fun ChainPaymentsG0G5Tab(
         modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Live G0–G5 Gate Pipeline
+        // Human 4-step payment status + collapsible technical G0–G5 proof
         item {
-            ChainCard(containerColor = ChainColors.SurfaceElevated, borderColor = ChainColors.BorderStrong) {
-                Text("PIPELINE DE COMPUERTAS CODE WITNESS (G0–G5)", fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, color = ChainColors.TextMuted)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val lastGates = st.lastWitnessReceipt?.gates.orEmpty().associateBy { it.gateId }
+            var showTechnicalGates by remember { mutableStateOf(false) }
+            val lastGates = st.lastWitnessReceipt?.gates.orEmpty().associateBy { it.gateId }
+            val stepReady = st.policyIntegrityOk && destValid && parsedAmt > 0.0
+            val stepVerified = lastGates.values.isNotEmpty() && lastGates.values.all { it.passed }
+            val stepSigned = st.lastWitnessReceipt != null
+
+            ChainCard(containerColor = ChainColors.Surface, borderColor = ChainColors.Border) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Estado del pago",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ChainColors.TextPrimary,
+                    )
+                    Text(
+                        if (showTechnicalGates) "Ocultar prueba" else "Ver prueba técnica",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = ChainColors.TextMuted,
+                        modifier = Modifier.mbClickable { showTechnicalGates = !showTechnicalGates },
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     listOf(
-                        "G0" to "SKILL",
-                        "G1" to "STROOPS",
-                        "G2" to "STRKEY",
-                        "G3" to "EVIDENCIA",
-                        "G4" to "LOCK",
-                        "G5" to "MERKLE",
-                    ).forEach { (id, label) ->
-                        val g = lastGates[id]
-                        val color = when {
-                            g == null -> if (id == "G0" && st.policyIntegrityOk) ChainColors.NeonMint else ChainColors.TextMuted
-                            g.passed -> ChainColors.NeonMint
-                            else -> ChainColors.Crimson
+                        "Preparado" to stepReady,
+                        "Verificado" to stepVerified,
+                        "Firmado" to stepSigned,
+                        "Confirmado" to (stepSigned && stepVerified),
+                    ).forEach { (stepLabel, done) ->
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (done) ChainColors.NeonMint else ChainColors.BorderStrong),
+                            )
+                            Text(
+                                stepLabel,
+                                fontSize = 10.5.sp,
+                                fontWeight = if (done) FontWeight.Medium else FontWeight.Normal,
+                                color = if (done) ChainColors.TextPrimary else ChainColors.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        val symbol = when {
-                            g == null -> if (id == "G0" && st.policyIntegrityOk) "✓" else "·"
-                            g.passed -> "✓"
-                            else -> "✗"
+                    }
+                }
+                if (showTechnicalGates) {
+                    HorizontalDivider(thickness = 0.75.dp, color = ChainColors.Border)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "G0" to "SKILL",
+                            "G1" to "STROOPS",
+                            "G2" to "STRKEY",
+                            "G3" to "EVIDENCIA",
+                            "G4" to "LOCK",
+                            "G5" to "MERKLE",
+                        ).forEach { (id, label) ->
+                            val g = lastGates[id]
+                            val color = when {
+                                g == null -> if (id == "G0" && st.policyIntegrityOk) ChainColors.NeonMint else ChainColors.TextMuted
+                                g.passed -> ChainColors.NeonMint
+                                else -> ChainColors.Crimson
+                            }
+                            val symbol = when {
+                                g == null -> if (id == "G0" && st.policyIntegrityOk) "✓" else "·"
+                                g.passed -> "✓"
+                                else -> "✗"
+                            }
+                            ChainBadge(text = "$id $label $symbol", color = color)
                         }
-                        ChainBadge(text = "$id $label $symbol", color = color)
                     }
                 }
             }
         }
 
-        // Verified Payment Form
+        // Verified Payment Form (clear simulation summary before sending)
         item {
-            ChainCard(borderColor = ChainColors.NeonMint.copy(alpha = 0.4f)) {
-                Text("EMITIR PAGO USDC VERIFICADO", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, color = ChainColors.NeonMint)
+            ChainCard(borderColor = ChainColors.Border) {
+                Text("Enviar USDC", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ChainColors.TextPrimary)
+                Text(
+                    "Red Testnet · comisión estimada ~0.00001 XLM",
+                    style = TextStyle(
+                        fontSize = 12.sp,
+                        fontFeatureSettings = "tnum",
+                        color = ChainColors.TextMuted,
+                    ),
+                )
 
                 ChainTextField(value = sendDestInput, onValueChange = onSendDestChange, placeholder = "Destino Stellar G... (56 chars)")
                 if (sendDestInput.isNotBlank()) {
                     Text(
-                        if (destValid) "✓ StrKey CRC-16 válido" else "✗ Dirección G... inválida",
+                        if (destValid) "✓ Dirección válida (CRC-16)" else "✗ Dirección G... inválida",
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         color = if (destValid) ChainColors.NeonMint else ChainColors.Crimson,
