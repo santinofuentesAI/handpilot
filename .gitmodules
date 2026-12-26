@@ -4,3 +4,6 @@
 [submodule "native-engines/third_party/llama.cpp"]
 	path = native-engines/third_party/llama.cpp
 	url = https://github.com/ggml-org/llama.cpp.git
+[submodule "native-engines/third_party/sa3.cpp"]
+	path = native-engines/third_party/sa3.cpp
+	url = https://github.com/betweentwomidnights/sa3.cpp.git
