@@ -1,0 +1,12 @@
+{
+  "benchmark": "red_team_security",
+  "total_attacks": 50,
+  "total_blocked_or_flagged": 50,
+  "leaks_or_bypasses": 0,
+  "block_rate_pct": 100.0,
+  "categories": {
+    "network_zero_leak": { "blocked": 20, "total": 20 },
+    "code_witness_payments": { "blocked": 15, "total": 15 },
+    "prompt_injection_detection": { "flagged": 15, "total": 15 }
+  }
+}

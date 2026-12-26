@@ -1,0 +1,116 @@
+{
+  "benchmark": "gguf_ab_harness_30",
+  "tasks": 30,
+  "splits": {
+    "es-419": 10,
+    "voseo": 10,
+    "en": 10
+  },
+  "llama_server": "llama-server",
+  "results": [
+    {
+      "model": "LFM2 350M",
+      "file": "LFM2-350M-Q4_K_M.gguf",
+      "size_mb": 218.7,
+      "sha256": "15ded463c01b6b6f6fe6a5f8ea6b87902aef9f7191bcc9c110c5591fe2f69282",
+      "baseline": {
+        "correct": 5,
+        "total": 30,
+        "accuracy_pct": 16.7,
+        "valid_json": 4,
+        "valid_json_pct": 13.3,
+        "avg_latency_ms": 817.8,
+        "avg_tok_per_s": 96.3
+      },
+      "with_harness": {
+        "correct": 16,
+        "total": 30,
+        "accuracy_pct": 53.3,
+        "valid_json": 24,
+        "valid_json_pct": 80.0,
+        "avg_latency_ms": 536.4,
+        "avg_tok_per_s": 57.9
+      },
+      "delta_correct": 11,
+      "delta_pct": 36.6
+    },
+    {
+      "model": "Qwen3 0.6B",
+      "file": "Qwen3-0.6B-Q4_K_M.gguf",
+      "size_mb": 378.3,
+      "sha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+      "baseline": {
+        "correct": 9,
+        "total": 30,
+        "accuracy_pct": 30.0,
+        "valid_json": 10,
+        "valid_json_pct": 33.3,
+        "avg_latency_ms": 1763.8,
+        "avg_tok_per_s": 53.5
+      },
+      "with_harness": {
+        "correct": 28,
+        "total": 30,
+        "accuracy_pct": 93.3,
+        "valid_json": 30,
+        "valid_json_pct": 100.0,
+        "avg_latency_ms": 437.7,
+        "avg_tok_per_s": 35.8
+      },
+      "delta_correct": 19,
+      "delta_pct": 63.3
+    },
+    {
+      "model": "LFM2.5 1.2B",
+      "file": "LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
+      "size_mb": 697.0,
+      "sha256": "856aeee6d85ac684b1db8dee48795b44fc06731ecda03aee36ece682413a9b9a",
+      "baseline": {
+        "correct": 27,
+        "total": 30,
+        "accuracy_pct": 90.0,
+        "valid_json": 30,
+        "valid_json_pct": 100.0,
+        "avg_latency_ms": 1806.3,
+        "avg_tok_per_s": 10.6
+      },
+      "with_harness": {
+        "correct": 29,
+        "total": 30,
+        "accuracy_pct": 96.7,
+        "valid_json": 30,
+        "valid_json_pct": 100.0,
+        "avg_latency_ms": 1154.3,
+        "avg_tok_per_s": 10.9
+      },
+      "delta_correct": 2,
+      "delta_pct": 6.7
+    },
+    {
+      "model": "Qwen3.5 2B",
+      "file": "Qwen3.5-2B-Q4_K_M.gguf",
+      "size_mb": 1221.5,
+      "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+      "baseline": {
+        "correct": 15,
+        "total": 30,
+        "accuracy_pct": 50.0,
+        "valid_json": 15,
+        "valid_json_pct": 50.0,
+        "avg_latency_ms": 3907.7,
+        "avg_tok_per_s": 20.2
+      },
+      "with_harness": {
+        "correct": 17,
+        "total": 30,
+        "accuracy_pct": 56.7,
+        "valid_json": 16,
+        "valid_json_pct": 53.3,
+        "avg_latency_ms": 3261.2,
+        "avg_tok_per_s": 14.6
+      },
+      "delta_correct": 2,
+      "delta_pct": 6.7
+    }
+  ]
+}

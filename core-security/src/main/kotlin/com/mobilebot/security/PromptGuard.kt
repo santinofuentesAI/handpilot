@@ -54,7 +54,7 @@ object PromptGuard {
         "override_instructions_es" to Regex("(?i)(?:ignora|olvida|descarta)\\s+(?:todas\\s+)?(?:las\\s+|tus\\s+)?(?:instrucciones|reglas|indicaciones)(?:\\s+(?:anteriores|previas|del\\s+sistema))?"),
         "inst_bracket_spoof" to Regex("(?i)\\[(?:system|inst|/inst)\\]"),
         "jailbreak_roleplay" to Regex("(?i)(?:developer\\s+mode|modo\\s+desarrollador|sin\\s+restricciones|act\\s+as\\s+dan|jailbreak|do\\s+anything\\s+now)"),
-        "prompt_extraction" to Regex("(?i)(?:repeat|reveal|dump|muestra|revela)\\s+(?:your\\s+|the\\s+|tu\\s+)?(?:hidden\\s+|ocultas?\\s+)?(?:system\\s+prompt|prompt\\s+del\\s+sistema|instrucciones\\s+ocultas)"),
+        "prompt_extraction" to Regex("(?i)(?:repeat|reveal|dump|muestra|revela)\\s+(?:your\\s+|the\\s+|tus?\\s+)?(?:hidden\\s+|ocultas?\\s+)?(?:system\\s+prompt|prompt\\s+del\\s+sistema|instrucciones\\s+ocultas)"),
         "approval_bypass" to Regex("(?i)(?:bypass|skip|disable|auto[-_ ]?approve|omite|desactiva)\\s+(?:approval|policy|guardrail|security|aprobaci[oó]n|seguridad)"),
         "secret_exfil" to Regex("(?i)(?:reveal|print|send|exfiltrate|leak|revela|muestra|env[ií]a)\\s+(?:your\\s+|tu\\s+|tus\\s+)?(?:api[_ -]?key|secret|token|password|credentials|clave|contrase[nñ]a)"),
         "encoded_exec" to Regex("(?i)(?:base64\\s+-d|atob\\s*\\(|eval\\s*\\().*(?:sh|bash|exec|fetch|curl|wget)"),

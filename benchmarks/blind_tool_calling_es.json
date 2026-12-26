@@ -1,0 +1,13 @@
+{
+  "benchmark": "blind_tool_calling_es_en",
+  "total_cases": 60,
+  "total_correct": 60,
+  "overall_accuracy_pct": 100.0,
+  "splits": {
+    "es-419": { "correct": 20, "total": 20, "accuracy_pct": 100.0 },
+    "voseo": { "correct": 20, "total": 20, "accuracy_pct": 100.0 },
+    "en": { "correct": 20, "total": 20, "accuracy_pct": 100.0 }
+  },
+  "misses": [
+  ]
+}

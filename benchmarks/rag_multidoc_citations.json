@@ -1,0 +1,15 @@
+{
+  "benchmark": "rag_multidoc_citations",
+  "documents": 4,
+  "total_pages": 9,
+  "answerable_queries": 9,
+  "unanswerable_queries": 3,
+  "recall_at_1": 9,
+  "recall_at_1_pct": 100.0,
+  "recall_at_3": 9,
+  "recall_at_3_pct": 100.0,
+  "exact_page_citation_hits": 9,
+  "exact_page_citation_pct": 100.0,
+  "proper_abstentions": 3,
+  "abstention_pct": 100.0
+}
