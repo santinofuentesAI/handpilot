@@ -166,6 +166,7 @@ def chat(system_prompt: str, user_prompt: str, max_tokens: int = 128) -> str:
         "temperature": 0.0,
         "max_tokens": max_tokens,
         "stream": False,
+        "chat_template_kwargs": {"enable_thinking": False},
     }
     req = urllib.request.Request(
         f"http://127.0.0.1:{PORT}/v1/chat/completions",

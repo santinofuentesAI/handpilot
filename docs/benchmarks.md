@@ -74,11 +74,11 @@ Resultados reales generados por suites JVM reproducibles en el repositorio. Los 
 | Modelo | IFEval-lite (10 reglas ES) | NIAH 1.5k (`start / mid / end`) |
 |---|---:|---:|
 | **`LFM2 350M`** | **`6/10` (60.0%)** | **`3/3` (100.0%)** |
-| **`Qwen3 0.6B`** | **`6/10` (60.0%)** | `0/3` (0.0%)* |
+| **`Qwen3 0.6B`** | **`6/10` (60.0%)** | **`3/3` (100.0%)** *(antes `0/3` sin `enable_thinking=false`)* |
 | **`LFM2.5 1.2B`** | **`7/10` (70.0%)** | **`3/3` (100.0%)** |
-| **`Qwen3.5 2B`** | `0/10` (0.0%)* | `0/3` (0.0%)* |
+| **`Qwen3.5 2B`** | **`7/10` (70.0%)** *(antes `0/10`)* | **`3/3` (100.0%)** *(antes `0/3`)* |
 
-> \*`Qwen3 0.6B` y `Qwen3.5 2B` abren `<think>` y agotan el presupuesto de salida (`96–160` tokens) antes de emitir la respuesta final cuando `enable_thinking` no está desactivado en el template. En cambio, **`LFM2.5 1.2B`** y **`LFM2 350M`** responden directo y clavan **`3/3` en `NIAH 1.5k`**.
+> **Causa raíz confirmada:** en `llama-server`, `/no_think` dentro del mensaje de usuario **no** apaga el razonamiento de Qwen3/Qwen3.5; se requiere `"chat_template_kwargs": {"enable_thinking": false}` (equivalente al prefill `<think>\n\n</think>\n` que ya aplica `BrainBackends.kt` en HandPilot). Al activarlo, los **4 modelos clavan `3/3` en `NIAH 1.5k`** y `Qwen3.5 2B` pasa de **`0/10 → 7/10`** en `IFEval-lite`.
 
 ---
 
