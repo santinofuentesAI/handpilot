@@ -450,6 +450,15 @@ fun BotsAndModelsScreen(vm: MobileBotViewModel) {
                                     },
                                 )
                             }
+                            MbPillChip(
+                                text = "LM Studio WiFi",
+                                selected = apiProvider == ApiProviderKind.OPENAI_COMPATIBLE && baseUrl.contains(":1234"),
+                                onClick = {
+                                    apiProvider = ApiProviderKind.OPENAI_COMPATIBLE
+                                    baseUrl = "http://192.168.1.50:1234/v1"
+                                    apiModel = "local-model"
+                                },
+                            )
                         }
                         MbTextField(
                             value = apiKey,

@@ -465,6 +465,62 @@ private fun ChainTextField(
 // TAB 1: AFFILIATED STELLAR WALLET
 // ============================================================================
 @Composable
+private fun WalletConnectOptionRow(
+    title: String,
+    subtitle: String,
+    badge: String?,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(ChainColors.SurfaceElevated)
+            .border(0.75.dp, ChainColors.Border, RoundedCornerShape(14.dp))
+            .mbClickable(pressedScale = 0.97f, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(ChainColors.Bg)
+                .border(0.5.dp, ChainColors.Border, RoundedCornerShape(10.dp)),
+        ) {
+            Icon(
+                Icons.Rounded.AccountBalanceWallet,
+                contentDescription = null,
+                tint = ChainColors.TextPrimary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ChainColors.TextPrimary,
+                )
+                if (badge != null) {
+                    ChainBadge(badge, ChainColors.NeonMint)
+                }
+            }
+            Text(
+                subtitle,
+                fontSize = 12.sp,
+                color = ChainColors.TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
 private fun ChainWalletTab(
     vm: MobileBotViewModel,
     st: StellarWalletUiState,
@@ -513,35 +569,94 @@ private fun ChainWalletTab(
                 }
 
                 if (st.publicKey.isBlank()) {
-                    Text(
-                        "Crea una wallet Ed25519 en AndroidKeyStore o vincula tu clave pública Stellar Testnet.",
-                        fontSize = 13.5.sp,
-                        lineHeight = 19.sp,
-                        color = ChainColors.TextPrimary,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    val ctx = LocalContext.current
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "Conecta tu billetera",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.4).sp,
+                                color = ChainColors.TextPrimary,
+                            )
+                            Text(
+                                "Elige cómo iniciar sesión o crea una cuenta gratis de prueba en 1 toque.",
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                color = ChainColors.TextMuted,
+                            )
+                        }
+
+                        // 1-tap external wallet connectors (SEP-7 / deep links)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            WalletConnectOptionRow(
+                                title = "LOBSTR Wallet",
+                                subtitle = "Inicia sesión o firma pagos con LOBSTR",
+                                badge = "Popular",
+                                onClick = {
+                                    val opened = runCatching {
+                                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://lobstr.co/")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        true
+                                    }.getOrDefault(false)
+                                    showImport = true
+                                    onNotify(if (opened) "Abriendo LOBSTR · Pega tu dirección G... para vincularla" else "Pega tu dirección G... de LOBSTR aquí abajo")
+                                },
+                            )
+                            WalletConnectOptionRow(
+                                title = "Cavos",
+                                subtitle = "Wallet inteligente con passkey / inicio rápido",
+                                badge = "Rápida",
+                                onClick = {
+                                    val opened = runCatching {
+                                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://cavos.xyz/")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        true
+                                    }.getOrDefault(false)
+                                    showImport = true
+                                    onNotify(if (opened) "Abriendo Cavos · Pega tu dirección G... al volver" else "Pega tu dirección G... de Cavos aquí abajo")
+                                },
+                            )
+                            WalletConnectOptionRow(
+                                title = "Otra wallet (SEP-7 / Freighter)",
+                                subtitle = "Conecta cualquier dirección pública Stellar G...",
+                                badge = null,
+                                onClick = { showImport = !showImport },
+                            )
+                        }
+
                         ChainPrimaryButton(
-                            text = "Crear Wallet",
+                            text = "Crear wallet gratis (Testnet)",
                             onClick = { vm.createStellarTestnetWallet() },
                             enabled = !st.isLoading,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                        ChainGhostButton(
-                            text = if (showImport) "Ocultar" else "Importar",
-                            onClick = { showImport = !showImport },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    if (showImport) {
-                        ChainTextField(value = importPub, onValueChange = { importPub = it }, placeholder = "Clave pública G... (56 chars)")
-                        ChainTextField(value = importSec, onValueChange = { importSec = it }, placeholder = "Semilla secreta S... (opcional)")
-                        ChainPrimaryButton(
-                            text = "Guardar en Keystore",
-                            onClick = {
-                                vm.importStellarTestnetKeys(importPub, importSec)
-                                showImport = false
-                            },
-                        )
+
+                        if (showImport) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(ChainColors.Bg)
+                                    .border(0.75.dp, ChainColors.Border, RoundedCornerShape(14.dp))
+                                    .padding(12.dp),
+                            ) {
+                                Text(
+                                    "Vincular cuenta existente",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = ChainColors.TextPrimary,
+                                )
+                                ChainTextField(value = importPub, onValueChange = { importPub = it }, placeholder = "Dirección pública G... (56 chars)")
+                                ChainTextField(value = importSec, onValueChange = { importSec = it }, placeholder = "Clave secreta S... (opcional, solo si vas a firmar aquí)")
+                                ChainPrimaryButton(
+                                    text = "Vincular billetera",
+                                    onClick = {
+                                        vm.importStellarTestnetKeys(importPub, importSec)
+                                        showImport = false
+                                    },
+                                )
+                            }
+                        }
                     }
                 } else {
                     // Calm fintech balance hierarchy with tabular figures

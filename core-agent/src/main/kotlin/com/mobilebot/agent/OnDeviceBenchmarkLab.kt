@@ -46,6 +46,31 @@ data class NeuralBenchReport(
             appendLine("${if (c.passed) "✓" else "✗"} [${c.id}] ${c.title} (${c.latencyMs}ms): ${c.detail}")
         }
     }.trim()
+
+    fun toJson(): String = buildString {
+        appendLine("{")
+        appendLine("  \"timestamp_ms\": $timestampMs,")
+        appendLine("  \"grade\": \"$grade\",")
+        appendLine("  \"passed\": $passedCount,")
+        appendLine("  \"total\": $totalCount,")
+        appendLine("  \"available_ram_mb\": $availableRamMb,")
+        appendLine("  \"total_ram_mb\": $totalRamMb,")
+        appendLine("  \"cpu_cores\": $cpuCores,")
+        appendLine("  \"arm_dotprod\": $supportsDotProd,")
+        appendLine("  \"battery_pct\": $batteryPercent,")
+        appendLine("  \"thermal\": \"$thermalLabel\",")
+        appendLine("  \"tokens_per_s\": ${"%.2f".format(java.util.Locale.US, measuredTokensPerSec)},")
+        appendLine("  \"ttft_ms\": ${"%.1f".format(java.util.Locale.US, measuredTtftMs)},")
+        appendLine("  \"kv_cache_tokens\": $cachedPrefixTokens,")
+        appendLine("  \"checks\": [")
+        checks.forEachIndexed { idx, c ->
+            val comma = if (idx < checks.lastIndex) "," else ""
+            val safeTitle = c.title.replace("\"", "\\\"")
+            appendLine("    { \"id\": \"${c.id}\", \"title\": \"$safeTitle\", \"passed\": ${c.passed}, \"latency_ms\": ${c.latencyMs} }$comma")
+        }
+        appendLine("  ]")
+        append("}")
+    }
 }
 
 object OnDeviceBenchmarkLab {

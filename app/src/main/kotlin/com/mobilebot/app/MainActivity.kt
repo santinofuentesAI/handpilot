@@ -614,6 +614,10 @@ private fun SystemHubScreen(
             }
 
             // Section 3: Seguridad
+            var benchReport by remember { mutableStateOf<com.mobilebot.agent.NeuralBenchReport?>(null) }
+            var benchCopied by remember { mutableStateOf(false) }
+            val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
+
             SettingsSectionGroup(title = "Seguridad y sistema") {
                 SettingsRowItem(
                     icon = Icons.Rounded.Shield,
@@ -621,6 +625,59 @@ private fun SystemHubScreen(
                     subtitle = "Permisos, sandbox offline y recibos SHA-256",
                     onClick = { destination = SettingsDestination.PRIVACY },
                 )
+                HorizontalDivider(thickness = 0.5.dp, color = MbColors.BorderSubtle, modifier = Modifier.padding(start = 56.dp))
+                SettingsRowItem(
+                    icon = Icons.Rounded.Memory,
+                    title = "Device Lab (Benchmark)",
+                    subtitle = if (benchReport != null) {
+                        "Grado ${benchReport!!.grade} · ${benchReport!!.passedCount}/${benchReport!!.totalCount} · ${if (benchReport!!.supportsDotProd) "ARM dotprod" else "CPU estándar"}"
+                    } else {
+                        "Mide RAM, CPU y defensas en tu cel (exportable a JSON)"
+                    },
+                    badgeText = benchReport?.grade,
+                    onClick = {
+                        benchReport = com.mobilebot.agent.OnDeviceBenchmarkLab.runDiagnostic(
+                            profile = profile,
+                            lastTokensPerSec = 0.0,
+                        )
+                        benchCopied = false
+                    },
+                )
+                benchReport?.let { rep ->
+                    HorizontalDivider(thickness = 0.5.dp, color = MbColors.BorderSubtle)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            "${rep.availableRamMb}/${rep.totalRamMb} MB libre · ${rep.cpuCores} núcleos",
+                            fontSize = 11.5.sp,
+                            color = MbColors.TextSecondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (benchCopied) MbColors.Success.copy(alpha = 0.16f) else MbColors.SurfaceElevated)
+                                .border(0.5.dp, if (benchCopied) MbColors.Success.copy(alpha = 0.45f) else MbColors.Border, RoundedCornerShape(999.dp))
+                                .mbClickable(pressedScale = 0.94f) {
+                                    clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(rep.toJson()))
+                                    benchCopied = true
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                if (benchCopied) "JSON copiado ✓" else "Copiar JSON",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (benchCopied) MbColors.Success else MbColors.TextPrimary,
+                            )
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.height(12.dp))
