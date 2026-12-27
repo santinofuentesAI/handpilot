@@ -13,8 +13,8 @@ android {
         applicationId = "com.mobilebot.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "0.1.24"
+        versionCode = 25
+        versionName = "0.1.25"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         val targetAbis = (project.findProperty("mobilebot.abis") as String?)
