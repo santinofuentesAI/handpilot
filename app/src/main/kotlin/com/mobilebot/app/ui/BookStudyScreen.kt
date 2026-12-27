@@ -66,6 +66,27 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
     val autoVaultRag by vm.autoVaultRagEnabled.collectAsState()
     val podcastTitle by vm.podcastTitle.collectAsState()
     val podcastPlaying by vm.podcastPlaying.collectAsState()
+    val bookFolders by vm.bookFolders.collectAsState()
+    val bookFolderMap by vm.bookFolderMap.collectAsState()
+
+    var activeFolderFilter by remember { mutableStateOf<String?>(null) }
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var newFolderName by remember { mutableStateOf("") }
+    var bookPendingFolderAssign by remember { mutableStateOf<IndexedBook?>(null) }
+
+    val imageToPdfPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            val label = activeFolderFilter ?: "Escaneo"
+            vm.createPdfFromImageUris(uris, title = label)
+        }
+    }
+
+    val visibleBooks = remember(books, activeFolderFilter, bookFolderMap) {
+        if (activeFolderFilter == null) books
+        else books.filter { bookFolderMap[it.id] == activeFolderFilter }
+    }
 
     var studyTab by remember { mutableIntStateOf(0) }
     var showAdvanced by remember { mutableStateOf(false) }
@@ -120,6 +141,77 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
         )
     }
 
+    if (showCreateFolderDialog) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { showCreateFolderDialog = false }) {
+            MbCard(containerColor = MbColors.SurfaceElevated) {
+                Text("Nueva carpeta", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                MbTextField(
+                    value = newFolderName,
+                    onValueChange = { newFolderName = it },
+                    placeholder = "Ej. Universidad, Trabajo, Contratos...",
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    MbSecondaryButton(
+                        text = "Cancelar",
+                        onClick = { showCreateFolderDialog = false },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MbPrimaryButton(
+                        text = "Crear",
+                        onClick = {
+                            if (newFolderName.isNotBlank()) {
+                                vm.createBookFolder(newFolderName)
+                                activeFolderFilter = newFolderName.trim()
+                                newFolderName = ""
+                            }
+                            showCreateFolderDialog = false
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+
+    bookPendingFolderAssign?.let { targetBook ->
+        androidx.compose.ui.window.Dialog(onDismissRequest = { bookPendingFolderAssign = null }) {
+            MbCard(containerColor = MbColors.SurfaceElevated) {
+                Text("Mover a carpeta", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                Text(targetBook.title, fontSize = 12.5.sp, color = MbColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        MbPillChip(
+                            text = "Sin carpeta",
+                            selected = bookFolderMap[targetBook.id] == null,
+                            onClick = {
+                                vm.assignBookToFolder(targetBook.id, null)
+                                bookPendingFolderAssign = null
+                            },
+                        )
+                    }
+                    items(bookFolders) { folder ->
+                        MbPillChip(
+                            text = folder,
+                            selected = bookFolderMap[targetBook.id] == folder,
+                            onClick = {
+                                vm.assignBookToFolder(targetBook.id, folder)
+                                bookPendingFolderAssign = null
+                            },
+                        )
+                    }
+                }
+                MbSecondaryButton(
+                    text = "+ Nueva carpeta",
+                    onClick = {
+                        bookPendingFolderAssign = null
+                        showCreateFolderDialog = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(MbColors.Bg).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -146,14 +238,20 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                     )
                 }
                 if (books.isNotEmpty()) {
-                    MbSecondaryButton(
-                        text = "+ Subir",
-                        onClick = {
-                            documentPicker.launch(
-                                arrayOf("application/pdf", "application/epub+zip", "text/plain", "text/markdown", "*/*")
-                            )
-                        },
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MbSecondaryButton(
+                            text = "Fotos→PDF",
+                            onClick = { imageToPdfPicker.launch(arrayOf("image/*")) },
+                        )
+                        MbSecondaryButton(
+                            text = "+ Subir",
+                            onClick = {
+                                documentPicker.launch(
+                                    arrayOf("application/pdf", "application/epub+zip", "text/plain", "text/markdown", "*/*")
+                                )
+                            },
+                        )
+                    }
                 } else {
                     MbBadge("100% Offline", MbColors.Success)
                 }
@@ -254,6 +352,42 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                             )
                             Text("Auto en chat", fontSize = 11.sp, color = MbColors.TextMuted)
                         }
+                    }
+                }
+            }
+        }
+
+        // Clean Folder / Collections strip (filter books & RAG by folder)
+        if (books.isNotEmpty() || bookFolders.isNotEmpty()) {
+            item {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    item {
+                        MbPillChip(
+                            text = "Todas (${books.size})",
+                            selected = activeFolderFilter == null,
+                            onClick = { activeFolderFilter = null },
+                        )
+                    }
+                    items(bookFolders) { folder ->
+                        val count = books.count { bookFolderMap[it.id] == folder }
+                        MbPillChip(
+                            text = "$folder ($count)",
+                            selected = activeFolderFilter == folder,
+                            onClick = {
+                                activeFolderFilter = if (activeFolderFilter == folder) null else folder
+                            },
+                        )
+                    }
+                    item {
+                        MbPillChip(
+                            text = "+ Carpeta",
+                            selected = false,
+                            onClick = { showCreateFolderDialog = true },
+                        )
                     }
                 }
             }
@@ -431,8 +565,9 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                     )
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        books.forEach { book ->
+                        visibleBooks.forEach { book ->
                             val checked = book.id in selectedBookIds
+                            val assignedFolder = bookFolderMap[book.id]
                             Column(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier
@@ -461,7 +596,8 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            "${book.totalPages} págs · ${book.format}",
+                                            if (assignedFolder != null) "${book.totalPages} págs · ${book.format} · $assignedFolder"
+                                            else "${book.totalPages} págs · ${book.format}",
                                             fontSize = 11.5.sp,
                                             color = MbColors.TextMuted,
                                         )
@@ -505,6 +641,11 @@ fun BookStudyScreen(vm: MobileBotViewModel) {
                                         onClick = { vm.toggleBookSelection(book.id) },
                                     )
                                     val isThisPlaying = podcastPlaying && podcastTitle == book.title
+                                    MbPillChip(
+                                        text = assignedFolder ?: "Carpeta",
+                                        selected = assignedFolder != null,
+                                        onClick = { bookPendingFolderAssign = book },
+                                    )
                                     MbPillChip(
                                         text = if (isThisPlaying) "Detener" else "Escuchar",
                                         selected = isThisPlaying,

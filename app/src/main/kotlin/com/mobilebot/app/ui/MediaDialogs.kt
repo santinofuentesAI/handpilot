@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,8 +14,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,13 +31,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -140,6 +149,8 @@ fun MbImagePreviewDialog(
 ) {
     var askDelete by remember { mutableStateOf(false) }
     var savedFeedback by remember { mutableStateOf(false) }
+    var scale by remember(file.absolutePath) { mutableFloatStateOf(1f) }
+    var offset by remember(file.absolutePath) { mutableStateOf(Offset.Zero) }
     val bmp = rememberAsyncImageBitmap(file)
     val sizeKb = remember(file.absolutePath, file.length()) {
         (file.length() / 1024L).coerceAtLeast(1L)
@@ -160,19 +171,24 @@ fun MbImagePreviewDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xF5000000))
-                .padding(horizontal = 16.dp, vertical = 20.dp),
+                .background(Color(0xFA050507))
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top bar with file info + close
+            // Top bar with file info + zoom reset + close
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.weight(1f)) {
@@ -185,31 +201,79 @@ fun MbImagePreviewDialog(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "$sizeKb KB · Local",
-                        fontSize = 12.sp,
+                        if (scale > 1.05f) "$sizeKb KB · Zoom ${"%.1f".format(scale)}× (doble toque para restablecer)"
+                        else "$sizeKb KB · Pellizca o doble toque para zoom",
+                        fontSize = 11.5.sp,
                         color = MbColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                }
+                if (scale > 1.05f) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MbColors.SurfaceElevated)
+                            .border(0.75.dp, MbColors.Border, RoundedCornerShape(999.dp))
+                            .mbClickable(pressedScale = 0.94f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Text("1×", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                    }
                 }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .background(MbColors.SurfaceElevated)
                         .border(0.75.dp, MbColors.Border, CircleShape)
                         .mbClickable(pressedScale = 0.92f, onClick = onDismiss),
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Cerrar vista previa", tint = MbColors.TextPrimary, modifier = Modifier.size(19.dp))
+                    Icon(Icons.Rounded.Close, contentDescription = "Cerrar vista previa", tint = MbColors.TextPrimary, modifier = Modifier.size(20.dp))
                 }
             }
 
-            // Full-frame centered image preview
+            // Pinch-to-zoom & pan image viewport
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(vertical = 16.dp),
+                    .padding(vertical = 14.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .clipToBounds()
+                    .pointerInput(file.absolutePath) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (scale > 1.2f) {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                } else {
+                                    scale = 2.5f
+                                }
+                            },
+                        )
+                    }
+                    .pointerInput(file.absolutePath) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val newScale = (scale * zoom).coerceIn(1f, 5f)
+                            scale = newScale
+                            offset = if (newScale > 1.02f) {
+                                val maxX = (size.width * (newScale - 1f)) / 2f
+                                val maxY = (size.height * (newScale - 1f)) / 2f
+                                Offset(
+                                    x = (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                    y = (offset.y + pan.y).coerceIn(-maxY, maxY),
+                                )
+                            } else {
+                                Offset.Zero
+                            }
+                        }
+                    },
             ) {
                 if (bmp != null) {
                     Image(
@@ -217,7 +281,12 @@ fun MbImagePreviewDialog(
                         contentDescription = file.name,
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(18.dp)),
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = offset.x
+                                translationY = offset.y
+                            },
                         contentScale = ContentScale.Fit,
                     )
                 } else {
@@ -225,55 +294,62 @@ fun MbImagePreviewDialog(
                 }
             }
 
-            // Clean bottom action bar
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // Clean, roomy bottom action bar — never cramped or covered by system bars
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 if (onSaveToGallery != null) {
                     MbPrimaryButton(
-                        text = if (savedFeedback) "Guardada ✓" else "Descargar",
-                        leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(16.dp)) },
+                        text = if (savedFeedback) "Guardada en Galería ✓" else "Descargar imagen",
+                        leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(17.dp)) },
                         onClick = {
                             onSaveToGallery()
                             savedFeedback = true
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                if (onSendToChat != null) {
-                    MbSecondaryButton(
-                        text = "Al chat",
-                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
-                        onClick = {
-                            onSendToChat()
-                            onDismiss()
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (onScanToPdf != null) {
-                    MbSecondaryButton(
-                        text = "OCR→PDF",
-                        leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
-                        onClick = {
-                            onScanToPdf()
-                            onDismiss()
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (onDelete != null) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF221114))
-                            .border(0.75.dp, MbColors.Danger.copy(alpha = 0.45f), CircleShape)
-                            .mbClickable(pressedScale = 0.92f) { askDelete = true },
+                if (onSendToChat != null || onScanToPdf != null || onDelete != null) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(Icons.Outlined.Delete, contentDescription = "Eliminar imagen", tint = MbColors.Danger, modifier = Modifier.size(19.dp))
+                        if (onSendToChat != null) {
+                            MbSecondaryButton(
+                                text = "Al chat",
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
+                                onClick = {
+                                    onSendToChat()
+                                    onDismiss()
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (onScanToPdf != null) {
+                            MbSecondaryButton(
+                                text = "A PDF",
+                                leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = MbColors.TextPrimary, modifier = Modifier.size(15.dp)) },
+                                onClick = {
+                                    onScanToPdf()
+                                    onDismiss()
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (onDelete != null) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF221114))
+                                    .border(0.75.dp, MbColors.Danger.copy(alpha = 0.45f), CircleShape)
+                                    .mbClickable(pressedScale = 0.92f) { askDelete = true },
+                            ) {
+                                Icon(Icons.Outlined.Delete, contentDescription = "Eliminar imagen", tint = MbColors.Danger, modifier = Modifier.size(19.dp))
+                            }
+                        }
                     }
                 }
             }

@@ -3976,9 +3976,11 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
             _sa3Downloading.value = true
             sa3ModelsDir.mkdirs()
             val client = okhttp3.OkHttpClient.Builder()
+                .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
                 .followRedirects(true)
                 .followSslRedirects(true)
-                .connectTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
                 .readTimeout(180, java.util.concurrent.TimeUnit.SECONDS)
                 .build()
             runCatching {
@@ -3987,40 +3989,71 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                     if (dest.isFile && dest.length() >= minBytes) return@forEachIndexed
                     if (dest.exists()) dest.delete()
                     val tmp = File(sa3ModelsDir, "$name.part")
-                    if (tmp.exists()) tmp.delete()
-                    _sa3Status.value = "Descargando (${idx + 1}/5)..."
-                    val req = okhttp3.Request.Builder().url(url).header("User-Agent", "HandPilot/1.0").build()
-                    client.newCall(req).execute().use { resp ->
-                        require(resp.isSuccessful) { "Error HTTP ${resp.code} al descargar $name" }
-                        val body = resp.body ?: error("Respuesta vacía al descargar $name")
-                        val expectedLen = body.contentLength()
-                        var downloaded = 0L
-                        var lastReport = 0L
-                        body.byteStream().use { input ->
-                            tmp.outputStream().use { out ->
-                                val buf = ByteArray(64 * 1024)
-                                while (true) {
-                                    val n = input.read(buf)
-                                    if (n < 0) break
-                                    out.write(buf, 0, n)
-                                    downloaded += n
-                                    if (downloaded - lastReport >= 2_000_000L) {
-                                        lastReport = downloaded
-                                        val mb = downloaded / (1024 * 1024)
-                                        val totalMb = if (expectedLen > 0) " / ${expectedLen / (1024 * 1024)} MB" else ""
-                                        _sa3Status.value = "Descargando (${idx + 1}/5): $mb MB$totalMb"
+                    var lastErr: Throwable? = null
+                    var succeeded = false
+
+                    for (attempt in 1..3) {
+                        val existingBytes = if (tmp.isFile) tmp.length() else 0L
+                        val reqBuilder = okhttp3.Request.Builder()
+                            .url(url)
+                            .header("User-Agent", "HandPilot/1.0")
+                        if (existingBytes > 0L) {
+                            reqBuilder.header("Range", "bytes=$existingBytes-")
+                        }
+                        try {
+                            client.newCall(reqBuilder.build()).execute().use { resp ->
+                                if (resp.code == 416 && tmp.isFile && tmp.length() >= minBytes) {
+                                    succeeded = true
+                                    return@use
+                                }
+                                require(resp.isSuccessful) { "Error HTTP ${resp.code} al descargar $name" }
+                                val body = resp.body ?: error("Respuesta vacía al descargar $name")
+                                val isPartial = resp.code == 206 && existingBytes > 0L
+                                val contentLen = body.contentLength()
+                                val expectedTotal = if (contentLen > 0L) {
+                                    if (isPartial) existingBytes + contentLen else contentLen
+                                } else {
+                                    -1L
+                                }
+                                var downloaded = if (isPartial) existingBytes else 0L
+                                var lastReport = downloaded
+                                body.byteStream().use { input ->
+                                    java.io.FileOutputStream(tmp, isPartial).use { out ->
+                                        val buf = ByteArray(64 * 1024)
+                                        while (true) {
+                                            val n = input.read(buf)
+                                            if (n < 0) break
+                                            out.write(buf, 0, n)
+                                            downloaded += n
+                                            if (downloaded - lastReport >= 2_000_000L) {
+                                                lastReport = downloaded
+                                                val mb = downloaded / (1024 * 1024)
+                                                val totalMb = if (expectedTotal > 0) " / ${expectedTotal / (1024 * 1024)} MB" else ""
+                                                _sa3Status.value = "Descargando (${idx + 1}/5): $mb MB$totalMb"
+                                            }
+                                        }
                                     }
                                 }
+                                if (expectedTotal > 0L && tmp.length() != expectedTotal) {
+                                    error("Descarga incompleta de $name (${tmp.length()} != $expectedTotal bytes)")
+                                }
+                                require(tmp.length() >= minBytes) { "Archivo descargado incompleto: $name" }
+                                succeeded = true
+                            }
+                            if (succeeded) break
+                        } catch (t: Throwable) {
+                            lastErr = t
+                            if (attempt < 3) {
+                                _sa3Status.value = "Reintentando (${idx + 1}/5) intento ${attempt + 1}/3..."
+                                kotlinx.coroutines.delay(1500L)
                             }
                         }
-                        if (expectedLen > 0L && tmp.length() != expectedLen) {
-                            tmp.delete()
-                            error("Descarga incompleta de $name (${tmp.length()} != $expectedLen bytes)")
-                        }
-                        require(tmp.length() >= minBytes) { "Archivo descargado incompleto: $name" }
-                        if (dest.exists()) dest.delete()
-                        check(tmp.renameTo(dest)) { "No se pudo guardar $name" }
                     }
+                    if (!succeeded) {
+                        throw lastErr ?: IllegalStateException("No se pudo descargar $name")
+                    }
+                    if (dest.exists()) dest.delete()
+                    check(tmp.renameTo(dest)) { "No se pudo guardar $name" }
                 }
             }.fold(
                 onSuccess = {
@@ -4209,6 +4242,155 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
             temperature = profile.factualTemperature.toDouble(),
             maxTokens = profile.maxOutputTokens,
         )
+    }
+
+    // =========================================================================
+    // Book Folders / Collections + Images-to-PDF Exporter (Biblioteca)
+    // =========================================================================
+    private val folderPrefs by lazy {
+        getApplication<Application>().getSharedPreferences("handpilot_book_folders", android.content.Context.MODE_PRIVATE)
+    }
+    private val _bookFolders = MutableStateFlow(loadBookFoldersFromPrefs())
+    val bookFolders: StateFlow<List<String>> = _bookFolders.asStateFlow()
+
+    private val _bookFolderMap = MutableStateFlow(loadBookFolderMapFromPrefs())
+    val bookFolderMap: StateFlow<Map<String, String>> = _bookFolderMap.asStateFlow()
+
+    private fun loadBookFoldersFromPrefs(): List<String> {
+        val raw = folderPrefs.getStringSet("folders", emptySet()).orEmpty()
+        return raw.sorted()
+    }
+
+    private fun loadBookFolderMapFromPrefs(): Map<String, String> {
+        val out = mutableMapOf<String, String>()
+        folderPrefs.all.forEach { (k, v) ->
+            if (k.startsWith("map_") && v is String && v.isNotBlank()) {
+                out[k.removePrefix("map_")] = v
+            }
+        }
+        return out
+    }
+
+    fun createBookFolder(name: String) {
+        val clean = name.trim().take(28)
+        if (clean.isBlank()) return
+        val updated = (_bookFolders.value + clean).distinct().sorted()
+        folderPrefs.edit().putStringSet("folders", updated.toSet()).apply()
+        _bookFolders.value = updated
+    }
+
+    fun assignBookToFolder(bookId: String, folderName: String?) {
+        val editor = folderPrefs.edit()
+        val updatedMap = _bookFolderMap.value.toMutableMap()
+        if (folderName.isNullOrBlank()) {
+            editor.remove("map_$bookId")
+            updatedMap.remove(bookId)
+        } else {
+            createBookFolder(folderName)
+            editor.putString("map_$bookId", folderName.trim())
+            updatedMap[bookId] = folderName.trim()
+        }
+        editor.apply()
+        _bookFolderMap.value = updatedMap
+    }
+
+    fun deleteBookFolder(name: String) {
+        val updated = _bookFolders.value.filterNot { it == name }
+        val editor = folderPrefs.edit().putStringSet("folders", updated.toSet())
+        val updatedMap = _bookFolderMap.value.toMutableMap()
+        _bookFolderMap.value.filterValues { it == name }.keys.forEach { bid ->
+            editor.remove("map_$bid")
+            updatedMap.remove(bid)
+        }
+        editor.apply()
+        _bookFolders.value = updated
+        _bookFolderMap.value = updatedMap
+    }
+
+    fun createPdfFromImageUris(uris: List<Uri>, title: String = "Escaneo") {
+        if (uris.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _bookIngestStatus.value = "Creando PDF con ${uris.size} imagen(es)..."
+            try {
+                val app = getApplication<Application>()
+                val pdfDoc = android.graphics.pdf.PdfDocument()
+                val pageW = 595 // A4 width in pt
+                val pageH = 842 // A4 height in pt
+                val margin = 24f
+                var addedPages = 0
+
+                uris.forEachIndexed { idx, uri ->
+                    val bmp = app.contentResolver.openInputStream(uri)?.use { stream ->
+                        android.graphics.BitmapFactory.decodeStream(stream)
+                    } ?: return@forEachIndexed
+
+                    val pageInfo = android.graphics.pdf.PdfDocument.PageInfo.Builder(pageW, pageH, idx + 1).create()
+                    val page = pdfDoc.startPage(pageInfo)
+                    val canvas = page.canvas
+                    canvas.drawColor(android.graphics.Color.WHITE)
+
+                    val maxW = pageW - margin * 2f
+                    val maxH = pageH - margin * 2f
+                    val scale = minOf(maxW / bmp.width.toFloat(), maxH / bmp.height.toFloat())
+                    val drawW = bmp.width * scale
+                    val drawH = bmp.height * scale
+                    val left = (pageW - drawW) / 2f
+                    val top = (pageH - drawH) / 2f
+                    val destRect = android.graphics.RectF(left, top, left + drawW, top + drawH)
+                    canvas.drawBitmap(bmp, null, destRect, null)
+                    pdfDoc.finishPage(page)
+                    bmp.recycle()
+                    addedPages++
+                }
+
+                if (addedPages == 0) {
+                    pdfDoc.close()
+                    _bookIngestStatus.value = "No se pudo leer ninguna imagen seleccionada."
+                    return@launch
+                }
+
+                val safeSlug = title.trim()
+                    .lowercase()
+                    .replace(Regex("[^a-z0-9]+"), "_")
+                    .trim('_')
+                    .ifBlank { "escaneo" }
+                    .take(28)
+                val fileName = "${safeSlug}_${System.currentTimeMillis() / 1000}.pdf"
+                val outDir = File(c.workspaceDir, "pdfs").apply { mkdirs() }
+                val localPdf = File(outDir, fileName)
+                localPdf.outputStream().use { pdfDoc.writeTo(it) }
+                pdfDoc.close()
+
+                // Also export copy to public Downloads/HandPilot for instant user access
+                var exportedToDownloads = false
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    runCatching {
+                        val values = android.content.ContentValues().apply {
+                            put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
+                            put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/pdf")
+                            put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download/HandPilot")
+                        }
+                        val resolver = app.contentResolver
+                        val dlUri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        if (dlUri != null) {
+                            resolver.openOutputStream(dlUri)?.use { out ->
+                                localPdf.inputStream().use { inp -> inp.copyTo(out) }
+                            }
+                            exportedToDownloads = true
+                        }
+                    }
+                }
+                refreshWorkspace()
+                val kb = (localPdf.length() / 1024L).coerceAtLeast(1L)
+                _bookIngestStatus.value = if (exportedToDownloads) {
+                    "PDF listo ($addedPages pág. · $kb KB) en Descargas/HandPilot/$fileName"
+                } else {
+                    "PDF listo ($addedPages pág. · $kb KB) guardado en ${localPdf.name}"
+                }
+            } catch (t: Throwable) {
+                _bookIngestStatus.value = "Error creando PDF: ${t.message}"
+            }
+        }
     }
 
     // Android OS-Wide Share Sheet (ACTION_SEND) state
