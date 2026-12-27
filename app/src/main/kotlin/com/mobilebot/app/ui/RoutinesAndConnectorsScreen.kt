@@ -398,7 +398,7 @@ fun RoutinesAndConnectorsScreen(vm: MobileBotViewModel) {
                         MbCard(containerColor = MbColors.SurfaceElevated) {
                             MbSectionHeader(
                                 title = "Permisos opcionales de Android",
-                                subtitle = "MobileBot solo lee notificaciones, calendario o pantalla si tú lo activas. Toda acción sensible exige huella o aprobación.",
+                                subtitle = "HandPilot solo lee notificaciones, calendario o pantalla si tú lo activas. Toda acción sensible exige huella o aprobación.",
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 MbPrimaryButton(

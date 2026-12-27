@@ -44,7 +44,7 @@ class AgentForegroundService : Service() {
 
     private fun buildNotification(text: String): Notification =
         NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("MobileBot Activo")
+            .setContentTitle("HandPilot Activo")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setOngoing(true)

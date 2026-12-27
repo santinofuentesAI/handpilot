@@ -260,7 +260,7 @@ fun OnboardingScreen(
 
             if (isLast) {
                 MbPrimaryButton(
-                    text = "Empezar a usar MobileBot",
+                    text = "Empezar a usar HandPilot",
                     leadingIcon = { Icon(Icons.Rounded.Check, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(18.dp)) },
                     onClick = onFinish,
                     modifier = Modifier.fillMaxWidth(),

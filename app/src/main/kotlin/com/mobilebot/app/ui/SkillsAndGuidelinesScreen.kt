@@ -158,7 +158,7 @@ fun SkillsAndGuidelinesScreen(
                     MbBadge("${skills.count { it.enabled }} skills · ${guidelines.count { it.enabled }} reglas", MbColors.Success)
                 }
                 Text(
-                    "Enséñale a MobileBot tus propios pasos repetibles (Skills) y reglas fijas de comportamiento (Guidelines).",
+                    "Enséñale a HandPilot tus propios pasos repetibles (Skills) y reglas fijas de comportamiento (Guidelines).",
                     fontSize = 12.5.sp,
                     color = MbColors.TextSecondary,
                 )

@@ -70,24 +70,19 @@ fun CreateBotDialog(
         0xFFFF4D6D.toInt() to GlowConfig(doubleArrayOf(1.0, 0.88, 0.90), doubleArrayOf(0.95, 0.20, 0.36), doubleArrayOf(0.32, 0.04, 0.10), 0.82, GlowMode.BREATH),
         0xFFFFD166.toInt() to GlowConfig(doubleArrayOf(1.0, 0.98, 0.85), doubleArrayOf(0.96, 0.78, 0.25), doubleArrayOf(0.35, 0.22, 0.04), 0.80, GlowMode.HALO),
     )
-    val shapes = remember(avatarConfig) {
+    val shapes = remember {
         listOf(
-            "sphere" to "Esfera",
-            "squircle" to "Squircle",
-            "gem" to "Gema",
-            "hex" to "Hexágono",
-            "cloud" to "Nube",
-            "starFlower" to "Flor",
-            "heartChubby" to "Corazón",
-            "shield" to "Escudo",
-        ).filter { it.first in avatarConfig.shapeNames }
+            "pixel_pingu" to "Pingu",
+            "pixel_axo" to "Axo",
+            "pixel_kinoko" to "Kinoko",
+        )
     }
 
     var name by remember { mutableStateOf("") }
     var role by remember { mutableStateOf("Asistente Personal") }
     var prompt by remember { mutableStateOf("Eres un asistente personal claro, preciso y útil en español.") }
     var selectedColorIdx by remember { mutableIntStateOf(0) }
-    var selectedShape by remember { mutableStateOf(shapes.firstOrNull()?.first ?: "sphere") }
+    var selectedShape by remember { mutableStateOf("pixel_pingu") }
 
     val (accentArgb, glowCfg) = paletteOptions[selectedColorIdx]
     val previewTheme = BotAvatarTheme(shapeName = selectedShape, glow = glowCfg, accentArgb = accentArgb)

@@ -233,7 +233,7 @@ object AndroidCalendarReader {
         durationMinutes: Int = 60,
         whenLabel: String = "",
     ): Pair<Boolean, String> {
-        val safeTitle = title.trim().ifBlank { "Evento MobileBot" }
+        val safeTitle = title.trim().ifBlank { "Evento HandPilot" }
         val safeDuration = durationMinutes.coerceIn(15, 480)
         val endMs = startEpochMs + safeDuration * 60_000L
         val displayTime = whenLabel.ifBlank {
@@ -245,7 +245,7 @@ object AndroidCalendarReader {
                 putExtra(CalendarContract.Events.TITLE, safeTitle)
                 putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startEpochMs)
                 putExtra(CalendarContract.EXTRA_EVENT_END_TIME, endMs)
-                putExtra(CalendarContract.Events.DESCRIPTION, "Creado desde MobileBot (100% local)")
+                putExtra(CalendarContract.Events.DESCRIPTION, "Creado desde HandPilot (100% local)")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)

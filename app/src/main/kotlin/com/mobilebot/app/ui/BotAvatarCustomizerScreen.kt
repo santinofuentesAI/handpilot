@@ -462,7 +462,7 @@ fun BotAvatarCustomizerScreen(
                         Text("Aplicar Silueta Generada")
                     }
                     OutlinedButton(onClick = {
-                        vm.updateBotTheme(selectedBot.id, theme.copy(shapeName = "sphere", customShape = null))
+                        vm.updateBotTheme(selectedBot.id, theme.copy(shapeName = "pixel_pingu", customShape = null))
                     }) {
                         Text("Resetear Esfera")
                     }

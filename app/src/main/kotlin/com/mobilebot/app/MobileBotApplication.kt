@@ -590,7 +590,7 @@ class AppContainer(val app: Application) {
             )
 
             override suspend fun execute(args: JsonObject): ToolExecutionResult {
-                val title = args["title"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { "Recordatorio MobileBot" }
+                val title = args["title"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { "Recordatorio HandPilot" }
                 val minutes = (args["minutes"]?.jsonPrimitive?.content?.toLongOrNull() ?: 15L).coerceIn(1L, 10_080L)
                 val triggerAtMs = System.currentTimeMillis() + minutes * 60_000L
                 val specItem = RoutineSpec(
@@ -658,7 +658,7 @@ class AppContainer(val app: Application) {
             )
 
             override suspend fun execute(args: JsonObject): ToolExecutionResult {
-                val title = args["title"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { "Presentación MobileBot" }
+                val title = args["title"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { "Presentación HandPilot" }
                 val rawPoints = args["points"]?.jsonPrimitive?.content?.trim().orEmpty()
                 val items = rawPoints
                     .split(Regex("[\\n;,]+"))
@@ -676,7 +676,7 @@ class AppContainer(val app: Application) {
                         SlidePage(
                             title = title,
                             bullets = listOf(
-                                "Presentación generada 100% offline con MobileBot",
+                                "Presentación generada 100% offline con HandPilot",
                                 "Temas incluidos: ${items.size}",
                             ),
                         )

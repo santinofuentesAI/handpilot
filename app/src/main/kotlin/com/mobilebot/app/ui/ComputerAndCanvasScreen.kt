@@ -265,7 +265,7 @@ private fun WorkspaceFilesTab(vm: MobileBotViewModel) {
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                 )
-                Button(onClick = { vm.saveWorkspaceFileEdit(newFileName, "# Nota creada en MobileBot\n") }) {
+                Button(onClick = { vm.saveWorkspaceFileEdit(newFileName, "# Nota creada en HandPilot\n") }) {
                     Text("Crear")
                 }
             }
@@ -491,7 +491,7 @@ private fun LiveBrowserTab(vm: MobileBotViewModel) {
 @Composable
 private fun CanvasSlidesTab(vm: MobileBotViewModel) {
     val feedback by vm.slidesFeedback.collectAsState()
-    var title by remember { mutableStateOf("Resumen MobileBot") }
+    var title by remember { mutableStateOf("Resumen HandPilot") }
     var bullets by remember {
         mutableStateOf(
             "Inferencia local 4GB RAM\nAvatares procedurales 202KB\nRAG local con citas de PDF\n---\nMotores Preinstalados\nChat & Imágenes 100% offline\nExportación dual PPTX y PDF"

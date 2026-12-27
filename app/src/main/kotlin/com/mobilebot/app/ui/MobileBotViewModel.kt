@@ -1146,7 +1146,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         val clean = content.trim()
         val relPath = "notas/nota_${System.currentTimeMillis()}.md"
         viewModelScope.launch(Dispatchers.IO) {
-            c.workspace.writeText(relPath, "# Nota guardada desde MobileBot\n\n$clean\n")
+            c.workspace.writeText(relPath, "# Nota guardada desde HandPilot\n\n$clean\n")
             refreshWorkspace()
             if (indexInRag) {
                 val file = c.workspace.resolveSafe(relPath)
@@ -1252,7 +1252,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "desconocida"
         val tps = lastTokensPerSec.value
         return buildString {
-            appendLine("MobileBot Diagnóstico Rápido")
+            appendLine("HandPilot Diagnóstico Rápido")
             appendLine("• Dispositivo: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} (Android ${android.os.Build.VERSION.RELEASE})")
             appendLine("• Procesador ABI: $abi · Núcleos: ${p.cpu.coreCount} · ARM dotprod: ${if (p.cpu.hasArmDotProd) "Sí (acelerado ✓)" else "Estándar"}")
             appendLine("• Memoria RAM: ${p.memory.totalRamMb} MB total (${p.memory.availableRamMb} MB libres) · Nivel: ${p.constraints.tier.name}")
@@ -1337,7 +1337,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteBot(botId: String) {
         if (botId == "mobile_bot" || bots.value.size <= 1) {
-            _botConfigFeedback.value = "El agente principal MobileBot no puede eliminarse."
+            _botConfigFeedback.value = "El agente principal HandPilot no puede eliminarse."
             return
         }
         val nextBots = bots.value.filterNot { it.id == botId }
@@ -1873,7 +1873,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun parseSlideDeck(title: String, bodyLines: String): List<SlidePage> {
-        val defaultTitle = title.ifBlank { "Presentación MobileBot" }
+        val defaultTitle = title.ifBlank { "Presentación HandPilot" }
         val sections = bodyLines.split(Regex("(?m)^---+$"))
             .map { sec -> sec.lines().map { it.trim() }.filter { it.isNotEmpty() } }
             .filter { it.isNotEmpty() }
@@ -1893,7 +1893,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
 
     fun exportDemoSlides(title: String, bodyLines: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val deckTitle = title.ifBlank { "Presentación MobileBot" }
+            val deckTitle = title.ifBlank { "Presentación HandPilot" }
             val slides = parseSlideDeck(deckTitle, bodyLines)
             val out = File(c.workspaceDir, "slides/deck_${System.currentTimeMillis()}.pptx")
             SlideDeckExporter.exportPptx(out, deckTitle, slides)
@@ -1904,7 +1904,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
 
     fun exportDemoPdfSlides(title: String, bodyLines: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val deckTitle = title.ifBlank { "Presentación MobileBot" }
+            val deckTitle = title.ifBlank { "Presentación HandPilot" }
             val slides = parseSlideDeck(deckTitle, bodyLines)
             val out = File(c.workspaceDir, "slides/deck_${System.currentTimeMillis()}.pdf")
             AndroidPdfSlideExporter.exportPdf(out, deckTitle, slides)
@@ -2590,7 +2590,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                             bullets = listOf(
                                 "Formato original: ${targetBook.format} (${targetBook.totalPages} págs/secciones)",
                                 "Fragmentos analizados offline: ${targetBook.chunkCount}",
-                                "Generado 100% en dispositivo con MobileBot RAG",
+                                "Generado 100% en dispositivo con HandPilot RAG",
                             ),
                         )
                     )
@@ -2645,7 +2645,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         triggerKeyword: String,
         alarmDelayMinutes: Long,
     ) {
-        val cleanName = name.trim().ifBlank { "Rutina MobileBot" }
+        val cleanName = name.trim().ifBlank { "Rutina HandPilot" }
         val cleanPrompt = prompt.trim().ifBlank { "Resume mis apuntes recientes." }
         val triggerAtMs = if (triggerType == RoutineTriggerType.EXACT_ALARM) {
             System.currentTimeMillis() + alarmDelayMinutes.coerceAtLeast(1L) * 60_000L
@@ -2804,12 +2804,12 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     "image/png"
                 }
-                val fileName = "MobileBot_${System.currentTimeMillis()}.${sourceFile.extension.ifBlank { "png" }}"
+                val fileName = "HandPilot_${System.currentTimeMillis()}.${sourceFile.extension.ifBlank { "png" }}"
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                     val values = android.content.ContentValues().apply {
                         put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, fileName)
                         put(android.provider.MediaStore.Images.Media.MIME_TYPE, mime)
-                        put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MobileBot")
+                        put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/HandPilot")
                         put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
                     }
                     val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
@@ -2820,7 +2820,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                     values.clear()
                     values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
                     resolver.update(uri, values, null, null)
-                    "Pictures/MobileBot/$fileName"
+                    "Pictures/HandPilot/$fileName"
                 } else {
                     val picturesDir = File(
                         android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_PICTURES),
@@ -2921,7 +2921,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                 ?: return@launch
             _bookIngestStatus.value = "Indexando guía de demostración..."
             runCatching {
-                c.bookRag.ingestBook(file, scopeId = "global", titleOverride = "Guía Rápida MobileBot")
+                c.bookRag.ingestBook(file, scopeId = "global", titleOverride = "Guía Rápida HandPilot")
             }.fold(
                 onSuccess = { indexed ->
                     _bookIngestStatus.value = "Guía lista offline: '${indexed.title}' (${indexed.totalPages} págs · ${indexed.chunkCount} fragmentos)"
@@ -4560,7 +4560,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
             role = bot.role,
             systemPrompt = bot.systemPrompt,
             avatarSeed = bot.avatarSeed,
-            avatarShape = theme?.shapeName ?: "sphere",
+            avatarShape = theme?.shapeName ?: "pixel_pingu",
             allowedTools = bot.allowedTools?.toList().orEmpty(),
             learnedRules = rules,
         )

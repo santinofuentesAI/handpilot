@@ -41,7 +41,7 @@ data class BotProfile(
     val brainConfig: BotBrainConfig = BotBrainConfig(),
     val policyConfig: BotPolicyConfig = BotPolicyConfig(botId = id),
     val allowedTools: Set<String>? = null,
-    val avatarShape: String = "sphere",
+    val avatarShape: String = "pixel_pingu",
     val avatarSeed: Int = 1,
     val accentArgb: Int = 0xFF4F7CFF.toInt(),
 )

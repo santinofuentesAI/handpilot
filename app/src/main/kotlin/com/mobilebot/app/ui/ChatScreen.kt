@@ -374,7 +374,7 @@ fun ChatScreen(
             onDismiss = { previewImageFile = null },
             onSaveToGallery = {
                 vm.saveImageToDeviceGallery(imgFile)
-                actionFeedback = "Guardada en Pictures/MobileBot"
+                actionFeedback = "Guardada en Pictures/HandPilot"
             },
             onScanToPdf = {
                 vm.scanPhotoToPdf(imgFile) { status -> actionFeedback = status }
@@ -1589,7 +1589,7 @@ fun ChatScreen(
                                     onOpenImage = { previewImageFile = it },
                                     onDownloadImage = { imgFile ->
                                         vm.saveImageToDeviceGallery(imgFile)
-                                        actionFeedback = "Imagen descargada en Pictures/MobileBot"
+                                        actionFeedback = "Imagen descargada en Pictures/HandPilot"
                                     },
                                     onOpenDocument = openAttachmentDoc,
                                     onDownloadDocument = { docFile ->
