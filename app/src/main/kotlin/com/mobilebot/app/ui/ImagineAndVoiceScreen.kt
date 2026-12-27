@@ -576,27 +576,177 @@ fun ImagineAndVoiceScreen(
                     )
                 }
                 musicFile?.takeIf { it.isFile }?.let { wav ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        MbPrimaryButton(
-                            text = if (isPlaying) "Detener" else "Reproducir WAV",
-                            onClick = {
-                                runCatching {
-                                    if (isPlaying) {
-                                        mediaPlayer.stop()
-                                        mediaPlayer.reset()
-                                        isPlaying = false
-                                    } else {
-                                        mediaPlayer.reset()
-                                        mediaPlayer.setDataSource(wav.absolutePath)
-                                        mediaPlayer.setOnCompletionListener { isPlaying = false }
-                                        mediaPlayer.prepare()
-                                        mediaPlayer.start()
-                                        isPlaying = true
-                                    }
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    var currentPosMs by remember(wav.absolutePath) { mutableIntStateOf(0) }
+                    var totalDurMs by remember(wav.absolutePath) { mutableIntStateOf(musicDuration * 1000) }
+                    var isPrepared by remember(wav.absolutePath) { mutableStateOf(false) }
+                    var playError by remember(wav.absolutePath) { mutableStateOf<String?>(null) }
+                    var savedNotice by remember(wav.absolutePath) { mutableStateOf<String?>(null) }
+
+                    LaunchedEffect(isPlaying, wav.absolutePath) {
+                        while (isPlaying) {
+                            runCatching {
+                                if (mediaPlayer.isPlaying) {
+                                    currentPosMs = mediaPlayer.currentPosition
+                                    if (mediaPlayer.duration > 0) totalDurMs = mediaPlayer.duration
+                                }
+                            }
+                            delay(150L)
+                        }
+                    }
+
+                    fun fmtMs(ms: Int): String {
+                        val s = (ms / 1000).coerceAtLeast(0)
+                        return "%02d:%02d".format(s / 60, s % 60)
+                    }
+
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MbColors.SurfaceElevated)
+                            .border(0.75.dp, MbColors.Border, RoundedCornerShape(14.dp))
+                            .padding(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    wav.name,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MbColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    "${wav.length() / 1024} KB · 44.1 kHz WAV",
+                                    fontSize = 11.sp,
+                                    color = MbColors.TextMuted,
+                                )
+                            }
+                            Text(
+                                "${fmtMs(currentPosMs)} / ${fmtMs(totalDurMs)}",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MbColors.TextSecondary,
+                            )
+                        }
+
+                        Slider(
+                            value = if (totalDurMs > 0) (currentPosMs.toFloat() / totalDurMs.toFloat()).coerceIn(0f, 1f) else 0f,
+                            onValueChange = { frac ->
+                                val target = (frac * totalDurMs).toInt()
+                                currentPosMs = target
+                                if (isPrepared) {
+                                    runCatching { mediaPlayer.seekTo(target) }
                                 }
                             },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                         )
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            MbPrimaryButton(
+                                text = if (isPlaying) "Pausar" else if (isPrepared && currentPosMs > 0) "Seguir" else "Reproducir",
+                                onClick = {
+                                    playError = null
+                                    runCatching {
+                                        if (isPlaying) {
+                                            mediaPlayer.pause()
+                                            isPlaying = false
+                                        } else {
+                                            if (!isPrepared) {
+                                                mediaPlayer.reset()
+                                                mediaPlayer.setAudioAttributes(
+                                                    android.media.AudioAttributes.Builder()
+                                                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                                                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                                        .build()
+                                                )
+                                                mediaPlayer.setDataSource(wav.absolutePath)
+                                                mediaPlayer.setOnCompletionListener {
+                                                    isPlaying = false
+                                                    currentPosMs = 0
+                                                    runCatching { mediaPlayer.seekTo(0) }
+                                                }
+                                                mediaPlayer.setOnErrorListener { _, what, extra ->
+                                                    isPlaying = false
+                                                    isPrepared = false
+                                                    playError = "Error de reproducción ($what/$extra)"
+                                                    true
+                                                }
+                                                mediaPlayer.prepare()
+                                                totalDurMs = mediaPlayer.duration.coerceAtLeast(1000)
+                                                isPrepared = true
+                                            }
+                                            mediaPlayer.start()
+                                            isPlaying = true
+                                        }
+                                    }.onFailure { err ->
+                                        isPlaying = false
+                                        isPrepared = false
+                                        playError = "No se pudo reproducir: ${err.message}"
+                                    }
+                                },
+                                modifier = Modifier.weight(1.3f),
+                            )
+                            MbSecondaryButton(
+                                text = "Detener",
+                                onClick = {
+                                    runCatching {
+                                        if (mediaPlayer.isPlaying) mediaPlayer.stop()
+                                        mediaPlayer.reset()
+                                    }
+                                    isPlaying = false
+                                    isPrepared = false
+                                    currentPosMs = 0
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            MbSecondaryButton(
+                                text = if (savedNotice != null) "Guardado ✓" else "Guardar WAV",
+                                onClick = {
+                                    val saved = runCatching {
+                                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                                            val vals = android.content.ContentValues().apply {
+                                                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, wav.name)
+                                                put(android.provider.MediaStore.Downloads.MIME_TYPE, "audio/wav")
+                                                put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download/HandPilot")
+                                            }
+                                            val uri = ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, vals)
+                                            if (uri != null) {
+                                                ctx.contentResolver.openOutputStream(uri)?.use { out ->
+                                                    wav.inputStream().use { inp -> inp.copyTo(out) }
+                                                }
+                                                "Descargas/HandPilot/${wav.name}"
+                                            } else null
+                                        } else null
+                                    }.getOrNull()
+                                    savedNotice = saved ?: "Guardado en app"
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+
+                        playError?.let { msg ->
+                            Text(msg, fontSize = 11.5.sp, color = MbColors.Danger)
+                        }
+                        savedNotice?.let { msg ->
+                            Text("Exportado en $msg", fontSize = 11.5.sp, color = MbColors.Success)
+                        }
                     }
                 }
             }
