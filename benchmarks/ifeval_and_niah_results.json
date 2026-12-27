@@ -1,0 +1,118 @@
+{
+  "benchmark": "ifeval_lite_and_niah_1.5k",
+  "llama_server": "llama-server",
+  "results": [
+    {
+      "model": "LFM2 350M",
+      "file": "LFM2-350M-Q4_K_M.gguf",
+      "sha256": "15ded463c01b6b6f6fe6a5f8ea6b87902aef9f7191bcc9c110c5591fe2f69282",
+      "ifeval_passed": 6,
+      "ifeval_total": 10,
+      "ifeval_pct": 60.0,
+      "ifeval_details": {
+        "json_keys": true,
+        "three_bullets": true,
+        "single_word_yes": true,
+        "uppercase_only": false,
+        "word_limit_12": true,
+        "csv_line": false,
+        "starts_with_tag": false,
+        "ends_with_done": false,
+        "no_digits": true,
+        "json_array_3": true
+      },
+      "niah_passed": 3,
+      "niah_total": 3,
+      "niah_pct": 100.0,
+      "niah_details": {
+        "start": true,
+        "middle": true,
+        "end": true
+      }
+    },
+    {
+      "model": "Qwen3 0.6B",
+      "file": "Qwen3-0.6B-Q4_K_M.gguf",
+      "sha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+      "ifeval_passed": 6,
+      "ifeval_total": 10,
+      "ifeval_pct": 60.0,
+      "ifeval_details": {
+        "json_keys": true,
+        "three_bullets": true,
+        "single_word_yes": false,
+        "uppercase_only": true,
+        "word_limit_12": false,
+        "csv_line": false,
+        "starts_with_tag": true,
+        "ends_with_done": false,
+        "no_digits": true,
+        "json_array_3": true
+      },
+      "niah_passed": 0,
+      "niah_total": 3,
+      "niah_pct": 0.0,
+      "niah_details": {
+        "start": false,
+        "middle": false,
+        "end": false
+      }
+    },
+    {
+      "model": "LFM2.5 1.2B",
+      "file": "LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
+      "sha256": "856aeee6d85ac684b1db8dee48795b44fc06731ecda03aee36ece682413a9b9a",
+      "ifeval_passed": 7,
+      "ifeval_total": 10,
+      "ifeval_pct": 70.0,
+      "ifeval_details": {
+        "json_keys": true,
+        "three_bullets": true,
+        "single_word_yes": false,
+        "uppercase_only": true,
+        "word_limit_12": true,
+        "csv_line": true,
+        "starts_with_tag": false,
+        "ends_with_done": false,
+        "no_digits": true,
+        "json_array_3": true
+      },
+      "niah_passed": 3,
+      "niah_total": 3,
+      "niah_pct": 100.0,
+      "niah_details": {
+        "start": true,
+        "middle": true,
+        "end": true
+      }
+    },
+    {
+      "model": "Qwen3.5 2B",
+      "file": "Qwen3.5-2B-Q4_K_M.gguf",
+      "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+      "ifeval_passed": 0,
+      "ifeval_total": 10,
+      "ifeval_pct": 0.0,
+      "ifeval_details": {
+        "json_keys": false,
+        "three_bullets": false,
+        "single_word_yes": false,
+        "uppercase_only": false,
+        "word_limit_12": false,
+        "csv_line": false,
+        "starts_with_tag": false,
+        "ends_with_done": false,
+        "no_digits": false,
+        "json_array_3": false
+      },
+      "niah_passed": 0,
+      "niah_total": 3,
+      "niah_pct": 0.0,
+      "niah_details": {
+        "start": false,
+        "middle": false,
+        "end": false
+      }
+    }
+  ]
+}

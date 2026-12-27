@@ -66,7 +66,23 @@ Resultados reales generados por suites JVM reproducibles en el repositorio. Los 
 
 ---
 
-## 5. Matriz de Hardware en Android Real (Pendiente de corrida en dispositivo físico)
+## 5. IFEval-lite (Formato estricto ES) + Needle-in-a-Haystack (`1.5k`)
+- **Script:** [`benchmarks/run_ifeval_and_niah_benchmark.py`](../benchmarks/run_ifeval_and_niah_benchmark.py)
+- **JSON:** [`benchmarks/ifeval_and_niah_results.json`](../benchmarks/ifeval_and_niah_results.json)
+- **Motor:** `llama-server` CPU AVX2 (`cb295bf`, `-ngl 0 -c 3072 -t 6`, `temperature=0`)
+
+| Modelo | IFEval-lite (10 reglas ES) | NIAH 1.5k (`start / mid / end`) |
+|---|---:|---:|
+| **`LFM2 350M`** | **`6/10` (60.0%)** | **`3/3` (100.0%)** |
+| **`Qwen3 0.6B`** | **`6/10` (60.0%)** | `0/3` (0.0%)* |
+| **`LFM2.5 1.2B`** | **`7/10` (70.0%)** | **`3/3` (100.0%)** |
+| **`Qwen3.5 2B`** | `0/10` (0.0%)* | `0/3` (0.0%)* |
+
+> \*`Qwen3 0.6B` y `Qwen3.5 2B` abren `<think>` y agotan el presupuesto de salida (`96–160` tokens) antes de emitir la respuesta final cuando `enable_thinking` no está desactivado en el template. En cambio, **`LFM2.5 1.2B`** y **`LFM2 350M`** responden directo y clavan **`3/3` en `NIAH 1.5k`**.
+
+---
+
+## 6. Matriz de Hardware en Android Real (Pendiente de corrida en dispositivo físico)
 
 Plantilla para completar usando `OnDeviceBenchmarkLab` sobre un teléfono real (4–8 GB RAM) registrando el SHA-256 exacto de cada GGUF:
 
