@@ -916,10 +916,30 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
 
-                val effectivePrompt = if (attachments.isEmpty() && MicroAppBuilder.isMicroAppRequest(promptToSend)) {
-                    promptToSend + MicroAppBuilder.buildCustomMicroAppPromptHint()
+                val isMicroAppTurn = attachments.isEmpty() && MicroAppBuilder.isMicroAppRequest(promptToSend)
+                val preTurnVaultRag = if (
+                    c.autoVaultRagEnabled &&
+                    !isMicroAppTurn &&
+                    c.memoryEngine.chunks.value.isNotEmpty()
+                ) {
+                    com.mobilebot.ecosystem.DocumentVaultIndexer.buildAutoChatVaultContext(
+                        memoryEngine = c.memoryEngine,
+                        query = promptToSend,
+                        selectedBookIds = _selectedBookIds.value,
+                    )
                 } else {
-                    promptToSend
+                    null
+                }
+
+                val effectivePrompt = buildString {
+                    if (preTurnVaultRag != null) {
+                        appendLine(preTurnVaultRag.systemBlock)
+                        appendLine()
+                    }
+                    append(promptToSend)
+                    if (isMicroAppTurn) {
+                        append(MicroAppBuilder.buildCustomMicroAppPromptHint())
+                    }
                 }
 
                 val botMap = bots.value.associateBy { it.id }
@@ -951,19 +971,10 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                             } else {
                                 reply.cardType
                             }
-                            val baseContent = if (c.autoVaultRagEnabled && c.memoryEngine.chunks.value.isNotEmpty() && !reply.content.contains("Fuentes Bóveda") && !MicroAppBuilder.isMicroAppRequest(promptToSend)) {
-                                val ragInj = com.mobilebot.ecosystem.DocumentVaultIndexer.buildAutoChatVaultContext(
-                                    memoryEngine = c.memoryEngine,
-                                    query = promptToSend,
-                                    selectedBookIds = _selectedBookIds.value,
-                                )
-                                if (ragInj != null && ragInj.citations.isNotEmpty()) {
-                                    val refs = ragInj.citations.distinctBy { "${it.bookTitle}:${it.pageLabel}" }
-                                        .joinToString(" · ") { "[${it.bookTitle}${if (it.pageLabel.isNotBlank()) " · ${it.pageLabel}" else ""}]" }
-                                    "${reply.content.trimEnd()}\n\n📚 Fuentes Bóveda RAG: $refs"
-                                } else {
-                                    reply.content
-                                }
+                            val baseContent = if (preTurnVaultRag != null && preTurnVaultRag.citations.isNotEmpty() && !reply.content.contains("Fuentes Bóveda")) {
+                                val refs = preTurnVaultRag.citations.distinctBy { "${it.bookTitle}:${it.pageLabel}" }
+                                    .joinToString(" · ") { "[${it.bookTitle}${if (it.pageLabel.isNotBlank()) " · ${it.pageLabel}" else ""}]" }
+                                "${reply.content.trimEnd()}\n\n📚 Fuentes Bóveda RAG: $refs"
                             } else {
                                 reply.content
                             }

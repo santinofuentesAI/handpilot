@@ -81,7 +81,7 @@ object DocumentVaultIndexer {
         scopeId: String = "global",
         selectedBookIds: Set<String> = emptySet(),
         topK: Int = 3,
-        minScore: Double = 0.08,
+        minScore: Double = 0.18,
         maxChars: Int = 1400,
     ): VaultContextInjection? {
         val clean = query.trim()
