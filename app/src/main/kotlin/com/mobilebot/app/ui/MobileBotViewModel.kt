@@ -398,6 +398,9 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         scope = viewModelScope,
         onRecognizedCommand = { spoken -> sendMessage(spoken) },
     )
+    private val _savedMicroApps = MutableStateFlow<List<SavedMicroApp>>(emptyList())
+    val savedMicroApps: StateFlow<List<SavedMicroApp>> = _savedMicroApps.asStateFlow()
+
     val voiceTelemetry: StateFlow<VoiceUiTelemetry> = voiceController.telemetry
 
     init {
@@ -3917,18 +3920,6 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     // 7. Generación de Música Offline (sa3.cpp + Stable Audio 3 Small-Music Q4_K_M)
     private val sa3ModelsDir: File get() = File(c.modelsDir, "sa3-small-music")
 
-    private val _sa3Installed = MutableStateFlow(checkSa3ModelsInstalled())
-    val sa3Installed: StateFlow<Boolean> = _sa3Installed.asStateFlow()
-
-    private val _sa3Downloading = MutableStateFlow(false)
-    val sa3Downloading: StateFlow<Boolean> = _sa3Downloading.asStateFlow()
-
-    private val _sa3Status = MutableStateFlow<String?>(null)
-    val sa3Status: StateFlow<String?> = _sa3Status.asStateFlow()
-
-    private val _generatedMusicFile = MutableStateFlow<File?>(null)
-    val generatedMusicFile: StateFlow<File?> = _generatedMusicFile.asStateFlow()
-
     private val sa3RequiredFiles: List<Triple<String, String, Long>> = listOf(
         Triple(
             "stable-audio-3-small-music-conditioner-v1.0-F32.gguf",
@@ -3956,6 +3947,18 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
             280_000_000L, // ~312 MB
         ),
     )
+
+    private val _sa3Installed = MutableStateFlow(checkSa3ModelsInstalled())
+    val sa3Installed: StateFlow<Boolean> = _sa3Installed.asStateFlow()
+
+    private val _sa3Downloading = MutableStateFlow(false)
+    val sa3Downloading: StateFlow<Boolean> = _sa3Downloading.asStateFlow()
+
+    private val _sa3Status = MutableStateFlow<String?>(null)
+    val sa3Status: StateFlow<String?> = _sa3Status.asStateFlow()
+
+    private val _generatedMusicFile = MutableStateFlow<File?>(null)
+    val generatedMusicFile: StateFlow<File?> = _generatedMusicFile.asStateFlow()
 
     private fun checkSa3ModelsInstalled(): Boolean {
         val dir = sa3ModelsDir
@@ -4137,8 +4140,6 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     private val microAppsDir: File get() = File(c.workspaceDir, "microapps")
-    private val _savedMicroApps = MutableStateFlow<List<SavedMicroApp>>(emptyList())
-    val savedMicroApps: StateFlow<List<SavedMicroApp>> = _savedMicroApps.asStateFlow()
 
     fun refreshSavedMicroApps() {
         runCatching {
