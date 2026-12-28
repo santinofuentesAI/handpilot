@@ -951,7 +951,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                             } else {
                                 reply.cardType
                             }
-                            val baseContent = if (c.autoVaultRagEnabled && c.memoryEngine.chunks.value.isNotEmpty() && !reply.content.contains("Fuentes Bóveda")) {
+                            val baseContent = if (c.autoVaultRagEnabled && c.memoryEngine.chunks.value.isNotEmpty() && !reply.content.contains("Fuentes Bóveda") && !MicroAppBuilder.isMicroAppRequest(promptToSend)) {
                                 val ragInj = com.mobilebot.ecosystem.DocumentVaultIndexer.buildAutoChatVaultContext(
                                     memoryEngine = c.memoryEngine,
                                     query = promptToSend,

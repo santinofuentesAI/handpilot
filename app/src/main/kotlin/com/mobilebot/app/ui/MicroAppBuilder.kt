@@ -14,12 +14,12 @@ object MicroAppBuilder {
     )
 
     private val microAppIntentRegex = Regex(
-        pattern = """\b(hazme|crea|crear|construye|construir|programa|programar|genera|generar|diseña|dame|ponme|quiero)\b.{0,45}\b(juego|videojuego|minijuego|game|snake|serpiente|culebrita|pong|tetris|gato|tic[\s-]?tac[\s-]?toe|tres\s+en\s+raya|calculadora|cron[oó]metro|temporizador|timer|pomodoro|tracker|checklist|todo\s*list|lista\s+de\s+tareas|notas|mini[\s-]?app|micro[\s-]?app|app\s+interactiva|html|conversor|simulador|flashcards|dado|dados|ruleta)\b""",
+        pattern = """\b(haz|hazme|haceme|hacer|crea|creame|crear|arma|armame|armar|construye|construyeme|construir|programa|programame|programar|genera|generame|generar|diseña|diseñame|dame|pon|ponme|quiero|jugar|juguemos|puedes|make|build|create|play|write)\b.{0,60}\b(juego|videojuego|minijuego|game|snake|serpiente|culebrita|pong|tetris|gato|tic[\s-]?tac[\s-]?toe|tres\s+en\s+raya|calculadora|calculator|cron[oó]metro|temporizador|timer|pomodoro|tracker|checklist|todo\s*list|lista\s+de\s+tareas|notas|mini[\s-]?app|micro[\s-]?app|app\s+interactiva|html|conversor|simulador|flashcards|dado|dados|ruleta)\b""",
         options = setOf(RegexOption.IGNORE_CASE),
     )
 
     private val directGameRegex = Regex(
-        pattern = """^\s*(snake|serpiente|culebrita|gato|tic[\s-]?tac[\s-]?toe|tres\s+en\s+raya|pomodoro|cron[oó]metro|calculadora)\s*[\?!\.]*\s*$""",
+        pattern = """^\s*(?:juego\s+(?:de\s+)?|mini[\s-]?app\s+(?:de\s+)?)?(snake|serpiente|culebrita|gato|tic[\s-]?tac[\s-]?toe|tres\s+en\s+raya|pomodoro|cron[oó]metro|temporizador|calculadora|checklist|todo\s*list)\s*[\?!\.]*\s*$""",
         options = setOf(RegexOption.IGNORE_CASE),
     )
 
