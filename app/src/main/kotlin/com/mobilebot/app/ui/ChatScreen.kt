@@ -850,25 +850,6 @@ fun ChatScreen(
                             .border(0.75.dp, MbColors.BorderSubtle, CircleShape)
                             .mbClickable(pressedScale = 0.94f) {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenBlockchainMode()
-                            },
-                    ) {
-                        Icon(
-                            Icons.Rounded.AccountBalanceWallet,
-                            contentDescription = "Stellar Wallet",
-                            tint = MbColors.TextPrimary,
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(MbColors.SurfaceElevated)
-                            .border(0.75.dp, MbColors.BorderSubtle, CircleShape)
-                            .mbClickable(pressedScale = 0.94f) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 val created = vm.createNewChatThread()
                                 actionFeedback = if (created) "Nueva conversación iniciada" else "Ya estás en un chat nuevo"
                             },
@@ -1465,11 +1446,11 @@ fun ChatScreen(
                 val showScrollToBottom by remember {
                     derivedStateOf { listState.canScrollForward }
                 }
-                LaunchedEffect(selectedBot.id, visibleMessages.size, isCurrentBotBusy, liveStreamingText.length / 40) {
+                LaunchedEffect(selectedBot.id, visibleMessages.size, isCurrentBotBusy, liveStreamingText.length / 16) {
                     if (!showSearchBar || chatSearchQuery.isBlank()) {
                         val target = (visibleMessages.size + if (isCurrentBotBusy) 1 else 0) - 1
                         if (target >= 0) {
-                            listState.animateScrollToItem(target)
+                            listState.scrollToItem(target, 1_000_000)
                         }
                     }
                 }
@@ -1732,6 +1713,7 @@ fun ChatScreen(
                     }
                     if (isCurrentBotBusy) {
                         item(key = "thinking-indicator") {
+                            var showLiveActivity by remember { mutableStateOf(false) }
                             Column(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -1739,6 +1721,10 @@ fun ChatScreen(
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .mbClickable(pressedScale = 0.97f) { showLiveActivity = !showLiveActivity }
+                                        .padding(vertical = 2.dp, horizontal = 2.dp),
                                 ) {
                                     ProceduralAvatar(
                                         config = vm.c.avatarConfig,
@@ -1761,6 +1747,35 @@ fun ChatScreen(
                                         fontWeight = FontWeight.Medium,
                                         color = MbColors.TextPrimary,
                                     )
+                                    Text(
+                                        if (showLiveActivity) "▴" else "▾",
+                                        fontSize = 12.sp,
+                                        color = MbColors.TextMuted,
+                                    )
+                                }
+                                if (showLiveActivity) {
+                                    if (liveSteps.isNotEmpty()) {
+                                        ExecutionTimelineCard(steps = liveSteps)
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(MbColors.SurfaceSoft)
+                                                .border(0.5.dp, MbColors.BorderSubtle, RoundedCornerShape(12.dp))
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        ) {
+                                            Text(
+                                                if (liveStreamingText.isNotBlank()) {
+                                                    "Generando respuesta en streaming (${liveStreamingText.length} caracteres)..."
+                                                } else {
+                                                    "Analizando tu mensaje y preparando el modelo local..."
+                                                },
+                                                fontSize = 12.sp,
+                                                color = MbColors.TextSecondary,
+                                            )
+                                        }
+                                    }
                                 }
                                 if (liveStreamingText.isNotBlank()) {
                                     val liveAnnotated = remember(liveStreamingText) { buildEditorialReplyText("$liveStreamingText ▍") }
@@ -1770,9 +1785,6 @@ fun ChatScreen(
                                         lineHeight = 23.5.sp,
                                         color = MbColors.TextPrimary,
                                     )
-                                }
-                                if (liveSteps.isNotEmpty()) {
-                                    ExecutionTimelineCard(steps = liveSteps)
                                 }
                             }
                         }

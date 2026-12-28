@@ -573,14 +573,14 @@ private fun ChainWalletTab(
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                "Conecta tu billetera",
+                                "Wallet Stellar · Experimental",
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 letterSpacing = (-0.4).sp,
                                 color = ChainColors.TextPrimary,
                             )
                             Text(
-                                "Elige cómo iniciar sesión o crea una cuenta gratis de prueba en 1 toque.",
+                                "Esta función está en fase de prueba: sirve para consultar saldo, revisar gastos y probar pagos en Stellar Testnet (dinero ficticio) con confirmación biométrica. Ningún pago se envía sin tu aprobación.",
                                 fontSize = 13.sp,
                                 lineHeight = 18.sp,
                                 color = ChainColors.TextMuted,

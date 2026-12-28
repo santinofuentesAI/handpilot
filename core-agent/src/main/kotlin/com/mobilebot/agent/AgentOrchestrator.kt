@@ -569,18 +569,26 @@ class AgentOrchestrator(
             } else {
                 transcript
             }
+            val isMicroAppStep = stepMessages.lastOrNull { it.role == "user" }
+                ?.content?.contains("[MODO MICRO-APP INLINE]") == true
             val adaptiveTemp = when {
                 preFetchedWebObservation != null -> bot.brainConfig.temperature.coerceAtMost(0.10)
                 epistemicRisk != EpistemicRisk.NORMAL -> bot.brainConfig.temperature.coerceAtMost(0.12)
                 step > 0 -> bot.brainConfig.temperature.coerceAtMost(0.12)
+                isMicroAppStep -> bot.brainConfig.temperature.coerceAtMost(0.45)
                 else -> bot.brainConfig.temperature
+            }
+            val effectiveMaxTokens = when {
+                isMicroAppStep -> maxOf(bot.brainConfig.maxTokens, 1280)
+                useThinkingThisStep -> maxOf(bot.brainConfig.maxTokens, 768)
+                else -> bot.brainConfig.maxTokens
             }
             val req = LlmRequest(
                 messages = stepMessages,
                 tools = selectedTools.map { it.spec },
                 gbnfGrammar = if (backend is LocalSlotLlmBackend && !transcript.any { it.imagePaths.isNotEmpty() }) gbnf else null,
                 temperature = adaptiveTemp,
-                maxTokens = if (useThinkingThisStep) maxOf(bot.brainConfig.maxTokens, 768) else bot.brainConfig.maxTokens,
+                maxTokens = effectiveMaxTokens,
                 taskCategory = taskCategory,
                 enableThinking = useThinkingThisStep,
             )

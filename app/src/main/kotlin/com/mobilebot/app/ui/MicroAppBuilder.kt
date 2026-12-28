@@ -14,18 +14,20 @@ object MicroAppBuilder {
     )
 
     private val microAppIntentRegex = Regex(
-        pattern = """\b(haz|hazme|haceme|hacer|crea|creame|crear|arma|armame|armar|construye|construyeme|construir|programa|programame|programar|genera|generame|generar|diseña|diseñame|dame|pon|ponme|quiero|jugar|juguemos|puedes|make|build|create|play|write)\b.{0,60}\b(juego|videojuego|minijuego|game|snake|serpiente|culebrita|pong|tetris|gato|tic[\s-]?tac[\s-]?toe|tres\s+en\s+raya|calculadora|calculator|cron[oó]metro|temporizador|timer|pomodoro|tracker|checklist|todo\s*list|lista\s+de\s+tareas|notas|mini[\s-]?app|micro[\s-]?app|app\s+interactiva|html|conversor|simulador|flashcards|dado|dados|ruleta)\b""",
+        pattern = """\b(haz|hazme|haceme|hacer|crea|creame|crear|arma|armame|armar|construye|construyeme|construir|programa|programame|programar|genera|generame|generar|diseña|diseñame|dame|pon|ponme|quiero|jugar|juguemos|puedes|lanzar|tirar|girar|elegir|sortear|make|build|create|play|write|flip|roll|spin)\b.{0,60}\b(juego|videojuego|minijuego|game|snake|serpiente|culebrita|pong|tetris|2048|memoria|parejas|memory|gato|tic[\s-]?tac[\s-]?toe|tres\s+en\s+raya|calculad\w*|calculator|cron[oó]metro|temporizador|timer|pomodoro|tracker|checklist|todo\s*list|lista\s+de\s+tareas|notas|mini[\s-]?app|micro[\s-]?app|app\s+interactiva|html|conversor|convertidor|converter|simulador|flashcards|dado|dados|ruleta|moneda|cara\s+o\s+cruz|loter[ií]a|rifa|sorteo|n[uú]mero\w*|piedra|papel|tijera|bola\s*8|equipos?|contraseñ\w*|password|vueltas?|laps?)\b""",
         options = setOf(RegexOption.IGNORE_CASE),
     )
 
     private val directGameRegex = Regex(
-        pattern = """^\s*(?:juego\s+(?:de\s+)?|mini[\s-]?app\s+(?:de\s+)?)?(snake|serpiente|culebrita|gato|tic[\s-]?tac[\s-]?toe|tres\s+en\s+raya|pomodoro|cron[oó]metro|temporizador|calculadora|checklist|todo\s*list)\s*[\?!\.]*\s*$""",
+        pattern = """^\s*(?:juego\s+(?:de\s+)?|mini[\s-]?app\s+(?:de\s+)?)?(snake|serpiente|culebrita|2048|memoria|parejas|gato|tic[\s-]?tac[\s-]?toe|tres\s+en\s+raya|pomodoro|cron[oó]metro|temporizador|calculad\w*(?:\s+cient[ií]f\w*)?|checklist|todo\s*list|conversor|dado|dados|ruleta|moneda|cara\s+o\s+cruz|loter[ií]a|bola\s*8|piedra\s+papel\s+o\s+tijera|equipos|contraseñas?)\s*[\?!\.]*\s*$""",
         options = setOf(RegexOption.IGNORE_CASE),
     )
 
     fun isMicroAppRequest(prompt: String): Boolean {
         val clean = prompt.trim()
         if (clean.isEmpty()) return false
+        val lower = clean.lowercase()
+        if (lower.contains("piedra") && lower.contains("papel") && lower.contains("tijera")) return true
         return directGameRegex.matches(clean) || microAppIntentRegex.containsMatchIn(clean)
     }
 
@@ -52,7 +54,14 @@ object MicroAppBuilder {
                 intro = "Aquí tienes **Tres en raya** jugable dentro del chat (contra IA local o en modo 2 jugadores).",
                 html = TICTACTOE_HTML,
             )
-            Regex("""\b(calculadora|calculator)\b""").containsMatchIn(p) -> BuiltMicroApp(
+            Regex("""\b(calculad\w*|calculator)\b""").containsMatchIn(p) &&
+                Regex("""\b(cient[ií]f\w*|scientific|sin|sen|cos|tan|log|ra[ií]z|potenc)\b""").containsMatchIn(p) -> BuiltMicroApp(
+                id = "scientific_calculator",
+                title = "Calculadora científica",
+                intro = "Listo — aquí tienes una **Calculadora científica** completa 100% offline dentro del chat (DEG/RAD, trigonometría, logaritmos, potencias y raíces).",
+                html = SCIENTIFIC_CALCULATOR_HTML,
+            )
+            Regex("""\b(calculad\w*|calculator)\b""").containsMatchIn(p) -> BuiltMicroApp(
                 id = "calculator",
                 title = "Calculadora",
                 intro = "Creé esta **Calculadora** interactiva 100% offline dentro del chat.",
@@ -69,6 +78,84 @@ object MicroAppBuilder {
                 title = "Tareas rápidas",
                 intro = "Listo — tu **Checklist interactivo** está activo aquí mismo.",
                 html = CHECKLIST_HTML,
+            )
+            Regex("""\b(memoria|parejas|memory)\b""").containsMatchIn(p) -> BuiltMicroApp(
+                id = "memory",
+                title = "Juego de Memoria",
+                intro = "Armé este juego de **Memoria** 100% offline. Encuentra todos los pares en el menor número de intentos.",
+                html = MEMORY_HTML,
+            )
+            Regex("""\b(moneda|cara\s+o\s+cruz|coin)\b""").containsMatchIn(p) -> BuiltMicroApp(
+                id = "coin_flip",
+                title = "Lanzar moneda",
+                intro = "Aquí tienes una **Moneda animada** 3D 100% offline. Toca para lanzarla.",
+                html = COIN_FLIP_HTML,
+            )
+            Regex("""\b(loter[ií]a|rifa|00\s*(al|a|-)\s*99)\b""").containsMatchIn(p) -> BuiltMicroApp(
+                id = "lottery",
+                title = "Lotería 00–99",
+                intro = "Listo — armé tu **Lotería animada (00 al 99)** 100% offline.",
+                html = LOTTERY_HTML,
+            )
+            Regex("""\b(n[uú]meros?|sorteo|aleatori\w*|random|1\s*(al|a|-)\s*100)\b""").containsMatchIn(p) -> BuiltMicroApp(
+                id = "random_number",
+                title = "Número al azar",
+                intro = "Aquí tienes un **Selector de números al azar** (1 al 100 o el rango que elijas).",
+                html = RANDOM_NUM_HTML,
+            )
+            Regex("""\bruleta\b""").containsMatchIn(p) -> BuiltMicroApp(
+                id = "roulette",
+                title = "Mini Ruleta",
+                intro = "Listo — aquí tienes tu **Mini Ruleta giratoria** editable 100% offline.",
+                html = ROULETTE_HTML,
+            )
+            Regex("""\b(dado|dados|dice)\b""").containsMatchIn(p) -> BuiltMicroApp(
+                id = "dice",
+                title = "Dados y Azar",
+                intro = "Aquí tienes **Dados animados** (D6, D20, Sí/No) sin internet.",
+                html = DICE_HTML,
+            )
+            Regex("""\b(piedra|papel|tijera|rps)\b""").containsMatchIn(p) -> BuiltMicroApp(
+                id = "rps",
+                title = "Piedra, Papel o Tijera",
+                intro = "Listo — juega **Piedra, Papel o Tijera** contra la IA local.",
+                html = RPS_HTML,
+            )
+            Regex("""\b(bola\s*8|or[aá]culo|8\s*ball)\b""").containsMatchIn(p) -> BuiltMicroApp(
+                id = "magic_8",
+                title = "Bola 8 Mágica",
+                intro = "Aquí tienes la **Bola 8 Mágica**. Piensa una pregunta y tócala.",
+                html = MAGIC8_HTML,
+            )
+            Regex("""\b(equipos?|teams?)\b""").containsMatchIn(p) -> BuiltMicroApp(
+                id = "teams",
+                title = "Equipos al azar",
+                intro = "Creé un **Generador de equipos al azar** 100% offline.",
+                html = TEAMS_HTML,
+            )
+            Regex("""\b(contraseñ\w*|password|clave)\b""").containsMatchIn(p) -> BuiltMicroApp(
+                id = "password",
+                title = "Generador de contraseñas",
+                intro = "Aquí tienes un **Generador de contraseñas seguras** 100% offline.",
+                html = PASSWORD_HTML,
+            )
+            Regex("""\b(vueltas?|laps?)\b""").containsMatchIn(p) -> BuiltMicroApp(
+                id = "stopwatch_laps",
+                title = "Cronómetro de vueltas",
+                intro = "Listo — tu **Cronómetro con vueltas** está activo aquí mismo.",
+                html = LAPS_HTML,
+            )
+            Regex("""\b(conversor|convertidor|converter)\b""").containsMatchIn(p) -> BuiltMicroApp(
+                id = "converter",
+                title = "Conversor de unidades",
+                intro = "Creé un **Conversor de unidades** offline (distancia, peso y temperatura).",
+                html = CONVERTER_HTML,
+            )
+            Regex("""\b2048\b""").containsMatchIn(p) -> BuiltMicroApp(
+                id = "game_2048",
+                title = "2048",
+                intro = "Listo — aquí tienes **2048** jugable con botones o deslizando el dedo.",
+                html = GAME_2048_HTML,
             )
             else -> null
         }
@@ -100,9 +187,21 @@ Responde con una frase corta y UN SOLO bloque ```html ... ``` autocontenido que 
      * Wraps partial HTML snippets produced by smaller LLMs with a valid dark mobile shell.
      */
     fun ensureRunnableHtml(raw: String): String {
-        val trimmed = raw.trim()
-        val lower = trimmed.lowercase()
-        if ("<html" in lower && "<body" in lower) return trimmed
+        val sb = StringBuilder(raw.trim())
+        val lower = sb.toString().lowercase()
+        val hasOpenStyle = lower.contains("<style") && lower.count { it == '<' } > 0 && !lower.contains("</style>")
+        val hasOpenScript = lower.lastIndexOf("<script") > lower.lastIndexOf("</script>")
+        if (hasOpenStyle) sb.append("\n</style>")
+        if (hasOpenScript) sb.append("\n</script>")
+        val fixed = sb.toString()
+        val fixedLower = fixed.lowercase()
+        if ("<html" in fixedLower && "<body" in fixedLower) {
+            return buildString {
+                append(fixed)
+                if (!fixedLower.contains("</body>")) append("\n</body>")
+                if (!fixedLower.contains("</html>")) append("\n</html>")
+            }
+        }
         return """
 <!DOCTYPE html>
 <html lang="es">
@@ -118,7 +217,7 @@ Responde con una frase corta y UN SOLO bloque ```html ... ``` autocontenido que 
 </style>
 </head>
 <body>
-$trimmed
+$fixed
 </body>
 </html>
 """.trimIndent()
@@ -636,4 +735,231 @@ $trimmed
 </script>
 </body>
 </html>"""
+
+    private const val SCIENTIFIC_CALCULATOR_HTML = """<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Calculadora científica</title>
+<style>
+  *{box-sizing:border-box;user-select:none;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:10px;background:#0A0A0D;color:#F4F4F5;font-family:system-ui,-apple-system,sans-serif;height:100%}
+  .card{max-width:340px;margin:0 auto;display:flex;flex-direction:column;gap:8px}
+  .top{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#A1A1AA}
+  .mode{background:#18181E;color:#10B981;border:1px solid #2A2A34;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:700}
+  .screen{background:#121218;border:1px solid #262630;border-radius:14px;padding:10px 12px;text-align:right;min-height:68px;display:flex;flex-direction:column;justify-content:center}
+  .expr{font-size:12px;color:#8E8E98;min-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .val{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .grid{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+  button{background:#16161C;color:#F4F4F5;border:1px solid #282832;border-radius:10px;padding:11px 0;font-size:13px;font-weight:600}
+  button:active{transform:scale(0.95);background:#23232E}
+  .fn{background:#14141A;color:#93C5FD;font-size:12px}
+  .op{background:#1E1E26;color:#10B981}
+  .eq{background:#10B981;color:#052E16;border-color:#10B981;font-weight:800}
+  .ac{color:#F87171}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="top">
+    <span>Científica Offline</span>
+    <button class="mode" id="degBtn">DEG</button>
+  </div>
+  <div class="screen">
+    <div class="expr" id="ex"></div>
+    <div class="val" id="vl">0</div>
+  </div>
+  <div class="grid" id="keys"></div>
+</div>
+<script>
+(function(){
+  let expr = '', deg = true;
+  const ex = document.getElementById('ex');
+  const vl = document.getElementById('vl');
+  const degBtn = document.getElementById('degBtn');
+  const layout = [
+    ['sin','fn'],['cos','fn'],['tan','fn'],['(','fn'],[')','fn'],
+    ['ln','fn'],['log','fn'],['√','fn'],['x²','fn'],['^','op'],
+    ['π','fn'],['e','fn'],['AC','ac'],['⌫','ac'],['÷','op'],
+    ['7',''],['8',''],['9',''],['%','fn'],['×','op'],
+    ['4',''],['5',''],['6',''],['1/x','fn'],['−','op'],
+    ['1',''],['2',''],['3',''],['±','fn'],['+','op'],
+    ['0',''],['.',''],['00',''],['EXP','fn'],['=','eq']
+  ];
+  function toEval(s){
+    const k = deg ? '(Math.PI/180)*' : '';
+    return s
+      .replace(/×/g,'*').replace(/÷/g,'/').replace(/−/g,'-')
+      .replace(/π/g,'Math.PI').replace(/\be\b/g,'Math.E')
+      .replace(/√\(/g,'Math.sqrt(')
+      .replace(/ln\(/g,'Math.log(')
+      .replace(/log\(/g,'Math.log10(')
+      .replace(/sin\(/g,'Math.sin('+k)
+      .replace(/cos\(/g,'Math.cos('+k)
+      .replace(/tan\(/g,'Math.tan('+k)
+      .replace(/\^/g,'**');
+  }
+  function render(out){
+    ex.textContent = expr || '';
+    if(out !== undefined) vl.textContent = out;
+    else vl.textContent = expr || '0';
+  }
+  function press(t){
+    if(t==='AC'){ expr=''; render('0'); return; }
+    if(t==='⌫'){ expr=expr.slice(0,-1); render(); return; }
+    if(t==='='){
+      if(!expr) return;
+      try{
+        const v = Function('"use strict";return ('+toEval(expr)+')')();
+        const r = Number.isFinite(v) ? String(+v.toPrecision(10)) : 'Error';
+        ex.textContent = expr + ' =';
+        expr = r === 'Error' ? '' : r;
+        vl.textContent = r;
+      }catch(e){ vl.textContent = 'Error'; }
+      return;
+    }
+    if(['sin','cos','tan','ln','log','√'].includes(t)){ expr += t+'('; }
+    else if(t==='x²'){ expr += '^2'; }
+    else if(t==='1/x'){ expr = '1/('+ (expr||'1') +')'; }
+    else if(t==='±'){ expr = expr.startsWith('−') ? expr.slice(1) : '−'+expr; }
+    else if(t==='EXP'){ expr += '*10^'; }
+    else if(t==='%'){ expr += '/100'; }
+    else { expr += t; }
+    render();
+  }
+  degBtn.onclick = ()=>{ deg = !deg; degBtn.textContent = deg ? 'DEG' : 'RAD'; };
+  const keys = document.getElementById('keys');
+  layout.forEach(([label,cls])=>{
+    const b = document.createElement('button');
+    b.textContent = label;
+    if(cls) b.className = cls;
+    b.onclick = ()=>press(label);
+    keys.appendChild(b);
+  });
+})();
+</script>
+</body>
+</html>"""
+
+    private const val MEMORY_HTML = """<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Memoria</title>
+<style>*{box-sizing:border-box;user-select:none}body{margin:0;padding:12px;background:#0A0A0D;color:#F4F4F5;font-family:system-ui,sans-serif;text-align:center}.hud{display:flex;justify-content:space-between;align-items:center;max-width:300px;margin:0 auto 10px;font-size:13px;color:#A1A1AA}.hud b{color:#F4F4F5}.btn{background:#18181E;color:#F4F4F5;border:1px solid #2A2A34;border-radius:999px;padding:5px 12px;font-size:12px}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;max-width:300px;margin:0 auto}.c{height:64px;border-radius:12px;background:#16161C;border:1px solid #2A2A34;font-size:26px;display:flex;align-items:center;justify-content:center}.c.open,.c.ok{background:#1F1F28;border-color:#10B981}.msg{margin-top:10px;font-size:13px;color:#10B981;min-height:18px}</style></head>
+<body><div class="hud"><span>Mov: <b id="mv">0</b></span><button class="btn" id="rst">Reiniciar</button></div><div class="grid" id="g"></div><div class="msg" id="m"></div>
+<script>(function(){const sy=['🚀','🎧','⚡','🌙','🔥','🎯','🍀','💎'];let cards=[],open=[],lock=false,mv=0,matched=0;const g=document.getElementById('g'),m=document.getElementById('m'),mvEl=document.getElementById('mv');function init(){cards=[...sy,...sy].sort(()=>Math.random()-0.5).map((v,i)=>({v,i,ok:false}));open=[];lock=false;mv=0;matched=0;mvEl.textContent=0;m.textContent='';render();}function render(){g.innerHTML='';cards.forEach((c,idx)=>{const d=document.createElement('div');d.className='c'+(c.ok?' ok':open.includes(idx)?' open':'');d.textContent=(c.ok||open.includes(idx))?c.v:'?';d.onclick=()=>flip(idx);g.appendChild(d);});}function flip(i){if(lock||cards[i].ok||open.includes(i))return;open.push(i);render();if(open.length===2){mv++;mvEl.textContent=mv;const[a,b]=open;if(cards[a].v===cards[b].v){cards[a].ok=cards[b].ok=true;open=[];matched++;render();if(matched===sy.length)m.textContent='¡Ganaste en '+mv+' movimientos!';}else{lock=true;setTimeout(()=>{open=[];lock=false;render();},650);}}}document.getElementById('rst').onclick=init;init();})();</script></body></html>"""
+
+    private const val DICE_HTML = """<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Dados y Ruleta</title>
+<style>*{box-sizing:border-box;user-select:none}body{margin:0;padding:16px;background:#0A0A0D;color:#F4F4F5;font-family:system-ui,sans-serif;text-align:center}.box{max-width:300px;margin:0 auto;background:#121218;border:1px solid #262630;border-radius:16px;padding:16px}.res{font-size:48px;font-weight:800;color:#10B981;margin:12px 0;min-height:60px}.row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:10px}button{background:#18181E;color:#F4F4F5;border:1px solid #2A2A34;border-radius:12px;padding:10px 14px;font-size:13px;font-weight:600}.pri{background:#10B981;color:#052E16;border-color:#10B981}</style></head>
+<body><div class="box"><div style="font-size:12px;color:#A1A1AA">Azar 100% Offline</div><div class="res" id="r">🎲</div><div class="row"><button class="pri" id="d6">Dado (1-6)</button><button id="d20">D20</button><button id="coin">Moneda</button></div><div class="row"><button id="yesno">Sí / No</button></div></div>
+<script>(function(){const r=document.getElementById('r');function roll(fn){r.textContent='...';setTimeout(()=>r.textContent=fn(),180);}document.getElementById('d6').onclick=()=>roll(()=>Math.floor(Math.random()*6)+1);document.getElementById('d20').onclick=()=>roll(()=>Math.floor(Math.random()*20)+1);document.getElementById('coin').onclick=()=>roll(()=>Math.random()<0.5?'Cara':'Cruz');document.getElementById('yesno').onclick=()=>roll(()=>Math.random()<0.5?'Sí':'No');})();</script></body></html>"""
+
+    private const val CONVERTER_HTML = """<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Conversor</title>
+<style>*{box-sizing:border-box}body{margin:0;padding:14px;background:#0A0A0D;color:#F4F4F5;font-family:system-ui,sans-serif}.card{max-width:320px;margin:0 auto;background:#121218;border:1px solid #262630;border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:10px}input,select{width:100%;background:#18181E;color:#F4F4F5;border:1px solid #2A2A34;border-radius:10px;padding:10px;font-size:14px}.out{font-size:22px;font-weight:700;color:#10B981;text-align:center;padding:8px}</style></head>
+<body><div class="card"><select id="tp"><option value="km_mi">Kilómetros → Millas</option><option value="mi_km">Millas → Kilómetros</option><option value="kg_lb">Kilogramos → Libras</option><option value="lb_kg">Libras → Kilogramos</option><option value="c_f">°C → °F</option><option value="f_c">°F → °C</option></select><input id="val" type="number" inputmode="decimal" placeholder="Escribe un número..." value="10"><div class="out" id="out">6.21 mi</div></div>
+<script>(function(){const tp=document.getElementById('tp'),val=document.getElementById('val'),out=document.getElementById('out');function calc(){const x=parseFloat(val.value)||0;let s='';switch(tp.value){case'km_mi':s=(x*0.621371).toFixed(2)+' mi';break;case'mi_km':s=(x*1.60934).toFixed(2)+' km';break;case'kg_lb':s=(x*2.20462).toFixed(2)+' lb';break;case'lb_kg':s=(x*0.453592).toFixed(2)+' kg';break;case'c_f':s=(x*9/5+32).toFixed(1)+' °F';break;case'f_c':s=((x-32)*5/9).toFixed(1)+' °C';break;}out.textContent=s;}tp.onchange=calc;val.oninput=calc;calc();})();</script></body></html>"""
+
+    private const val GAME_2048_HTML = """<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>2048</title>
+<style>*{box-sizing:border-box;user-select:none}body{margin:0;padding:10px;background:#0A0A0D;color:#F4F4F5;font-family:system-ui,sans-serif;text-align:center}.hud{display:flex;justify-content:space-between;align-items:center;max-width:260px;margin:0 auto 8px;font-size:12px;color:#A1A1AA}.hud b{color:#F4F4F5}.btn{background:#18181E;color:#F4F4F5;border:1px solid #2A2A34;border-radius:999px;padding:4px 10px;font-size:11px}.g{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;max-width:260px;margin:0 auto;background:#14141A;padding:6px;border-radius:12px}.c{height:54px;border-radius:8px;background:#1D1D26;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px}.pad{display:grid;grid-template-columns:repeat(3,48px);gap:6px;justify-content:center;margin-top:10px}.pad button{background:#18181E;color:#F4F4F5;border:1px solid #2A2A34;border-radius:10px;padding:9px 0;font-weight:700}</style></head>
+<body><div class="hud"><span>PTS <b id="sc">0</b></span><button class="btn" id="rst">Reiniciar</button></div><div class="g" id="g"></div><div class="pad"><div></div><button id="u">▲</button><div></div><button id="l">◀</button><button id="d">▼</button><button id="r">▶</button></div>
+<script>(function(){let b,sc;const g=document.getElementById('g'),scEl=document.getElementById('sc');const col={0:'#1D1D26',2:'#262633',4:'#2E3440',8:'#065F46',16:'#047857',32:'#059669',64:'#10B981',128:'#0284C7',256:'#6366F1',512:'#9333EA',1024:'#DB2777',2048:'#F59E0B'};function add(){const e=[];for(let i=0;i<16;i++)if(!b[i])e.push(i);if(e.length)b[e[Math.floor(Math.random()*e.length)]]=Math.random()<0.9?2:4;}function draw(){g.innerHTML='';b.forEach(v=>{const d=document.createElement('div');d.className='c';d.style.background=col[v]||'#F59E0B';d.textContent=v||'';g.appendChild(d);});scEl.textContent=sc;}function slide(arr){let f=arr.filter(x=>x);for(let i=0;i<f.length-1;i++){if(f[i]===f[i+1]){f[i]*=2;sc+=f[i];f.splice(i+1,1);}}while(f.length<4)f.push(0);return f;}function move(dir){const old=b.join();for(let i=0;i<4;i++){let line=[];for(let j=0;j<4;j++)line.push(dir==='l'||dir==='r'?b[i*4+j]:b[j*4+i]);if(dir==='r'||dir==='d')line.reverse();line=slide(line);if(dir==='r'||dir==='d')line.reverse();for(let j=0;j<4;j++)if(dir==='l'||dir==='r')b[i*4+j]=line[j];else b[j*4+i]=line[j];}if(old!==b.join()){add();draw();}}function init(){b=Array(16).fill(0);sc=0;add();add();draw();}document.getElementById('u').onclick=()=>move('u');document.getElementById('d').onclick=()=>move('d');document.getElementById('l').onclick=()=>move('l');document.getElementById('r').onclick=()=>move('r');document.getElementById('rst').onclick=init;init();})();</script></body></html>"""
+
+    private const val COIN_FLIP_HTML = """<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Lanzar moneda</title>
+<style>*{box-sizing:border-box;user-select:none}body{margin:0;padding:18px;background:#0A0A0D;color:#F4F4F5;font-family:system-ui,sans-serif;text-align:center}.stage{perspective:600px;height:140px;display:flex;align-items:center;justify-content:center}.coin{width:116px;height:116px;border-radius:50%;background:radial-gradient(circle at 30% 30%,#34D399,#059669 65%,#064E3B);border:4px solid #6EE7B7;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800;color:#052E16;box-shadow:0 10px 28px rgba(16,185,129,0.28);transition:transform 0.9s cubic-bezier(.2,.8,.2,1)}.res{font-size:16px;font-weight:700;margin:8px 0;min-height:22px}.stats{font-size:12px;color:#A1A1AA;margin-bottom:12px}button{background:#10B981;color:#052E16;border:none;border-radius:999px;padding:11px 28px;font-size:14px;font-weight:800}</style></head>
+<body><div class="stage"><div class="coin" id="c">CARA</div></div><div class="res" id="r">Toca para lanzar</div><div class="stats" id="st">Cara: 0 · Cruz: 0</div><button id="b">Lanzar moneda</button>
+<script>(function(){let rot=0,h=0,t=0,busy=false;const c=document.getElementById('c'),r=document.getElementById('r'),st=document.getElementById('st');document.getElementById('b').onclick=c.onclick=()=>{if(busy)return;busy=true;r.textContent='Girando...';const heads=Math.random()<0.5;rot+=1080+(heads?0:180);c.style.transform='rotateY('+rot+'deg)';setTimeout(()=>{c.textContent=heads?'CARA':'CRUZ';if(heads)h++;else t++;r.textContent=heads?'¡Salió CARA!':'¡Salió CRUZ!';st.textContent='Cara: '+h+' · Cruz: '+t;busy=false;},920);};})();</script></body></html>"""
+
+    private const val LOTTERY_HTML = """<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Lotería 00–99</title>
+<style>*{box-sizing:border-box;user-select:none}body{margin:0;padding:16px;background:#0A0A0D;color:#F4F4F5;font-family:system-ui,sans-serif;text-align:center}.ball{width:128px;height:128px;border-radius:50%;margin:8px auto 12px;background:radial-gradient(circle at 30% 28%,#FDE68A,#F59E0B 62%,#78350F);border:4px solid #FEF3C7;display:flex;align-items:center;justify-content:center;font-size:48px;font-weight:900;color:#111;font-variant-numeric:tabular-nums}.hist{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;min-height:28px;margin:10px 0}.pill{background:#18181E;border:1px solid #2A2A34;border-radius:999px;padding:3px 9px;font-size:12px;color:#FDE68A;font-weight:700}button{background:#F59E0B;color:#111;border:none;border-radius:999px;padding:11px 28px;font-size:14px;font-weight:800}</style></head>
+<body><div style="font-size:12px;color:#A1A1AA">Bombo animado 00 al 99</div><div class="ball" id="b">00</div><button id="go">Sacar número</button><div class="hist" id="h"></div>
+<script>(function(){const b=document.getElementById('b'),h=document.getElementById('h');let hist=[],busy=false;const fmt=n=>String(n).padStart(2,'0');document.getElementById('go').onclick=()=>{if(busy)return;busy=true;let k=0;const iv=setInterval(()=>{b.textContent=fmt(Math.floor(Math.random()*100));k++;if(k>18){clearInterval(iv);const final=fmt(Math.floor(Math.random()*100));b.textContent=final;hist.unshift(final);hist=hist.slice(0,8);h.innerHTML=hist.map(x=>'<span class="pill">'+x+'</span>').join('');busy=false;}},55);};})();</script></body></html>"""
+
+    private const val RANDOM_NUM_HTML = """<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Número al azar</title>
+<style>*{box-sizing:border-box}body{margin:0;padding:16px;background:#0A0A0D;color:#F4F4F5;font-family:system-ui,sans-serif;text-align:center}.card{max-width:300px;margin:0 auto;background:#121218;border:1px solid #262630;border-radius:16px;padding:16px}.row{display:flex;gap:8px;margin-bottom:12px}input{flex:1;background:#18181E;color:#F4F4F5;border:1px solid #2A2A34;border-radius:10px;padding:8px;font-size:14px;text-align:center}.num{font-size:54px;font-weight:900;color:#10B981;margin:8px 0;font-variant-numeric:tabular-nums}button{background:#10B981;color:#052E16;border:none;border-radius:999px;padding:11px 28px;font-size:14px;font-weight:800}</style></head>
+<body><div class="card"><div class="row"><input id="mn" type="number" value="1"><input id="mx" type="number" value="100"></div><div class="num" id="n">42</div><button id="go">Elegir número</button></div>
+<script>(function(){const n=document.getElementById('n'),mn=document.getElementById('mn'),mx=document.getElementById('mx');let busy=false;document.getElementById('go').onclick=()=>{if(busy)return;busy=true;const a=Math.min(+mn.value||1,+mx.value||100),b=Math.max(+mn.value||1,+mx.value||100);let k=0;const iv=setInterval(()=>{n.textContent=a+Math.floor(Math.random()*(b-a+1));if(++k>14){clearInterval(iv);n.textContent=a+Math.floor(Math.random()*(b-a+1));busy=false;}},45);};})();</script></body></html>"""
+
+    private const val ROULETTE_HTML = """<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Ruleta Editable</title>
+<style>*{box-sizing:border-box;user-select:none}body{margin:0;padding:10px;background:#0A0A0D;color:#F4F4F5;font-family:system-ui,sans-serif;text-align:center}.tabs{display:flex;gap:6px;justify-content:center;margin-bottom:6px}.tabs button{background:#18181E;color:#A1A1AA;border:1px solid #2A2A34;border-radius:999px;padding:5px 12px;font-size:11px;font-weight:700}.tabs button.on{background:#F4F4F5;color:#0A0A0D;border-color:#F4F4F5}.cfg{max-width:290px;margin:0 auto 6px;display:flex;gap:6px;align-items:center}input{background:#14141A;color:#F4F4F5;border:1px solid #2A2A34;border-radius:8px;padding:6px 8px;font-size:12px;width:100%}.wrap{position:relative;width:190px;height:190px;margin:4px auto}.ptr{position:absolute;top:-6px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:9px solid transparent;border-right:9px solid transparent;border-top:16px solid #F4F4F5;z-index:2}canvas{width:190px;height:190px;border-radius:50%;transition:transform 2.6s cubic-bezier(.15,.85,.2,1)}.res{font-size:14px;font-weight:700;color:#10B981;margin:6px 0;min-height:18px}.row{display:flex;gap:6px;justify-content:center}.pri{background:#10B981;color:#052E16;border:none;border-radius:999px;padding:9px 20px;font-size:13px;font-weight:800}.sec{background:#18181E;color:#F4F4F5;border:1px solid #2A2A34;border-radius:999px;padding:8px 12px;font-size:11px;font-weight:700}</style></head>
+<body>
+<div class="tabs"><button id="tTxt" class="on">Nombres / Letras</button><button id="tNum">Números</button></div>
+<div class="cfg" id="cTxt"><input id="inpTxt" value="Ana, Luis, Mateo, Sofía, Carlos"></div>
+<div class="cfg" id="cNum" style="display:none"><input id="nMin" type="number" value="1"><input id="nMax" type="number" value="10"></div>
+<div class="wrap"><div class="ptr"></div><canvas id="cv" width="240" height="240"></canvas></div>
+<div class="res" id="r">Toca Girar</div>
+<div class="row"><button class="pri" id="sp">Girar ruleta</button><button class="sec" id="rm" style="display:none">Quitar ganador</button></div>
+<script>(function(){
+const cols=['#10B981','#0EA5E9','#6366F1','#F59E0B','#EF4444','#14B8A6','#EC4899','#8B5CF6'];
+let mode='txt',items=[],deg=0,busy=false,lastIdx=-1;
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d'),r=document.getElementById('r'),rm=document.getElementById('rm');
+const inpTxt=document.getElementById('inpTxt'),nMin=document.getElementById('nMin'),nMax=document.getElementById('nMax');
+function load(){
+  if(mode==='txt'){ items=inpTxt.value.split(/[,\n]+/).map(s=>s.trim()).filter(Boolean); }
+  else { const a=Math.min(+nMin.value||1,+nMax.value||10),b=Math.max(+nMin.value||1,+nMax.value||10); const cap=Math.min(b-a+1,40); items=Array.from({length:cap},(_,i)=>String(a+i)); }
+  if(!items.length) items=['1','2'];
+  draw();
+}
+function draw(){
+  const N=items.length,ang=2*Math.PI/N; ctx.clearRect(0,0,240,240);
+  items.forEach((t,i)=>{
+    ctx.beginPath();ctx.moveTo(120,120);ctx.arc(120,120,115,i*ang,(i+1)*ang);
+    ctx.fillStyle=cols[i%cols.length];ctx.fill();
+    ctx.save();ctx.translate(120,120);ctx.rotate((i+0.5)*ang);
+    ctx.fillStyle='#fff';ctx.font=N>14?'bold 9px system-ui':'bold 12px system-ui';ctx.textAlign='right';
+    ctx.fillText(t.slice(0,12),105,4);ctx.restore();
+  });
+}
+document.getElementById('tTxt').onclick=()=>{mode='txt';tTxt.className='on';tNum.className='';cTxt.style.display='flex';cNum.style.display='none';rm.style.display='none';load();};
+document.getElementById('tNum').onclick=()=>{mode='num';tNum.className='on';tTxt.className='';cNum.style.display='flex';cTxt.style.display='none';rm.style.display='none';load();};
+inpTxt.oninput=load; nMin.oninput=load; nMax.oninput=load;
+rm.onclick=()=>{ if(lastIdx>=0&&items.length>1){ items.splice(lastIdx,1); lastIdx=-1; rm.style.display='none'; draw(); r.textContent='Quitado · '+items.length+' restantes'; } };
+document.getElementById('sp').onclick=()=>{
+  if(busy||!items.length)return; busy=true; rm.style.display='none'; r.textContent='Girando...';
+  deg+=1440+Math.random()*360; cv.style.transform='rotate('+deg+'deg)';
+  setTimeout(()=>{
+    const N=items.length,norm=((360-(deg%360))+270)%360;
+    lastIdx=Math.floor(norm/(360/N))%N;
+    r.textContent='¡Ganó: '+items[lastIdx]+'!';
+    if(N>1) rm.style.display='inline-block';
+    busy=false;
+  },2650);
+};
+load();
+})();</script></body></html>"""
+
+    private const val RPS_HTML = """<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Piedra Papel Tijera</title>
+<style>*{box-sizing:border-box;user-select:none}body{margin:0;padding:14px;background:#0A0A0D;color:#F4F4F5;font-family:system-ui,sans-serif;text-align:center}.hud{display:flex;justify-content:space-between;max-width:300px;margin:0 auto 10px;font-size:12px;color:#A1A1AA}.hud b{color:#F4F4F5}.arena{display:flex;justify-content:space-around;align-items:center;max-width:300px;margin:0 auto;background:#121218;border:1px solid #262630;border-radius:16px;padding:18px 10px}.hand{font-size:46px;transition:transform .15s}.shake{animation:sh .45s ease-in-out}@keyframes sh{0%,100%{transform:translateY(0)}25%{transform:translateY(-10px)}75%{transform:translateY(4px)}}.msg{font-size:15px;font-weight:800;min-height:22px;margin:10px 0}.win{color:#10B981}.lose{color:#F87171}.tie{color:#FBBF24}.row{display:flex;gap:10px;justify-content:center}button{background:#16161C;color:#F4F4F5;border:1px solid #2A2A34;border-radius:14px;padding:12px 18px;font-size:26px}button:active{transform:scale(.93);border-color:#10B981}.rst{background:none;border:none;color:#A1A1AA;font-size:11px;padding:0}</style></head>
+<body><div class="hud"><span>Tú <b id="p">0</b> · IA <b id="c">0</b></span><span>Racha <b id="rk">0</b></span><button class="rst" id="rst">Reiniciar</button></div><div class="arena"><div><div class="hand" id="hp">✊</div><div style="font-size:10px;color:#A1A1AA">TÚ</div></div><div style="font-size:12px;color:#666">VS</div><div><div class="hand" id="hc">✊</div><div style="font-size:10px;color:#A1A1AA">IA</div></div></div><div class="msg" id="m">Elige tu jugada</div><div class="row"><button data-k="0">✊</button><button data-k="1">✋</button><button data-k="2">✌️</button></div>
+<script>(function(){const e=['✊','✋','✌️'];let p=0,c=0,rk=0,busy=false;const hp=document.getElementById('hp'),hc=document.getElementById('hc'),m=document.getElementById('m'),pEl=document.getElementById('p'),cEl=document.getElementById('c'),rkEl=document.getElementById('rk');document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{if(busy)return;busy=true;const u=+b.dataset.k;hp.textContent=hc.textContent='✊';hp.className=hc.className='hand shake';m.className='msg';m.textContent='1, 2, 3...';setTimeout(()=>{const ai=Math.floor(Math.random()*3);hp.className=hc.className='hand';hp.textContent=e[u];hc.textContent=e[ai];if(u===ai){m.textContent='¡Empate!';m.className='msg tie';}else if((u+1)%3===ai){c++;rk=0;m.textContent='Gana la IA';m.className='msg lose';}else{p++;rk++;m.textContent='¡Ganaste!';m.className='msg win';}pEl.textContent=p;cEl.textContent=c;rkEl.textContent=rk;busy=false;},460);});document.getElementById('rst').onclick=()=>{p=c=rk=0;pEl.textContent=cEl.textContent=rkEl.textContent=0;hp.textContent=hc.textContent='✊';m.className='msg';m.textContent='Elige tu jugada';};})();</script></body></html>"""
+
+    private const val MAGIC8_HTML = """<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Bola 8 Mágica</title>
+<style>*{box-sizing:border-box;user-select:none}body{margin:0;padding:16px;background:#0A0A0D;color:#F4F4F5;font-family:system-ui,sans-serif;text-align:center}.ball{width:170px;height:170px;border-radius:50%;margin:10px auto;background:radial-gradient(circle at 32% 28%,#2E2E38,#09090B 68%);border:2px solid #2A2A34;display:flex;align-items:center;justify-content:center;padding:16px}.win{width:96px;height:96px;border-radius:50%;background:#1E1B4B;border:2px solid #6366F1;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#E0E7FF;padding:8px}button{background:#6366F1;color:#fff;border:none;border-radius:999px;padding:10px 24px;font-size:14px;font-weight:700;margin-top:8px}</style></head>
+<body><div class="ball" id="bl"><div class="win" id="ans">8</div></div><button id="go">Preguntar a la bola</button>
+<script>(function(){const a=['Sí, seguro','Todo apunta a que sí','Sin duda','Tal vez luego','Pregunta de nuevo','No cuentes con ello','Muy dudoso','Definitivamente'];const ans=document.getElementById('ans'),bl=document.getElementById('bl');document.getElementById('go').onclick=bl.onclick=()=>{ans.textContent='...';setTimeout(()=>ans.textContent=a[Math.floor(Math.random()*a.length)],350);};})();</script></body></html>"""
+
+    private const val TEAMS_HTML = """<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Equipos al azar</title>
+<style>*{box-sizing:border-box}body{margin:0;padding:12px;background:#0A0A0D;color:#F4F4F5;font-family:system-ui,sans-serif}textarea{width:100%;height:78px;background:#14141A;color:#F4F4F5;border:1px solid #2A2A34;border-radius:10px;padding:8px;font-size:13px}button{width:100%;background:#10B981;color:#052E16;border:none;border-radius:999px;padding:10px;font-size:14px;font-weight:800;margin:8px 0}.row{display:flex;gap:8px}.box{flex:1;background:#14141A;border:1px solid #262630;border-radius:12px;padding:10px;font-size:13px;min-height:60px}</style></head>
+<body><textarea id="inp">Ana, Luis, Mateo, Sofía, Carlos, Elena</textarea><button id="go">Sortear 2 equipos</button><div class="row"><div class="box" id="a"><b>Equipo A</b></div><div class="box" id="b"><b>Equipo B</b></div></div>
+<script>(function(){document.getElementById('go').onclick=()=>{const names=document.getElementById('inp').value.split(/[,\n]+/).map(s=>s.trim()).filter(Boolean).sort(()=>Math.random()-0.5);const t1=names.filter((_,i)=>i%2===0),t2=names.filter((_,i)=>i%2===1);document.getElementById('a').innerHTML='<b>Equipo A</b><br>'+t1.join('<br>');document.getElementById('b').innerHTML='<b>Equipo B</b><br>'+t2.join('<br>');};})();</script></body></html>"""
+
+    private const val PASSWORD_HTML = """<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Contraseña segura</title>
+<style>*{box-sizing:border-box}body{margin:0;padding:16px;background:#0A0A0D;color:#F4F4F5;font-family:system-ui,sans-serif;text-align:center}.pw{background:#121218;border:1px solid #262630;border-radius:12px;padding:14px;font-family:monospace;font-size:16px;color:#10B981;word-break:break-all;margin:10px 0}.row{display:flex;gap:8px;justify-content:center}button{background:#10B981;color:#052E16;border:none;border-radius:999px;padding:10px 18px;font-size:13px;font-weight:800}.sec{background:#18181E;color:#F4F4F5;border:1px solid #2A2A34}</style></head>
+<body><div style="font-size:12px;color:#A1A1AA">100% local · Criptográfica</div><div class="pw" id="pw"></div><div class="row"><button id="gen">Nueva (16)</button><button class="sec" id="cp">Copiar</button></div>
+<script>(function(){const ch='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#%&*+-=?';const pw=document.getElementById('pw');function mk(){const a=new Uint32Array(16);(crypto&&crypto.getRandomValues)?crypto.getRandomValues(a):a.forEach((_,i)=>a[i]=Math.floor(Math.random()*1e9));pw.textContent=Array.from(a,v=>ch[v%ch.length]).join('');}document.getElementById('gen').onclick=mk;document.getElementById('cp').onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(pw.textContent);};mk();})();</script></body></html>"""
+
+    private const val LAPS_HTML = """<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Cronómetro</title>
+<style>*{box-sizing:border-box;user-select:none}body{margin:0;padding:14px;background:#0A0A0D;color:#F4F4F5;font-family:system-ui,sans-serif;text-align:center}.t{font-size:40px;font-weight:800;font-variant-numeric:tabular-nums;margin:8px 0}.row{display:flex;gap:8px;justify-content:center;margin-bottom:10px}button{background:#18181E;color:#F4F4F5;border:1px solid #2A2A34;border-radius:999px;padding:9px 16px;font-size:13px;font-weight:700}.pri{background:#10B981;color:#052E16;border-color:#10B981}.laps{max-height:140px;overflow:auto;font-size:12px;color:#A1A1AA;text-align:left;max-width:260px;margin:0 auto}</style></head>
+<body><div class="t" id="t">00:00.0</div><div class="row"><button class="pri" id="st">Iniciar</button><button id="lp">Vuelta</button><button id="rs">Cero</button></div><div class="laps" id="laps"></div>
+<script>(function(){let ms=0,run=false,iv=null,n=0;const t=document.getElementById('t'),st=document.getElementById('st'),laps=document.getElementById('laps');const fmt=x=>String(Math.floor(x/60000)).padStart(2,'0')+':'+String(Math.floor((x%60000)/1000)).padStart(2,'0')+'.'+Math.floor((x%1000)/100);st.onclick=()=>{run=!run;st.textContent=run?'Pausa':'Iniciar';if(run)iv=setInterval(()=>{ms+=100;t.textContent=fmt(ms);},100);else clearInterval(iv);};document.getElementById('lp').onclick=()=>{if(!ms)return;n++;laps.innerHTML='<div>Vuelta '+n+' · '+fmt(ms)+'</div>'+laps.innerHTML;};document.getElementById('rs').onclick=()=>{run=false;clearInterval(iv);ms=0;n=0;t.textContent='00:00.0';st.textContent='Iniciar';laps.innerHTML='';};})();</script></body></html>"""
 }

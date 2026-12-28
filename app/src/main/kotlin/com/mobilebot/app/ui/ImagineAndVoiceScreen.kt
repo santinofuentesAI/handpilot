@@ -344,6 +344,8 @@ fun ImagineAndVoiceScreen(
                     "Snake" to "hazme un juego de snake",
                     "Tres en raya" to "hazme un juego de tres en raya",
                     "Calculadora" to "crea una calculadora",
+                    "Científica" to "crea una calculadora científica",
+                    "Lanzar moneda" to "lanzar una moneda animada",
                     "Pomodoro" to "crea un pomodoro",
                 )
             }
@@ -358,56 +360,31 @@ fun ImagineAndVoiceScreen(
                             title = "Tus Mini-Apps",
                             subtitle = "Pide un juego o herramienta en el chat y toca el icono de guardar para tenerla aquí sin internet.",
                         )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            starterPrompts.take(2).forEach { (label, promptText) ->
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(MbColors.SurfaceElevated)
-                                        .border(0.75.dp, MbColors.Border, RoundedCornerShape(14.dp))
-                                        .mbClickable(pressedScale = 0.96f) {
-                                            val built = MicroAppBuilder.buildBuiltInMicroApp(promptText)
-                                            if (built != null) {
-                                                vm.saveMicroApp(built.title, built.html)
-                                                activeMicroAppHtml = built.html
+                        starterPrompts.chunked(2).forEach { pair ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                pair.forEach { (label, promptText) ->
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(MbColors.SurfaceElevated)
+                                            .border(0.75.dp, MbColors.Border, RoundedCornerShape(14.dp))
+                                            .mbClickable(pressedScale = 0.96f) {
+                                                val built = MicroAppBuilder.buildBuiltInMicroApp(promptText)
+                                                if (built != null) {
+                                                    vm.saveMicroApp(built.title, built.html)
+                                                    activeMicroAppHtml = built.html
+                                                }
                                             }
+                                            .padding(14.dp),
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
+                                            Text("Abrir y guardar", fontSize = 11.5.sp, color = MbColors.Success)
                                         }
-                                        .padding(14.dp),
-                                ) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
-                                        Text("Abrir y guardar", fontSize = 11.5.sp, color = MbColors.Success)
-                                    }
-                                }
-                            }
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            starterPrompts.drop(2).forEach { (label, promptText) ->
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(MbColors.SurfaceElevated)
-                                        .border(0.75.dp, MbColors.Border, RoundedCornerShape(14.dp))
-                                        .mbClickable(pressedScale = 0.96f) {
-                                            val built = MicroAppBuilder.buildBuiltInMicroApp(promptText)
-                                            if (built != null) {
-                                                vm.saveMicroApp(built.title, built.html)
-                                                activeMicroAppHtml = built.html
-                                            }
-                                        }
-                                        .padding(14.dp),
-                                ) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MbColors.TextPrimary)
-                                        Text("Abrir y guardar", fontSize = 11.5.sp, color = MbColors.Success)
                                     }
                                 }
                             }
@@ -739,6 +716,22 @@ fun ImagineAndVoiceScreen(
                                 },
                                 modifier = Modifier.weight(1f),
                             )
+                            MbSecondaryButton(
+                                text = "Borrar pista",
+                                onClick = {
+                                    runCatching {
+                                        if (mediaPlayer.isPlaying) mediaPlayer.stop()
+                                        mediaPlayer.reset()
+                                    }
+                                    isPlaying = false
+                                    isPrepared = false
+                                    currentPosMs = 0
+                                    savedNotice = null
+                                    playError = null
+                                    vm.deleteGeneratedMusicTrack()
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
 
                         playError?.let { msg ->
@@ -870,18 +863,66 @@ fun ImagineAndVoiceScreen(
                         )
                     }
 
-                if (imagineProgText != null && imagineProgFrac < 1f) {
-                    Text(imagineProgText!!, fontSize = 12.sp, color = MbColors.TextSecondary)
-                    LinearProgressIndicator(
-                        progress = { imagineProgFrac },
-                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(999.dp)),
-                        color = MbColors.PureWhite,
-                        trackColor = MbColors.SurfaceSoft,
-                    )
+                var imageElapsedSec by remember { mutableIntStateOf(0) }
+                var lastImageDurationSec by remember { mutableIntStateOf(0) }
+                LaunchedEffect(busy) {
+                    if (busy) {
+                        imageElapsedSec = 0
+                        while (busy) {
+                            kotlinx.coroutines.delay(1000L)
+                            imageElapsedSec += 1
+                            lastImageDurationSec = imageElapsedSec
+                        }
+                    }
+                }
+                if (busy || (imagineProgText != null && imagineProgFrac < 1f)) {
+                    val pct = if (imagineProgFrac > 0.01f) (imagineProgFrac * 100f).toInt().coerceIn(1, 99) else (imageElapsedSec * 3).coerceIn(2, 92)
+                    val mm = imageElapsedSec / 60
+                    val ss = imageElapsedSec % 60
+                    val timerLabel = "%02d:%02d".format(mm, ss)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(250.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(MbColors.SurfaceElevated)
+                            .border(0.75.dp, MbColors.Border, RoundedCornerShape(18.dp))
+                            .padding(20.dp),
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                "$pct%",
+                                fontSize = 42.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MbColors.PureWhite,
+                            )
+                            Text(
+                                imagineProgText ?: "Creando tu imagen offline...",
+                                fontSize = 13.sp,
+                                color = MbColors.TextSecondary,
+                            )
+                            LinearProgressIndicator(
+                                progress = { pct / 100f },
+                                modifier = Modifier.fillMaxWidth(0.78f).height(5.dp).clip(RoundedCornerShape(999.dp)),
+                                color = MbColors.Success,
+                                trackColor = MbColors.SurfaceSoft,
+                            )
+                            Text(
+                                "Tiempo: $timerLabel",
+                                fontSize = 12.sp,
+                                color = MbColors.TextMuted,
+                            )
+                        }
+                    }
                 }
                 imagineOut?.let {
                     Text(
-                        it,
+                        if (lastImageDurationSec > 0 && !it.startsWith("Error:")) "$it · ${lastImageDurationSec}s" else it,
                         fontSize = 12.5.sp,
                         color = if (it.startsWith("Error:")) MbColors.Danger else MbColors.Success,
                     )
@@ -913,26 +954,28 @@ fun ImagineAndVoiceScreen(
                             Text("Ver completa", fontSize = 11.sp, color = MbColors.PureWhite)
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         MbPrimaryButton(
                             text = "Descargar",
                             leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null, tint = MbColors.PureBlack, modifier = Modifier.size(16.dp)) },
                             onClick = { vm.saveImageToDeviceGallery(generatedFile!!) },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                        MbSecondaryButton(
-                            text = "Variación",
-                            onClick = { vm.useGeneratedImageAsImg2Img(generatedFile!!) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        MbSecondaryButton(
-                            text = "Al chat",
-                            onClick = {
-                                vm.setPendingChatImageFile(generatedFile!!)
-                                onNavigateTab(0)
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            MbSecondaryButton(
+                                text = "Variación",
+                                onClick = { vm.useGeneratedImageAsImg2Img(generatedFile!!) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            MbSecondaryButton(
+                                text = "Al chat",
+                                onClick = {
+                                    vm.setPendingChatImageFile(generatedFile!!)
+                                    onNavigateTab(0)
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
@@ -1100,31 +1143,55 @@ fun ImagineAndVoiceScreen(
                         containerColor = MbColors.SurfaceElevated,
                         borderColor = if (mRecording) MbColors.Danger.copy(alpha = 0.55f) else MbColors.Border,
                     ) {
-                        MbSectionHeader(
-                            title = "Modo Reunión / Clase Offline",
-                            subtitle = "Graba o anota sesiones largas, extrae acuerdos + tareas y guarda minuta PDF en Descargas.",
-                            trailing = {
-                                MbBadge(
-                                    text = if (mRecording) "Grabando $mTimerLabel" else "$mTimerLabel · ${mSegments.size} notas",
-                                    color = if (mRecording) MbColors.Danger else MbColors.Success,
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "Notas de reunión",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MbColors.TextPrimary,
                                 )
-                            },
-                        )
+                                Text(
+                                    "Graba o escribe lo hablado para sacar un resumen y tareas.",
+                                    fontSize = 12.sp,
+                                    color = MbColors.TextMuted,
+                                )
+                            }
+                            MbBadge(
+                                text = if (mRecording) "● $mTimerLabel" else "${mSegments.size} notas",
+                                color = if (mRecording) MbColors.Danger else MbColors.Success,
+                            )
+                        }
+
                         MbTextField(
                             value = mTitle,
                             onValueChange = { vm.setMeetingTitle(it) },
-                            placeholder = "Título de la reunión o clase",
+                            placeholder = "Nombre (ej. Clase de Física, Junta lunes)",
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+
+                        // Single obvious primary action row
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
                             if (mRecording) {
                                 MbPrimaryButton(
-                                    text = "Detener Grabación",
+                                    text = "Detener grabación",
                                     onClick = { vm.stopMeetingCapture() },
                                     modifier = Modifier.weight(1f),
                                 )
+                                MbSecondaryButton(
+                                    text = if (voiceTelemetry.isMicMuted) "Activar" else "Silenciar",
+                                    onClick = { vm.toggleMicMute() },
+                                )
                             } else {
                                 MbPrimaryButton(
-                                    text = if (mSegments.isEmpty()) "Iniciar Reunión" else "Continuar Audio",
+                                    text = if (mSegments.isEmpty()) "Grabar" else "Seguir grabando",
                                     onClick = {
                                         if (vm.voiceController.hasMicPermission()) {
                                             vm.startMeetingCapture(mTitle)
@@ -1134,52 +1201,100 @@ fun ImagineAndVoiceScreen(
                                     },
                                     modifier = Modifier.weight(1f),
                                 )
-                            }
-                            MbSecondaryButton(
-                                text = if (voiceTelemetry.isMicMuted) "Activar micro" else "Silenciar micro",
-                                onClick = { vm.toggleMicMute() },
-                            )
-                            MbSecondaryButton(
-                                text = "Limpiar",
-                                onClick = { vm.clearMeetingSession() },
-                            )
-                        }
-                        if (mPartial.isNotBlank()) {
-                            Text("… $mPartial", fontSize = 13.sp, color = MbColors.Success)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            MbTextField(
-                                value = manualNote,
-                                onValueChange = { manualNote = it },
-                                placeholder = "O pega / agrega nota o acuerdo rápido...",
-                                modifier = Modifier.weight(1f),
-                            )
-                            MbSecondaryButton(
-                                text = "Agregar",
-                                onClick = {
-                                    vm.addManualMeetingNote(manualNote)
-                                    manualNote = ""
-                                },
-                            )
-                        }
-                        if (mSegments.isNotEmpty()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                mSegments.takeLast(6).forEach { seg ->
-                                    Text(
-                                        "[${seg.timestampLabel}] ${seg.text}",
-                                        fontSize = 12.sp,
-                                        color = MbColors.TextSecondary,
+                                if (mSegments.isNotEmpty()) {
+                                    MbSecondaryButton(
+                                        text = "Borrar",
+                                        onClick = { vm.clearMeetingSession() },
                                     )
                                 }
                             }
+                        }
+
+                        // Clear live transcript area
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MbColors.SurfaceSoft)
+                                .border(0.5.dp, MbColors.BorderSubtle, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            when {
+                                mPartial.isNotBlank() -> {
+                                    Text(
+                                        "Escuchando: $mPartial",
+                                        fontSize = 13.sp,
+                                        color = MbColors.Success,
+                                    )
+                                }
+                                mSegments.isNotEmpty() -> {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        mSegments.takeLast(8).forEach { seg ->
+                                            Text(
+                                                "${seg.timestampLabel} · ${seg.text}",
+                                                fontSize = 12.5.sp,
+                                                color = MbColors.TextPrimary,
+                                            )
+                                        }
+                                    }
+                                }
+                                mRecording -> {
+                                    Text(
+                                        "Habla cerca del micrófono… tu voz aparecerá aquí en texto.",
+                                        fontSize = 12.5.sp,
+                                        color = MbColors.TextSecondary,
+                                    )
+                                }
+                                else -> {
+                                    Text(
+                                        "Aún no hay texto. Toca \"Grabar\" o agrega una nota abajo.",
+                                        fontSize = 12.5.sp,
+                                        color = MbColors.TextMuted,
+                                    )
+                                }
+                            }
+                        }
+
+                        // Optional manual note row
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            MbTextField(
+                                value = manualNote,
+                                onValueChange = { manualNote = it },
+                                placeholder = "Escribir nota manual (opcional)",
+                                modifier = Modifier.weight(1f),
+                            )
+                            MbSecondaryButton(
+                                text = "Añadir",
+                                onClick = {
+                                    if (manualNote.isNotBlank()) {
+                                        vm.addManualMeetingNote(manualNote)
+                                        manualNote = ""
+                                    }
+                                },
+                            )
+                        }
+
+                        if (mSegments.isNotEmpty()) {
                             MbPrimaryButton(
-                                text = "Generar Minuta + Tareas",
+                                text = "Crear resumen y tareas",
                                 onClick = { vm.generateMeetingMinutes() },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
+
                         mStatus?.let { st ->
-                            Text(st, fontSize = 12.sp, color = MbColors.Success)
+                            Text(
+                                st,
+                                fontSize = 12.sp,
+                                color = if (st.contains("requerido", ignoreCase = true) || st.contains("error", ignoreCase = true)) {
+                                    MbColors.Danger
+                                } else {
+                                    MbColors.Success
+                                },
+                            )
                         }
                     }
 
@@ -1795,6 +1910,6 @@ fun ImagineAndVoiceScreen(
                 }
             }
         }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(48.dp))
     }
 }

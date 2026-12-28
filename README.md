@@ -16,7 +16,7 @@ Chat OLED minimalista · Bóveda RAG Multi-Documento offline con citas · **Esta
 
 <br />
 
-### [⬇️ Descargar HandPilot v0.1.18 APK (Android ARM64)](https://github.com/santinofuentesAI/handpilot/releases/latest)
+### [⬇️ Descargar HandPilot v0.1.30 APK (Android ARM64)](https://github.com/santinofuentesAI/handpilot/releases/latest)
 
 </div>
 
@@ -34,48 +34,44 @@ La mayoría de asistentes de IA dependen de suscripciones mensuales en la nube, 
 
 - **Cero alucinación en documentos y herramientas:** el asistente local responde sobre tus PDFs/EPUBs con **citas verificadas por página**, ejecuta cálculos exactos en sandbox y protege respuestas con `EpistemicGuard`.
 - **Privacidad activa verificable:** tus conversaciones, bóveda RAG, reglas y claves viven exclusivamente en tu teléfono (`AndroidKeyStore AES-GCM`, `allowBackup=false`), vigilados en vivo por el **Radar de Tráfico Zero-Leak**.
-- **Pagos verificables por criptografía (`HandPilot × Code Witness`):** terminal **Modo Blockchain** independiente con 6 compuertas `G0–G5`, árbol Merkle RFC 6962, **Llaves de Sesión programables** y soporte para retos **HTTP 402**.
+- **Pagos verificables (`HandPilot × Code Witness`, Experimental en Ajustes):** terminal **Wallet Stellar** con 6 compuertas `G0–G5`, árbol Merkle RFC 6962, **Llaves de Sesión programables** y soporte **HTTP 402** en Testnet.
 
 ---
 
-## Novedades Clave en v0.1.18 (Incluye v0.1.15–v0.1.17)
+## Novedades Clave en v0.1.30
 
-### 1. Estación Neural LAN (Servidor API OpenAI-Compatible en tu Celular)
-- Convierte tu teléfono en un servidor local `http://192.168.x.x:8080/v1` compatible con **OpenAI SDK, `curl`, VS Code y scripts** (`GET /health`, `GET /v1/models`, `POST /v1/chat/completions` JSON y SSE `stream: true`).
-- Protegido con **Bearer Token en tiempo constante** (con rotación en 1 toque), **bloqueo estricto de IPs fuera de LAN privada/localhost** y botón **Probar Loopback**.
-- Disponible en **Ajustes → Más → Terminal → Avanzado → Estación LAN**.
+### 1. Estudio completo: Música `sa3.cpp` + Imágenes (%) + Mini-Apps Offline
+- **Música offline (`Stable Audio 3` / `sa3.cpp`):** corregido el contrato ABI C (`sa3_jni.cpp` `.size = sizeof(...)` + `device = "cpu"`), reproductor WAV con seekbar y nuevo botón **`Borrar pista`** para limpiar y generar más pistas.
+- **Imágenes offline con pantalla de carga interactiva:** porcentaje grande, barra de progreso esmeralda, etapa actual, cronómetro en vivo y duración final (`· Xs`), más botones inferiores seguros en MIUI.
+- **Mini-Apps offline en el chat (WebView sandbox `LAYER_TYPE_SOFTWARE`):**
+  - **6 visibles en `Estudio → Apps`:** `Snake`, `Tres en raya`, `Calculadora`, `Científica`, `Lanzar moneda` *(animada 3D)* y `Pomodoro`.
+  - **12+ ocultas en el chat:** `Ruleta Editable` (*Nombres/Letras*, *Números*, *Quitar ganador*), `Lotería 00–99`, `Número al azar (1–100)`, `Dados`, `Piedra Papel o Tijera` *(animado)*, `Bola 8 Mágica`, `Equipos al azar`, `Generador de contraseñas`, `Cronómetro de vueltas`, `Memoria`, `2048`, `Conversor de unidades` y `Checklist`.
+  - **`maxTokens = 1280`** + auto-cierre de HTML truncado (`ensureRunnableHtml()`) para mini-apps custom.
 
-### 2. Bóveda RAG Multi-Documento + Auto-Citas en Chat
-- Indexa lotes de archivos (`Varios archivos`), carpetas completas (`Carpeta RAG`) o tu `Workspace` local (`Sync Local`) de forma recursiva con **deduplicación SHA-256** (`pdf`, `epub`, `md`, `txt`, `csv`, `json`, `kt`, `py`, `html`).
-- Opción **Auto-citar Bóveda RAG** dentro del chat principal para fundamentar respuestas con citas exactas `[Archivo · Página]`.
+### 2. Biblioteca estilo Google Drive + `Fotos → PDF` auto-indexado
+- **Rediseño desde 0 (`BookStudyScreen.kt`):** encabezado fijo, menú `⋯` para opciones secundarias, grilla de **`Carpetas`** de 2 columnas, breadcrumb **`← Carpetas / <nombre>`**, y tarjetas limpias sin recortes (`Leer`, `Carpeta`, `Filtrar`, `Escuchar`).
+- **`Fotos → PDF`:** ahora indexa automáticamente el PDF escaneado dentro de **Biblioteca** (y directo en la carpeta abierta).
+- **Auto Vault RAG corregido:** los fragmentos del PDF ahora se inyectan **antes** de `runTurn()` (en la cola del turno para preservar la caché de prefijo KV).
 
-### 3. Asistente del Sistema Android + Quick Tile + Widget Noir Craft
-- Registrado como **Asistente Digital de Android (`ACTION_ASSIST`)** para invocarse desde el gesto/botón de inicio.
-- **Quick Settings Tile (`HandPilot IA`)** en la barra de notificaciones con indicador del **Cerrojo Offline Total**.
-- **Widget de inicio** con 3 accesos en 1 toque: **Preguntar**, **Pantalla** y **Chain**.
+### 3. Mascotas Pixel Art (`Noir Craft Pixel Pet Studio`)
+- **6 animalitos pixel art:** **`Axo`**, **`Pingu`**, **`Kinoko`** *(principales)* + **`Neko`** *(Gato)*, **`Kitsune`** *(Zorro)* y **`Kuma`** *(Oso)*, más editor 16×16 y códigos compartibles `HPET1:...`.
+- **Tinte tonal inteligente:** conserva contornos oscuros y luces suaves, desplazando tonos medios y sombras a variaciones del color elegido.
 
-### 4. Copiloto de Pantalla en 1 Toque (`Pantalla`)
-- Desde la barra superior del chat, el Quick Tile o el Widget, lee de forma segura la pantalla activa vía Accesibilidad (manteniendo bloqueados campos `isPassword` y apps bancarias/gestores).
-- Detecta **estafas/phishing**, **URLs riesgosas**, **semillas expuestas**, **direcciones Stellar `G...`** y **montos USDC**, con 4 acciones inmediatas: **Resumir**, **Traducir ES**, **Estafa / Phishing** y **Cobro → Chain**.
+### 4. Monitor en Vivo (30 s), OCR + Rostros Offline y Modelos Sin Censura
+- **Monitor en vivo (30 s) en Ajustes:** gráficas estilo Administrador de tareas de Windows para **CPU (HandPilot)**, **RAM del sistema** (+ heap nativo) y **GPU** (`kgsl-3d0` si Android lo permite).
+- **Visión local mejorada:** filtro anti-ruido OCR (`sanitizeOcrText`, límite `1800` chars) + **detección offline de personas/rostros** con `android.media.FaceDetector` junto a Google ML Kit.
+- **Notas de reunión (`Estudio → Voz → Reunión`):** rediseñado desde 0, límite real de **1 minuto** y prompt anti-alucinación grounded al texto literal.
+- **Auto-scroll del chat corregido** (`scrollToItem(target, 1_000_000)`) + **inspector en vivo tocable** junto al avatar del bot.
+- **3 nuevos modelos pequeños sin censura (`abliterated` / `Dolphin`)** verificados en HuggingFace:
+  - **Qwen3 0.6B Heretic (`378 MB`, `<1B`)**
+  - **Qwen2.5 1.5B Abliterated (`940 MB`, `<2B`)**
+  - **Dolphin 3.0 Llama 3.2 3B (`1.9 GB`, `<4B`)**
+- **Wallet Stellar (Experimental):** movido a **Ajustes → Herramientas del agente** con badge `Beta` y pantalla introductoria clara.
 
-### 5. Modo Reunión / Clase Offline → Minuta + Tareas + PDF
-- En **Crear → Hablar por voz → Reunión**, graba audio continuo o agrega notas rápidas con cronómetro, extrae **resumen ejecutivo**, **acuerdos** y **tareas detectadas**.
-- Permite **agendar cada tarea en el Calendario** y exportar la minuta completa a **PDF en Descargas** con 1 toque.
-
-### 6. Modo Blockchain Avanzado (`Code Witness G0–G5` + Soroban UX)
-- **Interfaz terminal independiente** (botón **`Chain`** en el chat, botón **`Salir`** + `BackHandler`).
-- **Llaves de Sesión Programables:** otorga presupuestos temporales al agente (ej. máx `5.00 USDC / 24h` solo para `HTTP 402`) con revocación en 1 toque.
-- **Simulador Pre-Firma:** traduce en español claro qué se va a firmar, el fee estimado (`100 stroops`), el saldo restante de la sesión y advertencias antes de evaluar `G0–G5`.
-- **Peaje Autónomo 402:** parsea retos `HTTP 402` (JSON o headers `X-Payment-Required`), sella recurso + factura en `G3` y los somete a **`G0–G5` + raíz Merkle RFC 6962 en `MEMO_HASH`**, con botón **Simular Reto 402**.
-
-### 7. Radar Zero-Leak, Pulso Matutino y Banco de Pruebas Neural
-- **Radar de Tráfico Zero-Leak:** firewall saliente activo por dominio, bloqueo permanente por host, **Cerrojo Offline Total (Kill Switch)** y exportación de prueba de privacidad.
-- **Pulso Matutino (Solo Lectura):** resumen autónomo local de agenda, notificaciones, gastos OCR y estado `Code Witness G0` con protección térmica y de batería (`<25%` sin cargador).
-- **Banco de Pruebas Neural:** 8 pruebas deterministas on-device (anti-alucinación, trampas lógicas, analizador estático JS/Python, router a JS Sandbox, anti-SSRF y consistencia numérica) con calificación **`S/A/B/C`** y telemetría RAM/CPU/`tok/s`.
-
-### 8. Control Silencioso de Voz y OCR
-- Captura **OCR de cámara silenciosa por defecto** (sin leer respuestas en voz alta inesperadamente).
-- Barra flotante global **Silenciar** mientras el bot habla, botón de altavoz por mensaje y silenciado automático al pasar a segundo plano.
+### 5. Base de seguridad y rendimiento (v0.1.15–v0.1.29)
+- **Estación Neural LAN** (API OpenAI-compatible en tu Wi-Fi con Bearer Token).
+- **Radar Zero-Leak**, **Copiloto de Pantalla**, **Quick Tile** y **Widget**.
+- **Benchmarks reales reproducibles** en [`docs/benchmarks.md`](docs/benchmarks.md): `BlindToolCallingEsBenchmarkTest` (**60/60**), `RagMultiDocCitationBenchmarkTest` (**9/9 R@1**), `RedTeamSecurityBenchmarkTest` (**50/50 cero fugas**).
 
 ---
 

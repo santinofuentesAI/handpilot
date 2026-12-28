@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LibraryBooks
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
@@ -367,6 +368,7 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
                         initialSection = initialSettingsSection,
                         initialMoreSection = initialMoreSection,
                         onNavigateTab = { selectedTab = it },
+                        onOpenBlockchainMode = { isBlockchainMode = true },
                     )
                 }
             }
@@ -390,6 +392,7 @@ private fun SystemHubScreen(
     initialSection: Int = -1,
     initialMoreSection: Int = 0,
     onNavigateTab: (Int) -> Unit = {},
+    onOpenBlockchainMode: () -> Unit = {},
 ) {
     fun resolveInitial(): SettingsDestination = when (initialSection) {
         0 -> SettingsDestination.BOTS
@@ -611,6 +614,14 @@ private fun SystemHubScreen(
                     subtitle = "Consola local, sandbox web y archivos",
                     onClick = { destination = SettingsDestination.TERMINAL },
                 )
+                HorizontalDivider(thickness = 0.5.dp, color = MbColors.BorderSubtle, modifier = Modifier.padding(start = 56.dp))
+                SettingsRowItem(
+                    icon = Icons.Rounded.AccountBalanceWallet,
+                    title = "Wallet Stellar (Experimental)",
+                    subtitle = "Consulta saldo y prueba pagos en Testnet con biometría",
+                    badgeText = "Beta",
+                    onClick = onOpenBlockchainMode,
+                )
             }
 
             // Section 3: Seguridad
@@ -679,6 +690,8 @@ private fun SystemHubScreen(
                     }
                 }
             }
+
+            com.mobilebot.app.ui.LiveResourceMonitorCard()
 
             Spacer(Modifier.height(12.dp))
         }

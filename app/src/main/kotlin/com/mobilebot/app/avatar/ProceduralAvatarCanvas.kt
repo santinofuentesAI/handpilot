@@ -82,6 +82,7 @@ fun ProceduralAvatar(
             thermalHot = thermalHot,
             lowBattery = lowBattery,
             tokensPerSec = tokensPerSec,
+            tintColor = if (theme.accentArgb != 0 && theme.accentArgb != 0xFF4F7CFF.toInt()) Color(theme.accentArgb) else null,
             modifier = modifier,
         )
         return

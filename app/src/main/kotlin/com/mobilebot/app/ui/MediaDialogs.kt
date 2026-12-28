@@ -182,7 +182,7 @@ fun MbImagePreviewDialog(
                 .background(Color(0xFA050507))
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 40.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             // Top bar with file info + zoom reset + close

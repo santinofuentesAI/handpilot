@@ -49,6 +49,9 @@ enum class PixelPetKind(val shapeId: String, val displayName: String, val taglin
     AXO("pixel_axo", "Axo", "Ajolote"),
     PINGU("pixel_pingu", "Pingu", "Pingüino"),
     KINOKO("pixel_kinoko", "Kinoko", "Hongo"),
+    NEKO("pixel_neko", "Neko", "Gato"),
+    KITSUNE("pixel_kitsune", "Kitsune", "Zorro"),
+    KUMA("pixel_kuma", "Kuma", "Oso"),
     ;
 
     companion object {
@@ -218,10 +221,116 @@ private fun mapStateToEmote(state: String, isPoked: Boolean): PixelPetEmote {
     }
 }
 
+private val NEKO_SPEC = PetSpec(
+    rows = listOf(
+        "...OO........OO.....",
+        "..OBBO......OBBO....",
+        "..OBpBOOOOOOBpBO....",
+        "..OBBBBBBBBBBBBO....",
+        "..OBBBBBBBBBBBBO....",
+        "..OBBBBBBBBBBBBO....",
+        "..OBBBBBBBBBBBBO....",
+        "..ObBBBBBBBBBBbO....",
+        "...OOOGGGGGGGOO.....",
+        "...OBBWWWWWWBBO.....",
+        "...OBBWWWWWWBBO.....",
+        "...ObbWWWWWWbbO.....",
+        "....OOBBO.OBBO......",
+        "....OOOO..OOOO......",
+    ),
+    palette = mapOf(
+        'O' to Color(0xFF15161B),
+        'B' to Color(0xFFCBD5E1),
+        'b' to Color(0xFF94A3B8),
+        'p' to Color(0xFFF4A4B8),
+        'W' to Color(0xFFF8FAFC),
+        'G' to Color(0xFF10B981),
+    ),
+    eyeY = 4,
+    leftEyeX = 6,
+    rightEyeX = 11,
+    mouthX = 8,
+    mouthY = 6,
+    darkInk = Color(0xFF111318),
+    softInk = Color(0xFF64748B),
+    blushColor = Color(0xFFF4A4B8),
+)
+
+private val KITSUNE_SPEC = PetSpec(
+    rows = listOf(
+        "..OO..........OO....",
+        ".ORRO........ORRO...",
+        ".ORwROOOOOOORwRO....",
+        "..ORRRRRRRRRRRRO....",
+        "..ORRRRRRRRRRRRO....",
+        "..ORRWWWWWWWWRRO....",
+        "..ORrWWWWWWWWrRO....",
+        "...OrWWWWWWWWrO.....",
+        "....OOOWWWWOOO......",
+        "...ORRRWWWWWRRO..WO.",
+        "...ORRRWWWWWRRO.RWO.",
+        "...OrrWWWWWWrrO.RRO.",
+        "....OORRO.ORRO..OO..",
+        "....OOOO..OOOO......",
+    ),
+    palette = mapOf(
+        'O' to Color(0xFF1D1410),
+        'R' to Color(0xFFEA7A3F),
+        'r' to Color(0xFFC85B27),
+        'W' to Color(0xFFFFF3E4),
+        'w' to Color(0xFFFDE0C1),
+    ),
+    eyeY = 4,
+    leftEyeX = 6,
+    rightEyeX = 11,
+    mouthX = 8,
+    mouthY = 6,
+    darkInk = Color(0xFF1A120E),
+    softInk = Color(0xFF8C5338),
+    blushColor = Color(0xFFE16A5A),
+)
+
+private val KUMA_SPEC = PetSpec(
+    rows = listOf(
+        "...OOO......OOO.....",
+        "..OBMBOOOOOOBMBO....",
+        "..OBBBBBBBBBBBBO....",
+        "..OBBBBBBBBBBBBO....",
+        "..OBBBBBBBBBBBBO....",
+        "..OBBBWWWWWWBBBO....",
+        "..OBbbWWWWWWbbBO....",
+        "...ObbWWWWWWbbO.....",
+        "....OOOWWWWOOO......",
+        "...OBBBWWWWBBBO.....",
+        "...OBBBWWWWBBBO.....",
+        "...ObbWWWWWWbbO.....",
+        "....OOBBO.OBBO......",
+        "....OOOO..OOOO......",
+    ),
+    palette = mapOf(
+        'O' to Color(0xFF1B1410),
+        'B' to Color(0xFF9E6B47),
+        'b' to Color(0xFF7B4F32),
+        'M' to Color(0xFFD5A983),
+        'W' to Color(0xFFF5E6D3),
+    ),
+    eyeY = 4,
+    leftEyeX = 6,
+    rightEyeX = 11,
+    mouthX = 8,
+    mouthY = 6,
+    darkInk = Color(0xFF1A120C),
+    softInk = Color(0xFF6B4B36),
+    blushColor = Color(0xFFDF7E72),
+)
+
 private fun specFor(kind: PixelPetKind): PetSpec = when (kind) {
     PixelPetKind.AXO -> AXO_SPEC
     PixelPetKind.PINGU -> PINGU_SPEC
     PixelPetKind.KINOKO -> KINOKO_SPEC
+    PixelPetKind.NEKO -> NEKO_SPEC
+    PixelPetKind.KITSUNE -> KITSUNE_SPEC
+    PixelPetKind.KUMA -> KUMA_SPEC
 }
 
 /**
@@ -321,6 +430,39 @@ fun CustomPixelPetAvatar(
     )
 }
 
+private fun shiftColorKeepingTone(base: Color, accent: Color): Color {
+    val r = base.red
+    val g = base.green
+    val b = base.blue
+    val lum = 0.299f * r + 0.587f * g + 0.114f * b
+    // Keep crisp dark outlines dark
+    if (lum < 0.07f) return base
+    // Softly tint bright highlights/belly so contrast stays rich
+    if (lum > 0.86f) {
+        return Color(
+            red = (base.red * 0.80f + accent.red * 0.20f).coerceIn(0f, 1f),
+            green = (base.green * 0.80f + accent.green * 0.20f).coerceIn(0f, 1f),
+            blue = (base.blue * 0.80f + accent.blue * 0.20f).coerceIn(0f, 1f),
+            alpha = base.alpha,
+        )
+    }
+    // Map midtones & shadows across luminance shades of the chosen accent color
+    val factor = (lum / 0.62f).coerceIn(0.38f, 1.32f)
+    return Color(
+        red = (accent.red * factor).coerceIn(0f, 1f),
+        green = (accent.green * factor).coerceIn(0f, 1f),
+        blue = (accent.blue * factor).coerceIn(0f, 1f),
+        alpha = base.alpha,
+    )
+}
+
+private fun applyTonalTint(spec: PetSpec, accent: Color?): PetSpec {
+    if (accent == null) return spec
+    return spec.copy(
+        palette = spec.palette.mapValues { (_, color) -> shiftColorKeepingTone(color, accent) },
+    )
+}
+
 @Composable
 fun PixelPetAvatar(
     kind: PixelPetKind,
@@ -333,11 +475,12 @@ fun PixelPetAvatar(
     thermalHot: Boolean = false,
     lowBattery: Boolean = false,
     tokensPerSec: Double = 0.0,
+    tintColor: Color? = null,
     modifier: Modifier = Modifier,
 ) {
-    val spec = remember(kind) { specFor(kind) }
+    val spec = remember(kind, tintColor) { applyTonalTint(specFor(kind), tintColor) }
     PixelPetCanvas(
-        cacheKey = kind.shapeId,
+        cacheKey = "${kind.shapeId}_${tintColor?.hashCode() ?: 0}",
         spec = spec,
         state = state,
         size = size,

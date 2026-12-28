@@ -901,8 +901,15 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                 val builtInMicroApp = if (attachments.isEmpty()) MicroAppBuilder.buildBuiltInMicroApp(promptToSend) else null
                 if (builtInMicroApp != null) {
                     val primaryBot = bots.value.firstOrNull { it.id == sessionBot.id } ?: sessionBot
-                    AgentForegroundService.start(getApplication(), "Creando ${builtInMicroApp.title}...")
-                    delay(280)
+                    val steps = listOf(
+                        "Diseñando ${builtInMicroApp.title}...",
+                        "Armando interfaz y controles táctiles...",
+                        "Probando funcionamiento offline...",
+                    )
+                    for (step in steps) {
+                        AgentForegroundService.start(getApplication(), step)
+                        delay(3000)
+                    }
                     val replyText = "${builtInMicroApp.intro}\n\n```html\n${builtInMicroApp.html}\n```"
                     val botMsg = ThreadMessage(
                         threadId = threadId,
@@ -932,11 +939,12 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 val effectivePrompt = buildString {
-                    if (preTurnVaultRag != null) {
-                        appendLine(preTurnVaultRag.systemBlock)
-                        appendLine()
-                    }
                     append(promptToSend)
+                    if (preTurnVaultRag != null) {
+                        appendLine()
+                        appendLine()
+                        append(preTurnVaultRag.systemBlock)
+                    }
                     if (isMicroAppTurn) {
                         append(MicroAppBuilder.buildCustomMicroAppPromptHint())
                     }
@@ -3745,12 +3753,17 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         }
         _meetingTitle.value = title.ifBlank { "Reunión / Clase" }
         _meetingRecording.value = true
-        _meetingStatus.value = "Grabando y transcribiendo localmente..."
+        _meetingStatus.value = "Grabando (máx. 1 min)..."
         meetingTimerJob?.cancel()
         meetingTimerJob = viewModelScope.launch {
             while (_meetingRecording.value) {
                 kotlinx.coroutines.delay(1000)
                 _meetingElapsedSec.value += 1L
+                if (_meetingElapsedSec.value >= 60L) {
+                    stopMeetingCapture()
+                    _meetingStatus.value = "Límite de 1 minuto alcanzado. Toca 'Crear resumen y tareas'."
+                    break
+                }
             }
         }
         launchNextMeetingListenSegment()
@@ -3810,12 +3823,29 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                 _meetingStatus.value = "Graba audio o agrega notas primero."
                 return@launch
             }
-            _meetingStatus.value = "Generando minuta ejecutiva y tareas offline..."
+            _meetingStatus.value = "Analizando texto transcrito..."
+            val plainText = segs.joinToString(" ") { it.text.trim() }.trim()
+            val totalWords = plainText.split(Regex("\\s+")).count { it.isNotBlank() }
+            if (totalWords < 12) {
+                val shortReport = com.mobilebot.ecosystem.MeetingMinutesEngine.extractStructuredMinutes(
+                    title = _meetingTitle.value,
+                    segments = segs,
+                    durationSec = _meetingElapsedSec.value,
+                    llmEnhancedOverview = "- Se capturó muy poco texto ($totalWords palabras): \"$plainText\".\n- Graba o escribe al menos una frase completa con contexto para que la IA pueda resumirla sin inventar nada.",
+                )
+                _meetingMinutes.value = shortReport
+                _meetingStatus.value = "Texto corto ($totalWords palabras): no se inventó contenido."
+                return@launch
+            }
             val combinedText = segs.joinToString("\n") { "[${it.timestampLabel}] ${it.text}" }.take(2800)
             val llmOverview = runCatching {
                 c.synthesizeTextWithBot(
                     currentBot(),
-                    "Resume en español en 4 viñetas directas los puntos principales de esta reunión:\n$combinedText",
+                    """Analiza ÚNICAMENTE el texto literal de abajo y responde en español en máximo 3 viñetas cortas.
+REGLA ESTRICTA: NO inventes temas, personas, stakeholders, cifras ni acuerdos que no estén escritos literalmente. Si no hay tareas ni decisiones, no las inventes.
+
+TEXTO REAL:
+$combinedText""".trimIndent(),
                 )
             }.getOrNull()
             val report = com.mobilebot.ecosystem.MeetingMinutesEngine.extractStructuredMinutes(
@@ -4088,6 +4118,16 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun deleteGeneratedMusicTrack() {
+        val f = _generatedMusicFile.value
+        _generatedMusicFile.value = null
+        _sa3Status.value = null
+        if (f != null && f.exists()) {
+            runCatching { f.delete() }
+            refreshWorkspace()
+        }
+    }
+
     fun generateMusicTrack(prompt: String, durationSec: Double = 6.0, steps: Int = 8) {
         val clean = prompt.trim()
         if (clean.isBlank()) {
@@ -4319,7 +4359,7 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
         _bookFolderMap.value = updatedMap
     }
 
-    fun createPdfFromImageUris(uris: List<Uri>, title: String = "Escaneo") {
+    fun createPdfFromImageUris(uris: List<Uri>, title: String = "Escaneo", targetFolder: String? = null) {
         if (uris.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             _bookIngestStatus.value = "Creando PDF con ${uris.size} imagen(es)..."
@@ -4393,11 +4433,31 @@ class MobileBotViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 refreshWorkspace()
+                // Also ingest into Biblioteca right away (and into the currently open folder if any)
+                val ingestedBook = runCatching {
+                    val libCopy = File(c.booksLibraryDir, fileName).apply {
+                        parentFile?.mkdirs()
+                        localPdf.copyTo(this, overwrite = true)
+                    }
+                    c.bookRag.ingestBook(
+                        file = libCopy,
+                        scopeId = "global",
+                        titleOverride = title.trim().ifBlank { "Escaneo" },
+                    )
+                }.getOrNull()
+                if (ingestedBook != null) {
+                    if (!targetFolder.isNullOrBlank()) {
+                        assignBookToFolder(ingestedBook.id, targetFolder.trim())
+                    }
+                }
                 val kb = (localPdf.length() / 1024L).coerceAtLeast(1L)
-                _bookIngestStatus.value = if (exportedToDownloads) {
-                    "PDF listo ($addedPages pág. · $kb KB) en Descargas/HandPilot/$fileName"
-                } else {
-                    "PDF listo ($addedPages pág. · $kb KB) guardado en ${localPdf.name}"
+                _bookIngestStatus.value = buildString {
+                    append("PDF listo ($addedPages pág. · $kb KB)")
+                    if (ingestedBook != null) {
+                        append(" · agregado a Biblioteca")
+                        if (!targetFolder.isNullOrBlank()) append(" (${targetFolder.trim()})")
+                    }
+                    if (exportedToDownloads) append(" · Descargas/HandPilot/$fileName")
                 }
             } catch (t: Throwable) {
                 _bookIngestStatus.value = "Error creando PDF: ${t.message}"

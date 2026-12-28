@@ -201,6 +201,26 @@ class LocalSlotLlmBackend(
 ) : LlmBackend {
     override val backendName: String = "local_llama_cpp"
 
+    private fun sanitizeOcrText(raw: String): String {
+        if (raw.isBlank()) return ""
+        return raw.lines()
+            .map { it.trim() }
+            .filter { line ->
+                if (line.length < 3) return@filter false
+                val alnum = line.count { it.isLetterOrDigit() }
+                val ratio = alnum.toFloat() / line.length.toFloat()
+                if (ratio < 0.58f) return@filter false
+                val tokens = line.split(Regex("\\s+")).filter { it.isNotBlank() }
+                val singleLetterCount = tokens.count { it.length == 1 && !it[0].isDigit() }
+                if (tokens.size >= 4 && singleLetterCount.toFloat() / tokens.size.toFloat() >= 0.5f) {
+                    return@filter false
+                }
+                true
+            }
+            .joinToString("\n")
+            .trim()
+    }
+
     override fun streamCompletion(request: LlmRequest, config: BotBrainConfig): Flow<LlmStreamEvent> = channelFlow {
         val activeCatalog = catalogProvider?.invoke() ?: catalog
         val lastImageMsg = request.messages.lastOrNull { it.imagePaths.isNotEmpty() }
@@ -210,11 +230,12 @@ class LocalSlotLlmBackend(
             val vlmSpec = activeCatalog.firstOrNull { it.slotType == HeavySlotType.VISION_VLM }
                 ?: ModelCatalog.recommendedVisionModel()
             val started = System.nanoTime()
-            val ocrText = ocrExtractor?.extractText(File(activeImagePath))?.getOrNull()?.takeIf { it.isNotBlank() }
+            val rawOcr = ocrExtractor?.extractText(File(activeImagePath))?.getOrNull().orEmpty()
+            val ocrText = sanitizeOcrText(rawOcr)
             val combinedPrompt = buildString {
                 append(request.messages.lastOrNull()?.content.orEmpty())
-                if (!ocrText.isNullOrBlank()) {
-                    append("\n[Texto OCR detectado en la imagen]:\n").append(ocrText.take(600))
+                if (ocrText.isNotBlank()) {
+                    append("\n[Texto OCR detectado en la imagen]:\n").append(ocrText.take(1800))
                 }
             }
             val result = orchestrator.withSlot(HeavySlotType.VISION_VLM, vlmSpec) { handle ->

@@ -196,11 +196,24 @@ class AndroidVisionOcr(private val context: Context) : OcrExtractor {
         }
     }
 
+    private fun countFacesOffline(bmp: android.graphics.Bitmap): Int = runCatching {
+        val scaledW = bmp.width.coerceAtMost(640).let { if (it % 2 == 0) it else it - 1 }.coerceAtLeast(2)
+        val scaledH = (bmp.height * scaledW / bmp.width.coerceAtLeast(1)).coerceAtLeast(2)
+        val rgb565 = android.graphics.Bitmap.createScaledBitmap(bmp, scaledW, scaledH, true)
+            .copy(android.graphics.Bitmap.Config.RGB_565, false)
+        val maxFaces = 8
+        val faces = arrayOfNulls<android.media.FaceDetector.Face>(maxFaces)
+        val found = android.media.FaceDetector(rgb565.width, rgb565.height, maxFaces).findFaces(rgb565, faces)
+        rgb565.recycle()
+        faces.take(found).count { (it?.confidence() ?: 0f) >= 0.45f }
+    }.getOrDefault(0)
+
     suspend fun inspectImage(imageFile: File): String = withContext(Dispatchers.Default) {
         val bmp = BitmapCodec.loadBitmap(imageFile)
             ?: return@withContext "No se pudo abrir la imagen ${imageFile.name}"
         val w = bmp.width
         val h = bmp.height
+        val faceCount = countFacesOffline(bmp)
         var rSum = 0L
         var gSum = 0L
         var bSum = 0L
@@ -228,6 +241,9 @@ class AndroidVisionOcr(private val context: Context) : OcrExtractor {
         val ocr = extractText(imageFile).getOrNull().orEmpty()
         buildString {
             appendLine("Análisis visual local (Google ML Kit 100% offline):")
+            if (faceCount > 0) {
+                appendLine("- Personas/rostros detectados: $faceCount")
+            }
             appendLine("• Archivo: ${imageFile.name} (${w}x${h}px)")
             if (labels.isNotEmpty()) {
                 val topLabels = labels.take(6).joinToString(", ") { (name, conf) ->
