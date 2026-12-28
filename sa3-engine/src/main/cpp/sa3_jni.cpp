@@ -90,9 +90,11 @@ Java_com_mobilebot_sa3_Sa3MusicBridge_nativeGenerateMusicWav(
     const std::string modelsDir = slashPos != std::string::npos ? tokPath.substr(0, slashPos) : ".";
 
     sa3_error_v1 err{};
+    err.size = static_cast<uint32_t>(sizeof(err));
     api->error_init(&err);
 
     sa3_context_config_v1 cfg{};
+    cfg.size = static_cast<uint32_t>(sizeof(cfg));
     api->context_config_init(&cfg);
     cfg.models_dir = modelsDir.c_str();
     cfg.variant = "small-music";
@@ -112,6 +114,7 @@ Java_com_mobilebot_sa3_Sa3MusicBridge_nativeGenerateMusicWav(
     }
 
     sa3_request_v1 req{};
+    req.size = static_cast<uint32_t>(sizeof(req));
     api->request_init(&req);
     req.operation = SA3_OPERATION_GENERATE_V1;
     req.prompt = prompt.c_str();
@@ -121,6 +124,7 @@ Java_com_mobilebot_sa3_Sa3MusicBridge_nativeGenerateMusicWav(
     req.residency = SA3_RESIDENCY_FRUGAL_V1;
 
     sa3_result_v1 res{};
+    res.size = static_cast<uint32_t>(sizeof(res));
     api->result_init(&res);
 
     const sa3_status_v1 st = api->generate(ctx, &req, &res, &err);

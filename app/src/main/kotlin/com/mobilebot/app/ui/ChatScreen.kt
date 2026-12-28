@@ -7,8 +7,12 @@ import android.net.Uri
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -158,6 +162,7 @@ import com.mobilebot.security.NetworkSafetyGuard
 import com.mobilebot.security.PromptGuard
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.ByteArrayInputStream
 import java.io.File
 
 /**
@@ -2716,6 +2721,74 @@ private fun SafeWebPreviewDialog(
  * Offline Zero-Network Sandbox for Live Interactive HTML/JS Artifacts generated inside chat
  * (calculators, expense charts, Kanban boards, interactive flashcards) — blocks all network/file exfiltration.
  */
+private fun createOfflineSandboxWebView(
+    ctx: android.content.Context,
+    htmlSource: String,
+    interceptParentTouch: Boolean = false,
+): WebView = WebView(ctx).apply {
+    layoutParams = ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT,
+    )
+    setBackgroundColor(android.graphics.Color.parseColor("#0A0A0D"))
+    // Software layer avoids blank/black Chromium surface compositing inside Compose Dialog/LazyColumn on MIUI/Android 16.
+    setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+    CookieManager.getInstance().setAcceptCookie(false)
+    settings.apply {
+        javaScriptEnabled = true
+        domStorageEnabled = false
+        useWideViewPort = true
+        loadWithOverviewMode = true
+        defaultTextEncodingName = "UTF-8"
+        blockNetworkLoads = false
+        blockNetworkImage = true
+        allowFileAccess = false
+        allowContentAccess = false
+        @Suppress("DEPRECATION")
+        allowFileAccessFromFileURLs = false
+        @Suppress("DEPRECATION")
+        allowUniversalAccessFromFileURLs = false
+        setSupportMultipleWindows(false)
+        cacheMode = WebSettings.LOAD_NO_CACHE
+    }
+    webChromeClient = WebChromeClient()
+    webViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+        override fun shouldInterceptRequest(
+            view: WebView?,
+            request: WebResourceRequest?,
+        ): WebResourceResponse? {
+            val scheme = request?.url?.scheme?.lowercase().orEmpty()
+            return if (scheme == "about" || scheme == "data") {
+                null
+            } else {
+                WebResourceResponse(
+                    "text/plain",
+                    "utf-8",
+                    403,
+                    "Offline Sandbox Blocked",
+                    emptyMap(),
+                    ByteArrayInputStream(ByteArray(0)),
+                )
+            }
+        }
+    }
+    if (interceptParentTouch) {
+        setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+            }
+            false
+        }
+    }
+    loadDataWithBaseURL(null, htmlSource, "text/html", "UTF-8", null)
+}
+
 @Composable
 internal fun InteractiveArtifactDialog(
     htmlSource: String,
@@ -2723,7 +2796,7 @@ internal fun InteractiveArtifactDialog(
 ) {
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = true),
     ) {
         Surface(
             color = MbColors.Bg,
@@ -2754,31 +2827,12 @@ internal fun InteractiveArtifactDialog(
                         Icon(Icons.Rounded.Close, contentDescription = "Cerrar mini-app", tint = MbColors.TextPrimary)
                     }
                 }
-                AndroidView(
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            CookieManager.getInstance().setAcceptCookie(false)
-                            settings.apply {
-                                javaScriptEnabled = true
-                                domStorageEnabled = false
-                                blockNetworkLoads = true
-                                blockNetworkImage = true
-                                allowFileAccess = false
-                                allowContentAccess = false
-                                @Suppress("DEPRECATION")
-                                allowFileAccessFromFileURLs = false
-                                @Suppress("DEPRECATION")
-                                allowUniversalAccessFromFileURLs = false
-                                setSupportMultipleWindows(false)
-                            }
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
-                            }
-                            loadDataWithBaseURL("https://sandbox.handpilot.local/", htmlSource, "text/html", "UTF-8", null)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                )
+                key(htmlSource) {
+                    AndroidView(
+                        factory = { ctx -> createOfflineSandboxWebView(ctx, htmlSource, interceptParentTouch = false) },
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                    )
+                }
             }
         }
     }
@@ -3201,47 +3255,7 @@ private fun InlineMicroAppCard(
             key(htmlSource, reloadNonce) {
                 AndroidView(
                     factory = { ctx ->
-                        WebView(ctx).apply {
-                            setBackgroundColor(android.graphics.Color.parseColor("#0A0A0D"))
-                            CookieManager.getInstance().setAcceptCookie(false)
-                            settings.apply {
-                                javaScriptEnabled = true
-                                domStorageEnabled = false
-                                blockNetworkLoads = true
-                                blockNetworkImage = true
-                                allowFileAccess = false
-                                allowContentAccess = false
-                                @Suppress("DEPRECATION")
-                                allowFileAccessFromFileURLs = false
-                                @Suppress("DEPRECATION")
-                                allowUniversalAccessFromFileURLs = false
-                                setSupportMultipleWindows(false)
-                            }
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView?,
-                                    request: WebResourceRequest?,
-                                ): Boolean = true
-                            }
-                            setOnTouchListener { v, event ->
-                                when (event.actionMasked) {
-                                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                                        v.parent?.requestDisallowInterceptTouchEvent(true)
-                                    }
-                                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                                        v.parent?.requestDisallowInterceptTouchEvent(false)
-                                    }
-                                }
-                                false
-                            }
-                            loadDataWithBaseURL(
-                                "https://sandbox.handpilot.local/",
-                                htmlSource,
-                                "text/html",
-                                "UTF-8",
-                                null,
-                            )
-                        }
+                        createOfflineSandboxWebView(ctx, htmlSource, interceptParentTouch = true)
                     },
                     modifier = Modifier
                         .fillMaxWidth()
