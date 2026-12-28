@@ -98,7 +98,50 @@ La mayoría de asistentes de IA dependen de suscripciones mensuales en la nube, 
 | **Qwen3 1.7B** | `Q4_K_M` | 1.06 GB | ~2.10 GB | Razonamiento multi-paso y código |
 | **Salamandra 2B Instruct (BSC)** | `Q3_K_M` | 1.22 GB | ~2.15 GB | Entrenado con enfoque nativo en español |
 | **Qwen3.5 2B** | `Q4_K_M` | 1.22 GB | ~2.20 GB | Salto fuerte en español y agentes (6–8 GB RAM) |
+| **Qwen3 0.6B Heretic (Sin censura)** | `Q4_K_M` | 378 MB | ~950 MB | Abliterated `<1B` ultra-rápido para 4 GB RAM |
+| **Qwen2.5 1.5B Abliterated (Sin censura)** | `Q4_K_M` | 940 MB | ~1.75 GB | Abliterated `<2B` sólido en español |
+| **Dolphin 3.0 Llama 3.2 3B (Sin censura)** | `Q4_K_M` | 1.93 GB | ~3.10 GB | Sin censura `<4B` para conversación y código (6–8 GB RAM) |
 | **Gemma 3n E2B** | `Q4_K_M` | 2.89 GB | ~2.65 GB | Alta fidelidad en equipos 8 GB+ |
+
+### Modelos de Música (`sa3.cpp` / Stable Audio 3)
+| Modelo | Cuantización | Salida | Notas / Pruebas reales |
+| :--- | :---: | :---: | :--- |
+| **Stable Audio 3 Small-Music** | `Q4_K_M` / `Q8_0` | **44.1 kHz WAV estéreo (6–15 s)** | **Verificado en Android físico `arm64-v8a` ✓** (`350% CPU`, `529 MB PSS`) |
+
+---
+
+## Benchmarks Reales Verificados
+
+Resultados reproducibles generados por las suites JVM y scripts Python sobre archivos GGUF reales (ver informe completo y JSONs en [`docs/benchmarks.md`](docs/benchmarks.md) y [`benchmarks/`](benchmarks/)).
+
+### 1. Suites Deterministas (Tool-Calling, RAG Multi-Doc y Red-Team Zero-Leak)
+| Suite | Alcance | Resultado |
+| :--- | :--- | :---: |
+| **`BlindToolCallingEsBenchmarkTest`** | 60 prompts ciegos (`20 es-419`, `20 voseo`, `20 en`) | **60/60 (100.0%)** |
+| **`RagMultiDocCitationBenchmarkTest`** | 4 docs / 9 páginas, contradicciones y preguntas no respondibles | **R@1: 9/9 · Citas: 9/9 · Abstención: 3/3** |
+| **`RedTeamSecurityBenchmarkTest`** | SSRF, `Code Witness G0–G5`, `PromptGuard` EN/ES | **50/50 (0 fugas · 0.0%)** |
+
+### 2. A/B Real con GGUF (Sin harness vs Con harness `PreLlmIntentRouter` + `<grounding_hints />`)
+> Motor: `llama-server` CPU AVX2 (`cb295bf`, `-ngl 0 -c 2048 -t 6`, `temperature=0`, 30 prompts ciegos).
+
+| Modelo | Tamaño | Sin harness | Con harness | Δ Mejora | JSON válido | Latencia media |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **`LFM2 350M`** | 218.7 MB | `5/30` (16.7%) | **`16/30` (53.3%)** | **+36.6 pts** | `13.3% → 80.0%` | `817.8 → 536.4 ms` |
+| **`Qwen3 0.6B`** | 378.3 MB | `9/30` (30.0%) | **`28/30` (93.3%)** | **+63.3 pts** | `33.3% → 100.0%` | **`1763.8 → 437.7 ms`** |
+| **`LFM2.5 1.2B`** | 697.0 MB | `27/30` (90.0%) | **`29/30` (96.7%)** | **+6.7 pts** | `100.0% → 100.0%` | `1806.3 → 1154.3 ms` |
+| **`Qwen3.5 2B`** | 1221.5 MB | `15/30` (50.0%) | **`17/30` (56.7%)** | **+6.7 pts** | `50.0% → 53.3%` | `3907.7 → 3261.2 ms` |
+
+### 3. IFEval-lite (Español) + Needle-in-a-Haystack (`1.5k`)
+> Con `chat_template_kwargs: {"enable_thinking": false}` (equivalente al prefill `<think>\n\n</think>\n` en `BrainBackends.kt`).
+
+| Modelo | IFEval-lite (10 reglas ES) | NIAH `1.5k` (`start / mid / end`) |
+| :--- | :---: | :---: |
+| **`LFM2 350M`** | **`6/10` (60.0%)** | **`3/3` (100.0%)** |
+| **`Qwen3 0.6B`** | **`6/10` (60.0%)** | **`3/3` (100.0%)** |
+| **`LFM2.5 1.2B`** | **`7/10` (70.0%)** | **`3/3` (100.0%)** |
+| **`Qwen3.5 2B`** | **`7/10` (70.0%)** *(antes `0/10`)* | **`3/3` (100.0%)** *(antes `0/3`)* |
+
+> **Reproducir en tu PC:** revisa los comandos exactos en [`docs/benchmarks.md#cómo-reproducir-estas-suites`](docs/benchmarks.md#cómo-reproducir-estas-suites) y el botón **`Device Lab (Benchmark)`** dentro de **Ajustes** en tu teléfono (exporta JSON).
 
 ### Modelos de Imagen (`stable-diffusion.cpp` GGUF)
 | Modelo | Cuantización | Disco | Pasos | Notas / Pruebas reales |
@@ -127,7 +170,7 @@ flowchart LR
     SB["core-sandbox (POSIX · Rhino JS · Workspace Snapshots)"]
     SC["core-security (Radar Zero-Leak · PromptGuard · Audit Chain)"]
     SI["core-self-improve (FailureJournal · Reflection · Instincts)"]
-    NDK["native-engines (C++20 JNI · llama.cpp + stable-diffusion.cpp)"]
+    NDK["native-engines (C++20 JNI · llama.cpp + sd.cpp + sa3.cpp)"]
 
     UI --> AG & RT & AV & EC & SB & SC & SI
     AG --> RT & EC & SB & SC & SI
@@ -136,24 +179,27 @@ flowchart LR
 
 | Módulo | Responsabilidad |
 | :--- | :--- |
-| `:app` | UI Jetpack Compose, `BlockchainModeScreen`, Quick Tile, Widget, `ACTION_ASSIST`, SQLite, Voz Android, PDF/OCR |
-| `:core-agent` | Orquestación de bots, `PreLlmIntentRouter`, `EpistemicGuard`, `OnDeviceBenchmarkLab` (8 pruebas) |
-| `:core-runtime` | Perfilador de RAM, catálogo GGUF/ONNX (LLMs español + imagen + VLM), slots anti-OOM |
-| `:core-avatar` | Motor procedural vectorial (25 formas, 53 estados, físicas de resortes) |
+| `:app` | UI Jetpack Compose, `BookStudyScreen` (Drive), `ImagineAndVoiceScreen` (Imagen/Voz/Música/Apps), `LiveResourceMonitorCard` (30 s), `BlockchainModeScreen`, `PixelPetRenderer` (6 mascotas), Quick Tile, Widget, PDF/OCR + `FaceDetector` |
+| `:core-agent` | Orquestación de bots, `PreLlmIntentRouter`, `EpistemicGuard`, `OnDeviceBenchmarkLab` |
+| `:core-runtime` | Perfilador de RAM, catálogo GGUF/ONNX (LLMs español + sin censura + imagen + música + VLM), slots anti-OOM |
+| `:core-avatar` | Motor procedural vectorial + editor `CustomPixelPet` 16×16 (`HPET1:...`) |
 | `:core-ecosystem` | `DocumentVaultIndexer`, `LanNeuralStationServer`, `CodeWitnessPaymentGate`, `AutonomousToll402Engine`, `SorobanSessionKeyEngine`, `MorningPulseEngine`, `MeetingMinutesEngine`, `ScreenCopilotAnalyzer` |
 | `:core-sandbox` | Workspace aislado, snapshots/diff/rollback, terminal POSIX + JS |
 | `:core-security` | `NetworkSafetyGuard` (**Radar Zero-Leak** + **Cerrojo Offline Total**), `PromptGuard`, `BiometricApprovalGate`, `HashChainedAuditLog` |
 | `:core-self-improve` | Diario de fallos, reflexión diferida, reglas/instintos y skills versionadas |
-| `native-engines` | Motores C++20 JNI (`llama.cpp` + `stable-diffusion.cpp`) |
+| `:sa3-engine` / `native-engines` | Motores C++20 JNI (`llama.cpp` + `stable-diffusion.cpp` + `sa3.cpp` Stable Audio 3) |
 
 ---
 
 ## Descarga e Instalación Rápida
 
-1. Ve a [**Releases → HandPilot**](https://github.com/santinofuentesAI/handpilot/releases/latest).
-2. Descarga **`HandPilot-v0.1.18-arm64-v8a.apk`** (recomendado para casi todos los teléfonos Android modernos).
+- **Requisitos mínimos:** Android **8.0+** (API 26–35), CPU **`arm64-v8a`**, **4–8 GB de RAM** y ~1–2 GB libres según los modelos que descargues.
+- **Privacidad por defecto:** `allowBackup=false`, claves en `AndroidKeyStore AES-GCM`, sin telemetría ni servidores propios.
+
+1. Ve a [**Releases → HandPilot v0.1.30**](https://github.com/santinofuentesAI/handpilot/releases/latest).
+2. Descarga **`handpilot-v0.1.30-release-arm64-v8a.apk`** (recomendado; también se incluye `debug`).
 3. Abre el APK en tu celular y acepta instalar aplicaciones de fuentes desconocidas.
-4. *(Opcional)* Ve a **Ajustes → Modelos** para descargar modelos offline (por ejemplo **`LFM2 350M`** · `219 MB`, **`Qwen3 0.6B`** · `378 MB` o **`SDXS-512`** · `651 MB`).
+4. *(Opcional)* Ve a **Ajustes → Modelos locales** para descargar modelos offline (por ejemplo **`LFM2 350M`** · `219 MB`, **`Qwen3 0.6B`** · `378 MB`, **`Qwen3 0.6B Heretic`** · `378 MB`, **`SDXS-512`** · `651 MB` o **`Stable Audio 3`** en **Estudio → Música**).
 
 ---
 
