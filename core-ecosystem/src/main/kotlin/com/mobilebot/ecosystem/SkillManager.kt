@@ -119,6 +119,78 @@ object SkillManager {
                 2. Usa `create_study_flashcards` para generar tarjetas pregunta/respuesta listas para estudiar offline.
                 """.trimIndent()
             ),
+            parseSkillMarkdown(
+                """
+                ---
+                name: generador-pdf
+                description: Crea documentos y reportes en PDF listos para descargar en Descargas/HandPilot.
+                ---
+                # Generador de PDF Descargable
+                1. Estructura el contenido en título, secciones claras, tablas o viñetas breves.
+                2. Genera el archivo PDF en `workspace/pdfs/{{nombre}}.pdf` y exporta copia a `Descargas/HandPilot`.
+                3. Indica al usuario el nombre exacto del archivo y cuántas páginas contiene.
+                """.trimIndent()
+            ),
+            parseSkillMarkdown(
+                """
+                ---
+                name: exportador-csv-hojas
+                description: Convierte listas, tablas o gastos en archivos CSV compatibles con Excel y Google Sheets.
+                ---
+                # Exportador CSV / Hojas de Cálculo
+                1. Normaliza columnas limpias con encabezados en la primera fila (`Fecha,Concepto,Categoria,Monto`).
+                2. Escapa comas y comillas correctamente (RFC 4180) y guarda el archivo en `workspace/datos/{{nombre}}.csv`.
+                3. Muestra una vista previa en tabla Markdown y la ruta lista para abrir en Excel/Sheets.
+                """.trimIndent()
+            ),
+            parseSkillMarkdown(
+                """
+                ---
+                name: control-gastos
+                description: Registra ingresos y gastos offline, calcula totales por categoría y exporta resumen mensual en CSV o PDF.
+                ---
+                # Control de Gastos Offline
+                1. Registra cada movimiento con fecha, categoría y monto exacto usando `code_calc` para totales.
+                2. Nunca inventes cantidades: si falta un dato pregunta antes de sumar.
+                3. Permite exportar el cierre del mes a CSV (`gastos_{{mes}}.csv`) o PDF.
+                """.trimIndent()
+            ),
+            parseSkillMarkdown(
+                """
+                ---
+                name: planificador-checklist
+                description: Convierte metas o proyectos grandes en checklists accionables con prioridades y tiempos.
+                ---
+                # Planificador & Checklist
+                1. Divide el objetivo `{{objetivo}}` en pasos concretos ordenados por impacto.
+                2. Agrega casillas `[ ]` y tiempo estimado por tarea.
+                3. Guarda el plan en `notas/plan_{{objetivo}}.md` o crea una mini-app de tareas en el chat.
+                """.trimIndent()
+            ),
+            parseSkillMarkdown(
+                """
+                ---
+                name: redactor-ejecutivo
+                description: Redacta correos formales, propuestas y resúmenes ejecutivos claros en español.
+                ---
+                # Redactor Ejecutivo
+                1. Resume el mensaje en 3 partes: contexto en 1 línea, solicitud concreta y siguiente paso.
+                2. Mantén tono directo, profesional y sin relleno innecesario.
+                3. Ofrece versión corta (WhatsApp) y versión formal (correo).
+                """.trimIndent()
+            ),
+            parseSkillMarkdown(
+                """
+                ---
+                name: creador-presentaciones
+                description: Arma guiones y diapositivas estructuradas listas para exportar a PDF en slides/.
+                ---
+                # Creador de Presentaciones
+                1. Organiza el tema `{{tema}}` en 5 a 8 diapositivas con título claro y 3 viñetas cortas por lámina.
+                2. Incluye una lámina de cierre con conclusión y próximos pasos.
+                3. Usa `create_slides_pdf` para exportarla a PDF descargable.
+                """.trimIndent()
+            ),
         )
     }
 

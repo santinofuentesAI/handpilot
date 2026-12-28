@@ -96,15 +96,18 @@ Java_com_mobilebot_sa3_Sa3MusicBridge_nativeGenerateMusicWav(
     api->context_config_init(&cfg);
     cfg.models_dir = modelsDir.c_str();
     cfg.variant = "small-music";
-    cfg.dit_encoding = "Q4_K_M";
-    cfg.text_encoder_encoding = "Q8_0";
-    cfg.autoencoder_encoding = "Q4_K_M";
-    cfg.device = "CPU";
+    cfg.dit_encoding = "q4_k_m";
+    cfg.text_encoder_encoding = "q8_0";
+    cfg.autoencoder_encoding = "q4_k_m";
+    cfg.device = "cpu";
     cfg.cpu_threads = threads > 0 ? threads : 4;
 
     sa3_context* ctx = nullptr;
-    if (api->context_create(&cfg, &ctx, &err) != SA3_STATUS_OK_V1 || !ctx) {
-        std::string msg = err.message[0] ? err.message : "Error cargando modelos Stable Audio 3.";
+    const sa3_status_v1 createSt = api->context_create(&cfg, &ctx, &err);
+    if (createSt != SA3_STATUS_OK_V1 || !ctx) {
+        std::string msg = err.message[0]
+            ? (std::string(err.message) + " (status=" + std::to_string(static_cast<int>(createSt)) + ")")
+            : ("Error cargando modelos Stable Audio 3 (status=" + std::to_string(static_cast<int>(createSt)) + ", dir=" + modelsDir + ").");
         return env->NewStringUTF(msg.c_str());
     }
 
