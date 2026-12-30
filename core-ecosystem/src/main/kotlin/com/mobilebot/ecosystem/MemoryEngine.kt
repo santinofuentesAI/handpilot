@@ -271,8 +271,22 @@ class MemoryEngine(
         return out
     }
 
-    private fun tokenize(s: String): Set<String> =
-        s.lowercase().split(Regex("[^a-z0-9áéíóúüñ]+")).filter { it.length >= 2 }.toSet()
+    private val stopWords = setOf(
+        "el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "al", "en", "es", "son",
+        "por", "para", "con", "sin", "que", "qué", "como", "cómo", "cual", "cuál", "quien", "quién",
+        "donde", "dónde", "cuando", "cuándo", "porque", "pero", "mas", "más", "menos", "muy", "tan",
+        "se", "su", "sus", "mi", "mis", "tu", "tus", "me", "te", "le", "les", "nos", "lo", "le",
+        "ya", "no", "si", "sí", "ni", "ha", "han", "hay", "fue", "ser", "esta", "está", "este",
+        "esto", "eso", "esa", "ese", "todo", "toda", "todos", "todas", "otro", "otra", "sobre",
+        "entre", "hasta", "desde", "the", "and", "for", "are", "but", "not", "you", "all", "can",
+        "was", "one", "our", "out", "with", "that", "this", "from", "have", "what", "who", "how",
+        "why", "when", "where", "which", "your", "their", "they", "them", "its", "into", "about",
+    )
+
+    private fun tokenize(s: String): Set<String> {
+        val raw = s.lowercase().split(Regex("[^a-z0-9áéíóúüñ]+")).filter { it.length >= 2 }
+        return raw.filter { it !in stopWords }.toSet()
+    }
 
     private fun idfWeightedLexical(
         q: Set<String>,

@@ -2,6 +2,12 @@ package com.mobilebot.app.ui
 
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +17,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,10 +38,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -122,14 +133,97 @@ fun PlaygroundScreen(vm: MobileBotViewModel) {
     var selectedCategory by remember { mutableStateOf("Todos") }
     var active3dHtml by remember { mutableStateOf<String?>(null) }
 
+    var gnmResult by remember { mutableStateOf<GnmLandmarkResult?>(null) }
+    var ocrDetResult by remember { mutableStateOf<OcrDetResult?>(null) }
+    var sileroResult by remember { mutableStateOf<SileroVadResult?>(null) }
+
+    fun fileFor(item: PlaygroundItem): File = File(File(baseDir, item.id), item.fileName)
+
+    val gnmPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val item = PLAYGROUND_ITEMS.first { it.id == "gnm_v4_lite" }
+        scope.launch {
+            busyMap[item.id] = true
+            statusMap[item.id] = "Detectando 729 landmarks en CPU..."
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bmp = PlaygroundRunners.loadBitmap(ctx, uri, maxSide = 640)
+                        ?: error("No se pudo leer la foto.")
+                    PlaygroundRunners.runGnmLandmarks(fileFor(item), bmp)
+                }
+            }
+            res.fold(
+                onSuccess = { out ->
+                    gnmResult = out
+                    statusMap[item.id] = "${out.pointCount} landmarks · ${out.avgConfidencePct}% conf · ${out.inferenceMs} ms"
+                },
+                onFailure = { e -> statusMap[item.id] = "Error GNM: ${e.message}" },
+            )
+            busyMap[item.id] = false
+        }
+    }
+
+    val ocrPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val item = PLAYGROUND_ITEMS.first { it.id == "pp_ocr_det" }
+        scope.launch {
+            busyMap[item.id] = true
+            statusMap[item.id] = "Buscando líneas de texto en CPU..."
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bmp = PlaygroundRunners.loadBitmap(ctx, uri, maxSide = 640)
+                        ?: error("No se pudo leer la foto.")
+                    PlaygroundRunners.runOcrDetector(fileFor(item), bmp)
+                }
+            }
+            res.fold(
+                onSuccess = { out ->
+                    ocrDetResult = out
+                    statusMap[item.id] = "Texto detectado: ${out.activeCellsPct}% del área · ${out.inferenceMs} ms"
+                },
+                onFailure = { e -> statusMap[item.id] = "Error OCR: ${e.message}" },
+            )
+            busyMap[item.id] = false
+        }
+    }
+
+    fun launchSileroVad() {
+        val item = PLAYGROUND_ITEMS.first { it.id == "silero_vad" }
+        if (busyMap[item.id] == true) return
+        scope.launch {
+            busyMap[item.id] = true
+            statusMap[item.id] = "Escuchando 3 s de micrófono..."
+            val res = withContext(Dispatchers.IO) {
+                runCatching { PlaygroundRunners.recordAndRunSileroVad(ctx, fileFor(item), durationMs = 3000) }
+            }
+            res.fold(
+                onSuccess = { out ->
+                    sileroResult = out
+                    statusMap[item.id] = "Voz detectada: ${out.speechRatioPct}% · pico ${out.peakPct}% · ${out.totalMs} ms"
+                },
+                onFailure = { e -> statusMap[item.id] = "Error VAD: ${e.message}" },
+            )
+            busyMap[item.id] = false
+        }
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) launchSileroVad()
+        else statusMap["silero_vad"] = "Error: permiso de micrófono denegado."
+    }
+
     active3dHtml?.let { html ->
         InteractiveArtifactDialog(
             htmlSource = html,
             onDismiss = { active3dHtml = null },
         )
     }
-
-    fun fileFor(item: PlaygroundItem): File = File(File(baseDir, item.id), item.fileName)
 
     fun downloadItem(item: PlaygroundItem) {
         if (busyMap[item.id] == true) return
@@ -242,7 +336,7 @@ fun PlaygroundScreen(vm: MobileBotViewModel) {
                 MbBadge("ONNX Runtime CPU", MbColors.Success)
             }
             Text(
-                "Prueba micro-modelos reales (<35 MB) en CPU móvil y abre el Visor 3D Offline.",
+                "Descarga y prueba micro-modelos reales aquí mismo con tus fotos y micrófono.",
                 fontSize = 12.5.sp,
                 color = MbColors.TextMuted,
             )
@@ -323,6 +417,72 @@ fun PlaygroundScreen(vm: MobileBotViewModel) {
                     }
                 }
 
+                // Inline live result preview per model
+                if (item.id == "gnm_v4_lite") {
+                    gnmResult?.let { out ->
+                        Image(
+                            bitmap = out.previewBitmap.asImageBitmap(),
+                            contentDescription = "729 landmarks faciales detectados",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF0A0A0D))
+                                .border(0.75.dp, item.accent.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
+                        )
+                    }
+                }
+                if (item.id == "pp_ocr_det") {
+                    ocrDetResult?.let { out ->
+                        Image(
+                            bitmap = out.heatmapBitmap.asImageBitmap(),
+                            contentDescription = "Regiones de texto detectadas por PP-OCRv6",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF0A0A0D))
+                                .border(0.75.dp, item.accent.copy(alpha = 0.4f), RoundedCornerShape(12.dp)),
+                        )
+                    }
+                }
+                if (item.id == "silero_vad") {
+                    sileroResult?.let { out ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF0A0A0D))
+                                .border(0.75.dp, item.accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().height(56.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.Bottom,
+                            ) {
+                                out.probabilities.take(48).forEach { p ->
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight(p.coerceIn(0.08f, 1f))
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(if (p >= 0.45f) Color(0xFF34D399) else Color(0xFF334155)),
+                                    )
+                                }
+                            }
+                            Text(
+                                "Verde = voz humana · Gris = silencio (${out.probabilities.size} bloques de 32 ms)",
+                                fontSize = 10.5.sp,
+                                color = MbColors.TextMuted,
+                            )
+                        }
+                    }
+                }
+
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -334,9 +494,43 @@ fun PlaygroundScreen(vm: MobileBotViewModel) {
                             onClick = { downloadItem(item) },
                         )
                     } else {
-                        if (item.isOnnx) {
-                            MbPrimaryButton(
-                                text = if (busy) "Probando..." else "Probar en ONNX",
+                        when (item.id) {
+                            "gnm_v4_lite" -> MbPrimaryButton(
+                                text = if (busy) "Analizando..." else "Elegir foto y probar",
+                                enabled = !busy,
+                                onClick = {
+                                    gnmPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                            )
+                            "silero_vad" -> MbPrimaryButton(
+                                text = if (busy) "Grabando 3 s..." else "Grabar 3 s y detectar",
+                                enabled = !busy,
+                                onClick = {
+                                    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                        launchSileroVad()
+                                    } else {
+                                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                },
+                            )
+                            "pp_ocr_det" -> MbPrimaryButton(
+                                text = if (busy) "Analizando..." else "Elegir foto y probar",
+                                enabled = !busy,
+                                onClick = {
+                                    ocrPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                            )
+                            else -> if (item.isOnnx) {
+                                MbPrimaryButton(
+                                    text = if (busy) "Probando..." else "Probar en ONNX",
+                                    enabled = !busy,
+                                    onClick = { inspectOnnxItem(item) },
+                                )
+                            }
+                        }
+                        if (item.isOnnx && item.id in setOf("gnm_v4_lite", "silero_vad", "pp_ocr_det")) {
+                            MbSecondaryButton(
+                                text = "Info ONNX",
                                 enabled = !busy,
                                 onClick = { inspectOnnxItem(item) },
                             )
@@ -346,16 +540,24 @@ fun PlaygroundScreen(vm: MobileBotViewModel) {
                             enabled = !busy,
                             onClick = {
                                 runCatching { fileFor(item).delete() }
+                                if (item.id == "gnm_v4_lite") gnmResult = null
+                                if (item.id == "pp_ocr_det") ocrDetResult = null
+                                if (item.id == "silero_vad") sileroResult = null
                                 statusMap[item.id] = "Eliminado."
                             },
                         )
                     }
                     if (item.opens3dViewer) {
+                        val isGnmWithScan = item.id == "gnm_v4_lite" && gnmResult != null
                         MbSecondaryButton(
-                            text = "Abrir Visor 3D",
+                            text = if (isGnmWithScan) "Ver MI cara en 3D" else "Abrir Visor 3D",
                             onClick = {
-                                MicroAppBuilder.buildBuiltInMicroApp("crea un visor 3d")?.let {
-                                    active3dHtml = it.html
+                                if (isGnmWithScan) {
+                                    active3dHtml = PlaygroundRunners.build3dLandmarkViewerHtml(gnmResult!!)
+                                } else {
+                                    MicroAppBuilder.buildBuiltInMicroApp("crea un visor 3d")?.let {
+                                        active3dHtml = it.html
+                                    }
                                 }
                             },
                         )

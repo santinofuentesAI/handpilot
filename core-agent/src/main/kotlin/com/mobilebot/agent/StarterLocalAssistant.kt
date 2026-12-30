@@ -27,7 +27,8 @@ object StarterLocalAssistant {
         val turns = parseTurns(chatMlPrompt)
         val systemText = turns.firstOrNull { it.first == "system" }?.second.orEmpty()
         val lastTurn = turns.lastOrNull() ?: ("user" to chatMlPrompt)
-        val lastUser = turns.lastOrNull { it.first == "user" }?.second.orEmpty().trim()
+        val rawLastUser = turns.lastOrNull { it.first == "user" }?.second.orEmpty().trim()
+        val lastUser = stripInjectedContext(rawLastUser)
 
         if (lastTurn.first == "tool") {
             return formatToolOutcome(lastUser, lastTurn.second)
@@ -317,8 +318,23 @@ object StarterLocalAssistant {
         return ToolCallParser.extract(xml)
     }
 
+    private fun stripInjectedContext(raw: String): String {
+        val markers = listOf(
+            "[BÓVEDA_RAG",
+            "[BOVEDA_RAG",
+            "[MICRO_APP",
+            "INSTRUCCIÓN: Si estos fragmentos responden",
+        )
+        var out = raw
+        for (marker in markers) {
+            val idx = out.indexOf(marker)
+            if (idx >= 0) out = out.substring(0, idx)
+        }
+        return out.trim()
+    }
+
     private fun extractUnambiguousToolCallXml(userPrompt: String, availableTools: Set<String>): String? {
-        val trimmed = userPrompt.trim()
+        val trimmed = stripInjectedContext(userPrompt)
         if (trimmed.isBlank()) return null
         val lower = trimmed.lowercase()
 
@@ -439,7 +455,7 @@ object StarterLocalAssistant {
             listOf("cómo estás", "como estas", "qué tal estás", "que tal estas", "todo bien").any { it in lower } ->
                 "¡Todo muy bien por aquí, corriendo al cien por ciento en tu teléfono sin internet! ¿En qué te ayudo hoy?"
             listOf("quién eres", "quien eres", "cómo te llamas", "como te llamas", "cuál es tu nombre", "cual es tu nombre").any { it in lower } ->
-                "Soy MobileBot, tu asistente local privado. Vivo directamente en tu celular para ayudarte con cálculos, notas, documentos PDF, imágenes y conversaciones por voz sin depender de la nube."
+                "Soy HandPilot, tu asistente local privado. Vivo directamente en tu celular para ayudarte con cálculos, notas, documentos PDF, imágenes y conversaciones por voz sin depender de la nube."
             listOf("me escuchas", "me oyes", "probando", "prueba de voz", "hola probando").any { it in lower } ->
                 "¡Sí, te escucho claro y fuerte! Pregúntame lo que necesites, por ejemplo la hora, un cálculo rápido o algo de tus documentos."
             listOf("buenos días", "buenos dias").any { it in lower } ->
@@ -783,9 +799,9 @@ object StarterLocalAssistant {
 
     private fun tryRuleOfThreeCodeCall(text: String): String? {
         val clean = text.lowercase().replace(",", ".")
-        val isRule3 = "regla de 3" in clean || "regla de tres" in clean ||
-            (clean.contains("si ") && (clean.contains("cuestan") || clean.contains("valen") || clean.contains("equivale") || clean.contains("son")))
-        if (!isRule3) return null
+        val explicitRule3 = "regla de 3" in clean || "regla de tres" in clean
+        val proportionalPhrase = Regex("\\bsi\\s+[0-9]+(?:\\.[0-9]+)?\\s+.{1,40}\\b(?:cuestan|valen|equivalen?|son|tardan|hacen|rigen|pesan|miden)\\b").containsMatchIn(clean)
+        if (!explicitRule3 && !proportionalPhrase) return null
         val nums = Regex("[0-9]+(?:\\.[0-9]+)?").findAll(clean.replace("regla de 3", "")).mapNotNull { it.value.toDoubleOrNull() }.toList()
         if (nums.size < 3 || nums[0] == 0.0) return null
         val (a, b, c) = Triple(nums[0], nums[1], nums[2])

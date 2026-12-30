@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -246,6 +248,7 @@ fun ImagineAndVoiceScreen(
     val sa3InstalledGlobal by vm.sa3Installed.collectAsState()
     val savedMicroApps by vm.savedMicroApps.collectAsState()
     var activeMicroAppHtml by remember { mutableStateOf<String?>(null) }
+    var activeLabScreen by remember { mutableStateOf<String?>(null) }
     val anyDiffInstalled = diffusionModels.any { it.id in installedIds }
 
     activeMicroAppHtml?.let { htmlSource ->
@@ -253,6 +256,54 @@ fun ImagineAndVoiceScreen(
             htmlSource = htmlSource,
             onDismiss = { activeMicroAppHtml = null },
         )
+    }
+
+    if (activeLabScreen != null) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MbColors.Bg),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MbColors.Surface)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                IconButton(
+                    onClick = { activeLabScreen = null },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Volver a Estudio",
+                        tint = MbColors.TextPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Text(
+                    if (activeLabScreen == "playground") "Playground IA (ONNX)" else "Oficina Pixel Art",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MbColors.TextPrimary,
+                )
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when (activeLabScreen) {
+                    "playground" -> PlaygroundScreen(vm)
+                    "office" -> PixelOfficeScreen(
+                        vm = vm,
+                        onSendToMainChat = { prompt ->
+                            vm.sendMessage(prompt)
+                            onNavigateTab(0)
+                        },
+                    )
+                }
+            }
+        }
+        return
     }
 
     Column(
@@ -300,6 +351,7 @@ fun ImagineAndVoiceScreen(
                 Triple(1, "Voz", true),
                 Triple(2, "Música", sa3InstalledGlobal),
                 Triple(3, "Apps", savedMicroApps.isNotEmpty()),
+                Triple(4, "Lab", true),
             )
             modes.forEach { (idx, label, ready) ->
                 val active = studioMode == idx
@@ -320,22 +372,94 @@ fun ImagineAndVoiceScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(6.dp)
+                            .size(5.dp)
                             .clip(CircleShape)
                             .background(if (ready) MbColors.Success else MbColors.TextMuted.copy(alpha = 0.45f)),
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
                         label,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (active) MbColors.TextPrimary else MbColors.TextSecondary,
+                        maxLines = 1,
                     )
                 }
             }
         }
 
-        if (studioMode == 3) {
+        if (studioMode == 4) {
+            MbCard(containerColor = MbColors.Surface) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    MbSectionHeader(
+                        title = "Laboratorio IA local",
+                        subtitle = "Modelos experimentales y equipo de agentes que corren directo en tu celular.",
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MbColors.SurfaceElevated)
+                            .border(0.75.dp, MbColors.Border, RoundedCornerShape(14.dp))
+                            .mbClickable(pressedScale = 0.98f) { activeLabScreen = "playground" }
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Playground IA (ONNX)",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MbColors.TextPrimary,
+                            )
+                            MbBadge("ONNX", MbColors.Success)
+                        }
+                        Text(
+                            "Prueba modelos ligeros en CPU: GNM v4 Lite (3D), TripoSR 3D, Silero VAD y PP-OCRv6.",
+                            fontSize = 12.5.sp,
+                            color = MbColors.TextSecondary,
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MbColors.SurfaceElevated)
+                            .border(0.75.dp, MbColors.Border, RoundedCornerShape(14.dp))
+                            .mbClickable(pressedScale = 0.98f) { activeLabScreen = "office" }
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Oficina Pixel Art",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MbColors.TextPrimary,
+                            )
+                            MbBadge("6 bots", MbColors.Info)
+                        }
+                        Text(
+                            "Delega una tarea y mira cómo 6 mini-agentes se coordinan, reintentan y revisan el resultado.",
+                            fontSize = 12.5.sp,
+                            color = MbColors.TextSecondary,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(48.dp))
+        } else if (studioMode == 3) {
             // =========================================================================
             // GALERÍA DE MICRO-APPS OFFLINE (guardadas desde el chat o plantillas)
             // =========================================================================

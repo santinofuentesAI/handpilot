@@ -492,7 +492,7 @@ class CoreAgentTest {
     fun `starter assistant handles conversational Spanish voice call prompts naturally`() {
         val prompts = listOf(
             "Hola, ¿cómo estás?" to "teléfono",
-            "¿Quién eres?" to "MobileBot",
+            "¿Quién eres?" to "HandPilot",
             "¿Me escuchas?" to "escucho",
             "Cuéntame un chiste" to "virus",
             "Muchas gracias" to "gusto",
@@ -1074,6 +1074,16 @@ class CoreAgentTest {
         val chars = StarterLocalAssistant.extractUnambiguousToolCall("cuantas letras tiene la palabra ferrocarril?", tools)
         assertEquals("code_calc", chars?.name)
         assertTrue(chars?.arguments?.get("code")?.jsonPrimitive?.content?.contains("w.length") == true)
+
+        // Regression: injected Vault RAG text must never trigger deterministic tools (e.g. rule-of-3)
+        val poisonedWithRag = """
+            weon que hacei
+
+            [BÓVEDA_RAG · Fragmentos locales verificados]
+            - [Guía Rápida HandPilot · p. 1]: si 1 dato equivale a 1, los modelos 202 usan herramientas locales y son rápidos.
+            INSTRUCCIÓN: Si estos fragmentos responden la consulta, úsalos y cita el archivo y página exactos entre corchetes.
+        """.trimIndent()
+        assertEquals(null, StarterLocalAssistant.extractUnambiguousToolCall(poisonedWithRag, tools))
     }
 
     @Test
