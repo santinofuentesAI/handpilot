@@ -43,6 +43,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -2928,17 +2930,19 @@ private fun MessageAttachments(
             if (bmp != null) {
                 Box(
                     modifier = Modifier
+                        .widthIn(max = 360.dp)
                         .fillMaxWidth()
-                        .height(240.dp)
+                        .heightIn(min = 180.dp, max = 320.dp)
                         .clip(RoundedCornerShape(16.dp))
+                        .background(MbColors.SurfaceSoft)
                         .border(0.75.dp, MbColors.Border, RoundedCornerShape(16.dp))
                         .mbClickable(pressedScale = 0.98f) { onOpenImage?.invoke(f) },
                 ) {
                     Image(
                         bitmap = bmp,
                         contentDescription = f.name,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth(),
+                        contentScale = ContentScale.Fit,
                     )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),

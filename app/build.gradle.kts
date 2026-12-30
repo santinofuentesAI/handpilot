@@ -13,8 +13,8 @@ android {
         applicationId = "com.mobilebot.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "0.1.30"
+        versionCode = 31
+        versionName = "0.1.31"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         val targetAbis = (project.findProperty("mobilebot.abis") as String?)
@@ -114,6 +114,7 @@ dependencies {
     implementation(project(":llama-engine-v82"))
     implementation(project(":engines-v82"))
     implementation(project(":sa3-engine"))
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

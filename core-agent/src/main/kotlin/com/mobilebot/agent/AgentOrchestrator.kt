@@ -707,6 +707,43 @@ class AgentOrchestrator(
                         resolvedVisible = recoveredText
                     }
                 }
+                if (resolvedVisible.isNotBlank() &&
+                    resolvedVisible.length >= (effectiveMaxTokens * 2.6).toInt().coerceAtLeast(320) &&
+                    !resolvedVisible.trimEnd().let { it.endsWith('.') || it.endsWith('!') || it.endsWith('?') || it.endsWith("```") || it.endsWith("</html>") }
+                ) {
+                    pushStep(
+                        AgentExecutionStep(
+                            kind = "PLAN",
+                            title = "Continuando respuesta larga...",
+                            detail = "Se alcanzó el límite del turno; compactando contexto y continuando.",
+                            status = "RUNNING",
+                        )
+                    )
+                    val contReq = LlmRequest(
+                        messages = listOf(
+                            ChatTurnMessage("system", "Continúa EXACTAMENTE desde donde se cortó el texto anterior. NO repitas frases previas ni saludos."),
+                            ChatTurnMessage("user", "Último fragmento generado:\n${resolvedVisible.takeLast(220)}\n\nContinúa directamente:"),
+                        ),
+                        tools = emptyList(),
+                        temperature = adaptiveTemp.coerceAtMost(0.35),
+                        maxTokens = 640,
+                        taskCategory = taskCategory,
+                        enableThinking = false,
+                    )
+                    val contBuf = StringBuilder()
+                    runCatching {
+                        backend.streamCompletion(contReq, bot.brainConfig).collect { ev ->
+                            if (ev is LlmStreamEvent.TokenDelta) {
+                                contBuf.append(ev.text)
+                                _liveStreamingText.value = "$resolvedVisible${contBuf}"
+                            }
+                        }
+                    }
+                    val (_, contVisible) = extractThinkingAndVisible(contBuf.toString())
+                    if (contVisible.isNotBlank()) {
+                        resolvedVisible = resolvedVisible + contVisible
+                    }
+                }
                 finalText = resolvedVisible
                 if (done.tokensPerSec > 0.0) {
                     _lastTokensPerSec.value = done.tokensPerSec

@@ -14,12 +14,12 @@ object MicroAppBuilder {
     )
 
     private val microAppIntentRegex = Regex(
-        pattern = """\b(haz|hazme|haceme|hacer|crea|creame|crear|arma|armame|armar|construye|construyeme|construir|programa|programame|programar|genera|generame|generar|diseña|diseñame|dame|pon|ponme|quiero|jugar|juguemos|puedes|lanzar|tirar|girar|elegir|sortear|make|build|create|play|write|flip|roll|spin)\b.{0,60}\b(juego|videojuego|minijuego|game|snake|serpiente|culebrita|pong|tetris|2048|memoria|parejas|memory|gato|tic[\s-]?tac[\s-]?toe|tres\s+en\s+raya|calculad\w*|calculator|cron[oó]metro|temporizador|timer|pomodoro|tracker|checklist|todo\s*list|lista\s+de\s+tareas|notas|mini[\s-]?app|micro[\s-]?app|app\s+interactiva|html|conversor|convertidor|converter|simulador|flashcards|dado|dados|ruleta|moneda|cara\s+o\s+cruz|loter[ií]a|rifa|sorteo|n[uú]mero\w*|piedra|papel|tijera|bola\s*8|equipos?|contraseñ\w*|password|vueltas?|laps?)\b""",
+        pattern = """\b(haz|hazme|haceme|hacer|crea|creame|crear|arma|armame|armar|construye|construyeme|construir|programa|programame|programar|genera|generame|generar|diseña|diseñame|dame|pon|ponme|quiero|jugar|juguemos|puedes|lanzar|tirar|girar|elegir|sortear|make|build|create|play|write|flip|roll|spin)\b.{0,60}\b(juego|videojuego|minijuego|game|snake|serpiente|culebrita|pong|tetris|2048|memoria|parejas|memory|gato|tic[\s-]?tac[\s-]?toe|tres\s+en\s+raya|calculad\w*|calculator|cron[oó]metro|temporizador|timer|pomodoro|tracker|checklist|todo\s*list|lista\s+de\s+tareas|notas|mini[\s-]?app|micro[\s-]?app|app\s+interactiva|html|conversor|convertidor|converter|simulador|flashcards|dado|dados|ruleta|moneda|cara\s+o\s+cruz|loter[ií]a|rifa|sorteo|n[uú]mero\w*|piedra|papel|tijera|bola\s*8|equipos?|contraseñ\w*|password|vueltas?|laps?|visor\s*3d|modelo\s*3d|3d)\b""",
         options = setOf(RegexOption.IGNORE_CASE),
     )
 
     private val directGameRegex = Regex(
-        pattern = """^\s*(?:juego\s+(?:de\s+)?|mini[\s-]?app\s+(?:de\s+)?)?(snake|serpiente|culebrita|2048|memoria|parejas|gato|tic[\s-]?tac[\s-]?toe|tres\s+en\s+raya|pomodoro|cron[oó]metro|temporizador|calculad\w*(?:\s+cient[ií]f\w*)?|checklist|todo\s*list|conversor|dado|dados|ruleta|moneda|cara\s+o\s+cruz|loter[ií]a|bola\s*8|piedra\s+papel\s+o\s+tijera|equipos|contraseñas?)\s*[\?!\.]*\s*$""",
+        pattern = """^\s*(?:juego\s+(?:de\s+)?|mini[\s-]?app\s+(?:de\s+)?)?(snake|serpiente|culebrita|2048|memoria|parejas|gato|tic[\s-]?tac[\s-]?toe|tres\s+en\s+raya|pomodoro|cron[oó]metro|temporizador|calculad\w*(?:\s+cient[ií]f\w*)?|checklist|todo\s*list|conversor|dado|dados|ruleta|moneda|cara\s+o\s+cruz|loter[ií]a|bola\s*8|piedra\s+papel\s+o\s+tijera|equipos|contraseñas?|visor\s*3d|3d)\s*[\?!\.]*\s*$""",
         options = setOf(RegexOption.IGNORE_CASE),
     )
 
@@ -84,6 +84,12 @@ object MicroAppBuilder {
                 title = "Juego de Memoria",
                 intro = "Armé este juego de **Memoria** 100% offline. Encuentra todos los pares en el menor número de intentos.",
                 html = MEMORY_HTML,
+            )
+            Regex("""\b(visor\s*3d|modelo\s*3d|malla\s*3d|obj|3d)\b""").containsMatchIn(p) -> BuiltMicroApp(
+                id = "viewer_3d",
+                title = "Visor 3D Offline",
+                intro = "Listo — aquí tienes el **Visor 3D Offline**. Arrastra para rotar 360°, usa zoom, cambia de figura o carga tu propio archivo `.obj`.",
+                html = VIEWER_3D_HTML,
             )
             Regex("""\b(moneda|cara\s+o\s+cruz|coin)\b""").containsMatchIn(p) -> BuiltMicroApp(
                 id = "coin_flip",
@@ -962,4 +968,49 @@ load();
 <style>*{box-sizing:border-box;user-select:none}body{margin:0;padding:14px;background:#0A0A0D;color:#F4F4F5;font-family:system-ui,sans-serif;text-align:center}.t{font-size:40px;font-weight:800;font-variant-numeric:tabular-nums;margin:8px 0}.row{display:flex;gap:8px;justify-content:center;margin-bottom:10px}button{background:#18181E;color:#F4F4F5;border:1px solid #2A2A34;border-radius:999px;padding:9px 16px;font-size:13px;font-weight:700}.pri{background:#10B981;color:#052E16;border-color:#10B981}.laps{max-height:140px;overflow:auto;font-size:12px;color:#A1A1AA;text-align:left;max-width:260px;margin:0 auto}</style></head>
 <body><div class="t" id="t">00:00.0</div><div class="row"><button class="pri" id="st">Iniciar</button><button id="lp">Vuelta</button><button id="rs">Cero</button></div><div class="laps" id="laps"></div>
 <script>(function(){let ms=0,run=false,iv=null,n=0;const t=document.getElementById('t'),st=document.getElementById('st'),laps=document.getElementById('laps');const fmt=x=>String(Math.floor(x/60000)).padStart(2,'0')+':'+String(Math.floor((x%60000)/1000)).padStart(2,'0')+'.'+Math.floor((x%1000)/100);st.onclick=()=>{run=!run;st.textContent=run?'Pausa':'Iniciar';if(run)iv=setInterval(()=>{ms+=100;t.textContent=fmt(ms);},100);else clearInterval(iv);};document.getElementById('lp').onclick=()=>{if(!ms)return;n++;laps.innerHTML='<div>Vuelta '+n+' · '+fmt(ms)+'</div>'+laps.innerHTML;};document.getElementById('rs').onclick=()=>{run=false;clearInterval(iv);ms=0;n=0;t.textContent='00:00.0';st.textContent='Iniciar';laps.innerHTML='';};})();</script></body></html>"""
+
+    private const val VIEWER_3D_HTML = """<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Visor 3D Offline</title>
+<style>*{box-sizing:border-box;user-select:none}body{margin:0;padding:8px;background:#090A0F;color:#F4F4F5;font-family:system-ui,sans-serif;text-align:center}.top{display:flex;gap:5px;justify-content:center;flex-wrap:wrap;margin-bottom:6px}button,label{background:#161922;color:#E4E4E7;border:1px solid #2A3040;border-radius:999px;padding:5px 10px;font-size:11px;font-weight:700}button.on{background:#10B981;color:#052E16;border-color:#10B981}canvas{width:100%;max-width:340px;height:265px;border-radius:14px;background:radial-gradient(circle at 50% 35%,#171C2A,#090A0F 72%);border:1px solid #242A3A;touch-action:none}.info{font-size:10.5px;color:#8B92A3;margin-top:4px}input[type=file]{display:none}</style></head>
+<body>
+<div class="top">
+  <button id="mHead" class="on">Cabeza 3D</button>
+  <button id="mCube">Cubo</button>
+  <button id="mPyr">Pirámide</button>
+  <button id="mTorus">Toro</button>
+  <label for="fObj">+ .OBJ</label><input id="fObj" type="file" accept=".obj,.txt">
+</div>
+<canvas id="cv" width="340" height="265"></canvas>
+<div class="top" style="margin-top:6px">
+  <button id="zOut">− Zoom</button>
+  <button id="zIn">+ Zoom</button>
+  <button id="spin" class="on">Auto-giro</button>
+  <button id="wire">Malla</button>
+</div>
+<div class="info" id="inf">Arrastra para rotar 360° · 100% Offline</div>
+<script>(function(){
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d'),inf=document.getElementById('inf');
+let verts=[],faces=[],rx=0.25,ry=0.4,zoom=1.0,auto=true,wire=false,drag=false,lx=0,ly=0;
+function makeCube(){verts=[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];faces=[[0,1,2,3],[4,5,6,7],[0,1,5,4],[2,3,7,6],[0,3,7,4],[1,2,6,5]];}
+function makePyr(){verts=[[0,-1.3,0],[-1,1,-1],[1,1,-1],[1,1,1],[-1,1,1]];faces=[[0,1,2],[0,2,3],[0,3,4],[0,4,1],[1,4,3,2]];}
+function makeTorus(){verts=[];faces=[];const R=1.05,r=0.38,M=16,N=10;for(let i=0;i<M;i++){const u=i/M*Math.PI*2;for(let j=0;j<N;j++){const v=j/N*Math.PI*2;verts.push([(R+r*Math.cos(v))*Math.cos(u),r*Math.sin(v),(R+r*Math.cos(v))*Math.sin(u)]);}}for(let i=0;i<M;i++)for(let j=0;j<N;j++){const a=i*N+j,b=((i+1)%M)*N+j,c=((i+1)%M)*N+(j+1)%N,d=i*N+(j+1)%N;faces.push([a,b,c,d]);}}
+function makeHead(){verts=[];faces=[];const la=12,lo=16;for(let i=0;i<=la;i++){const th=i/la*Math.PI;for(let j=0;j<lo;j++){const ph=j/lo*Math.PI*2;let x=Math.sin(th)*Math.cos(ph)*0.92,y=-Math.cos(th)*1.22,z=Math.sin(th)*Math.sin(ph)*0.96;if(z>0.4&&y>-0.15&&y<0.45&&Math.abs(x)<0.22)z+=0.18*(1-Math.abs(x)/0.22);if(y>0.35&&z>0)x*=0.85;verts.push([x,y,z]);}}for(let i=0;i<la;i++)for(let j=0;j<lo;j++){const a=i*lo+j,b=a+lo,c=i*lo+(j+1)%lo+lo,d=i*lo+(j+1)%lo;faces.push([a,b,c,d]);}}
+function parseObj(txt){const v=[],f=[];txt.split(/\r?\n/).forEach(l=>{const p=l.trim().split(/\s+/);if(p[0]==='v'&&p.length>=4)v.push([+p[1],-+p[2],+p[3]]);else if(p[0]==='f'&&p.length>=4)f.push(p.slice(1).map(s=>parseInt(s.split('/')[0],10)-1));});if(!v.length)return false;let mx=0;v.forEach(p=>{mx=Math.max(mx,Math.abs(p[0]),Math.abs(p[1]),Math.abs(p[2]));});const s=mx>0?1.35/mx:1;verts=v.map(p=>[p[0]*s,p[1]*s,p[2]*s]);faces=f.filter(fc=>fc.every(i=>i>=0&&i<verts.length));return true;}
+function rot(p){const cy=Math.cos(ry),sy=Math.sin(ry),cx=Math.cos(rx),sx=Math.sin(rx);let x=p[0]*cy+p[2]*sy,z=-p[0]*sy+p[2]*cy,y=p[1];let y2=y*cx-z*sx,z2=y*sx+z*cx;return[x,y2,z2];}
+function draw(){if(auto&&!drag)ry+=0.012;ctx.clearRect(0,0,340,265);const tv=verts.map(rot),sc=115*zoom,cx=170,cy=134;const list=faces.map(f=>{const ps=f.map(i=>tv[i]);const z=ps.reduce((a,p)=>a+p[2],0)/ps.length;return{ps,z};}).sort((a,b)=>a.z-b.z);list.forEach(({ps})=>{const v1=[ps[1][0]-ps[0][0],ps[1][1]-ps[0][1],ps[1][2]-ps[0][2]],v2=[ps[2][0]-ps[0][0],ps[2][1]-ps[0][1],ps[2][2]-ps[0][2]];let nz=v1[0]*v2[1]-v1[1]*v2[0],nx=v1[1]*v2[2]-v1[2]*v2[1],ny=v1[2]*v2[0]-v1[0]*v2[2];const nl=Math.hypot(nx,ny,nz)||1;const lit=Math.max(0.18,Math.min(1,0.35+(nx*0.4-ny*0.5+nz*0.7)/nl*0.65));ctx.beginPath();ps.forEach((p,i)=>{const d=3.8/(3.8-p[2]);const px=cx+p[0]*sc*d,py=cy+p[1]*sc*d;if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);});ctx.closePath();if(!wire){const g=Math.round(90+lit*115),b=Math.round(75+lit*85),r=Math.round(18+lit*30);ctx.fillStyle='rgba('+r+','+g+','+b+',0.92)';ctx.fill();}ctx.strokeStyle=wire?'#34D399':'rgba(5,46,22,0.55)';ctx.lineWidth=wire?1:0.7;ctx.stroke();});requestAnimationFrame(draw);}
+function setActive(id,fn,lbl){['mHead','mCube','mPyr','mTorus'].forEach(k=>document.getElementById(k).className=k===id?'on':'');fn();inf.textContent=lbl+' · '+verts.length+' vértices · '+faces.length+' caras';}
+document.getElementById('mHead').onclick=()=>setActive('mHead',makeHead,'Cabeza 3D');
+document.getElementById('mCube').onclick=()=>setActive('mCube',makeCube,'Cubo');
+document.getElementById('mPyr').onclick=()=>setActive('mPyr',makePyr,'Pirámide');
+document.getElementById('mTorus').onclick=()=>setActive('mTorus',makeTorus,'Toro');
+document.getElementById('zIn').onclick=()=>zoom=Math.min(2.2,zoom+0.18);
+document.getElementById('zOut').onclick=()=>zoom=Math.max(0.5,zoom-0.18);
+document.getElementById('spin').onclick=e=>{auto=!auto;e.target.className=auto?'on':'';};
+document.getElementById('wire').onclick=e=>{wire=!wire;e.target.className=wire?'on':'';};
+document.getElementById('fObj').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{if(parseObj(String(r.result)))inf.textContent=f.name+' · '+verts.length+' vértices · '+faces.length+' caras';else inf.textContent='No se pudo leer el .OBJ';};r.readAsText(f);};
+cv.addEventListener('pointerdown',e=>{drag=true;lx=e.clientX;ly=e.clientY;cv.setPointerCapture(e.pointerId);});
+cv.addEventListener('pointermove',e=>{if(!drag)return;ry+=(e.clientX-lx)*0.012;rx+=(e.clientY-ly)*0.012;lx=e.clientX;ly=e.clientY;});
+cv.addEventListener('pointerup',()=>drag=false);
+setActive('mHead',makeHead,'Cabeza 3D');draw();
+})();</script></body></html>"""
 }

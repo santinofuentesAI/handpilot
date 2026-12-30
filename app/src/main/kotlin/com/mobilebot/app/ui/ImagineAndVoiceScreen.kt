@@ -346,6 +346,7 @@ fun ImagineAndVoiceScreen(
                     "Calculadora" to "crea una calculadora",
                     "Científica" to "crea una calculadora científica",
                     "Lanzar moneda" to "lanzar una moneda animada",
+                    "Visor 3D" to "crea un visor 3d",
                     "Pomodoro" to "crea un pomodoro",
                 )
             }

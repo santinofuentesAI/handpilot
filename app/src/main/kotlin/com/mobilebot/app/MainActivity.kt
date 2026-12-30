@@ -379,6 +379,8 @@ fun MobileBotRootScreen(vm: MobileBotViewModel = viewModel()) {
 private enum class SettingsDestination(val title: String) {
     HOME("Ajustes"),
     BOTS("Mis Bots"),
+    OFFICE("Oficina Pixel Art"),
+    PLAYGROUND("Playground IA (ONNX)"),
     MODELS("Modelos locales"),
     SKILLS("Habilidades"),
     ROUTINES("Rutinas y conectores"),
@@ -584,6 +586,22 @@ private fun SystemHubScreen(
                 )
                 HorizontalDivider(thickness = 0.5.dp, color = MbColors.BorderSubtle, modifier = Modifier.padding(start = 56.dp))
                 SettingsRowItem(
+                    icon = Icons.Rounded.Extension,
+                    title = "Oficina Pixel Art",
+                    subtitle = "Mini-agentes en sus escritorios recibiendo órdenes de Axo",
+                    badgeText = "Nuevo",
+                    onClick = { destination = SettingsDestination.OFFICE },
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = MbColors.BorderSubtle, modifier = Modifier.padding(start = 56.dp))
+                SettingsRowItem(
+                    icon = Icons.Rounded.Memory,
+                    title = "Playground IA (ONNX)",
+                    subtitle = "GNM v4 Lite 3D, PP-OCRv6, Silero VAD y Visor 3D",
+                    badgeText = "Lab",
+                    onClick = { destination = SettingsDestination.PLAYGROUND },
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = MbColors.BorderSubtle, modifier = Modifier.padding(start = 56.dp))
+                SettingsRowItem(
                     icon = Icons.Rounded.Memory,
                     title = "Modelos locales",
                     subtitle = "Descarga y cambia modelos de texto, imagen y audio",
@@ -740,6 +758,14 @@ private fun SystemHubScreen(
                 when (destination) {
                     SettingsDestination.HOME -> Unit
                     SettingsDestination.BOTS -> BotsAndModelsScreen(vm)
+                    SettingsDestination.OFFICE -> com.mobilebot.app.ui.PixelOfficeScreen(
+                        vm = vm,
+                        onSendToMainChat = { prompt ->
+                            vm.sendMessage(prompt)
+                            onNavigateTab(0)
+                        },
+                    )
+                    SettingsDestination.PLAYGROUND -> com.mobilebot.app.ui.PlaygroundScreen(vm)
                     SettingsDestination.MODELS -> ModelHubScreen(vm)
                     SettingsDestination.SKILLS -> SkillsAndGuidelinesScreen(vm = vm, onNavigateTab = onNavigateTab)
                     SettingsDestination.ROUTINES -> RoutinesAndConnectorsScreen(vm)
